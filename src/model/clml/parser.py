@@ -19,7 +19,7 @@ from model.clml.annotations import AnnotationParser
 from model.clml.blocks import BlockParser
 from model.clml.drift import Drift
 from model.clml.inline import InlineParser
-from model.clml.metadata import MetadataParser, class_metadata, ukm_value
+from model.clml.metadata import MetadataParser, class_metadata, english_text, ukm_value
 from model.clml.provisions import CLASS_CONTAINERS, ProvisionParser
 from model.clml.xml import (
     DC,
@@ -36,10 +36,17 @@ from model.clml.xml import (
     parse_value,
 )
 from model.extent import Extent
-from model.identity import LegislationId
+from model.identity import LegislationId, normalise_uri
 from model.legislation import Legislation, LegislationMetadata, Source, SourceKind
 
 _YEAR = re.compile(r"\d{4}")
+# A path segment that can follow the id of an item in the address of a whole version of it: a
+# date, the name of an original version, the Welsh text or the contents view. Any other segment
+# names a part of the item.
+_VERSION_SEGMENT = re.compile(
+    r"\d{4}-\d{2}-\d{2}|enacted|made|adopted|created|prospective|sld|welsh|contents"
+)
+_SITE = "http://www.legislation.gov.uk"
 
 # Children of the root other than the metadata and the class container that are known. Any other
 # child is reported to drift. `_ROOT_CHILD_READ` holds those that the conversion reads.
@@ -48,11 +55,11 @@ _ROOT_CHILD_READ = {
     "Footnotes",  # the footnotes that `FootnoteRef` runs refer to
     "MarginNotes",  # the margin notes that `MarginNoteRef` runs refer to
     "Versions",  # alternative versions of provisions, which hold the concurrent variants
+    "Resources",  # images and other files that `Image` and `IncludedDocument` refer to
 }
 # Known children that are not converted.
 _ROOT_CHILD_SKIPPED = {
     "Contents",  # a table of contents, generated from the structure
-    "Resources",  # images and other attached files
 }
 
 # Attributes of the root `Legislation` element that are known. Any other attribute is reported to
@@ -65,6 +72,7 @@ _ROOT_ATTR_READ = {
     "RestrictStartDate",  # the date the version starts applying
     "RestrictEndDate",  # the date the version stops applying; absent on the latest version
     "TerritorialApplication",  # the territorial application of the version as a whole
+    "Status",  # why the version as a whole is not in force, e.g. repealed
 }
 # Known attributes that are left out on purpose.
 _ROOT_ATTR_SKIPPED = {
@@ -92,7 +100,7 @@ class Parser:
         provisions: Converts the structural tree.
         blocks: Converts block content.
         inline: Converts inline content.
-        annotations: Converts the commentaries, footnotes and margin notes.
+        annotations: Converts the commentaries, footnotes, margin notes and resources.
         work: The identity of the document being converted. It is read from the root `IdURI`,
             else from the metadata `dc:identifier`.
         root_extent: The overall extent of the document, from the root `RestrictExtent`.
@@ -100,9 +108,9 @@ class Parser:
             resolve `AltVersionRefs` on concurrent provisions.
         resolving: The ids of the `Version` elements being converted. A version that refers to
             itself is not expanded again.
-        note_refs: Every reference to a note met so far, as a pair of kind (`commentary`,
-            `footnote` or `margin`) and id. They are checked against the note blocks once
-            those have been read.
+        note_refs: Every reference to a note or resource met so far, as a pair of kind
+            (`commentary`, `footnote`, `margin` or `resource`) and id. They are checked against
+            the blocks that hold them once those have been read.
     """
 
     work: LegislationId
@@ -140,8 +148,8 @@ class Parser:
            `Secondary` or `EURetained`).
         4. Index the `Versions` block.
         5. Convert the class container into the provision tree.
-        6. Read the commentaries, footnotes and margin notes.
-        7. Report every note reference met on the way that names a note that was not read.
+        6. Read the commentaries, footnotes, margin notes and resources.
+        7. Report every reference met on the way that names a note or resource that was not read.
         8. Assemble the `Legislation`.
 
         Unrecognised elements, attributes and values are reported to `drift`. They are kept as
@@ -156,7 +164,8 @@ class Parser:
 
         Raises:
             ValueError: If `xml` is not parseable XML, its root is not `Legislation`, it has no
-                `ukm:Metadata`, or it has no readable identity.
+                `ukm:Metadata`, it has no readable identity, or it is a part of an item rather
+                than a whole one.
         """
         root = self._open(xml)
         metadata = self._parse_metadata_block(root)
@@ -169,8 +178,16 @@ class Parser:
         commentaries = self.annotations.parse_commentaries(root)
         footnotes = self.annotations.parse_footnotes(root)
         margin_notes = self.annotations.parse_margin_notes(root)
+        resources = self.annotations.parse_resources(root)
+        # A table defines its footnotes in its cells, and the `Footnotes` block does not hold them.
+        in_text = dict.fromkeys(e.get("id") for e in container.iter(LEGISLATION + "Footnote"))
         self._check_references(
-            {"commentary": commentaries, "footnote": footnotes, "margin": margin_notes}
+            {
+                "commentary": commentaries,
+                "footnote": {**footnotes, **in_text},
+                "margin": margin_notes,
+                "resource": resources,
+            }
         )
         return Legislation(
             **dict(metadata),
@@ -178,6 +195,7 @@ class Parser:
             commentaries=commentaries,
             footnotes=footnotes,
             margin_notes=margin_notes,
+            resources=resources,
         )
 
     def parse_metadata(self, xml: bytes) -> LegislationMetadata:
@@ -216,7 +234,7 @@ class Parser:
 
         The work id is read from the root `IdURI`, else from the metadata `dc:identifier`. The
         overall extent is read from the root `RestrictExtent`. Raises `ValueError` if the
-        document cannot be loaded or has no readable identity.
+        document cannot be loaded, has no readable identity or is a part of an item.
         """
         root = _load(xml)
         identity = root.get("IdURI")
@@ -224,6 +242,7 @@ class Parser:
             identifier = root.find(f"{UKM}Metadata/{DC}identifier")
             identity = "" if identifier is None else identifier.text or ""
         self.work = LegislationId.parse(identity)
+        self._check_whole_item(root)
         self.root_extent = parse_extent(
             root.get("RestrictExtent"), "Legislation", "RestrictExtent", self.drift
         )
@@ -231,6 +250,28 @@ class Parser:
         self.resolving = set()
         self.note_refs = []
         return root
+
+    def _check_whole_item(self, root: _Element) -> None:
+        """Raises `ValueError` if the document is a part of an item, such as one section.
+
+        The root of a part carries the `IdURI`, dates and extent of the whole item, so only the
+        `dc:identifier` shows that the text is partial. Its path then continues beyond the id of
+        the item with a segment that is not a version, language or view. A document with no
+        `dc:identifier`, one that is not on legislation.gov.uk, or one that does not begin with
+        the id of the item, cannot be told from the root and is accepted.
+        """
+        metadata = root.find(f"{UKM}Metadata")
+        identifier = None if metadata is None else child_text(metadata, DC + "identifier")
+        if identifier is None or not normalise_uri(identifier).startswith(_SITE + "/"):
+            return
+        segments = [p for p in normalise_uri(identifier).removeprefix(_SITE).split("/") if p]
+        if segments[:1] == ["id"]:
+            segments = segments[1:]
+        work = self.work.path.split("/")
+        if segments[: len(work)] != work:
+            return
+        if any(not _VERSION_SEGMENT.fullmatch(segment) for segment in segments[len(work) :]):
+            raise ValueError(f"not a whole item: dc:identifier names a part of it: {identifier!r}")
 
     def _parse_metadata_block(self, root: _Element) -> LegislationMetadata:
         """Assembles the metadata of an opened document.
@@ -257,13 +298,15 @@ class Parser:
             number=ukm_value(class_block, "Number") or self.work.number,
             alt_numbers=metadata.parse_alt_numbers(class_block),
             isbn=ukm_value(class_block, "ISBN"),
-            title=child_text(block, DC + "title") or "",
-            description=child_text(block, DC + "description"),
+            department_code=ukm_value(class_block, "DepartmentCode"),
+            title=metadata.parse_title(block),
+            description=english_text(block, DC + "description"),
             subjects=[t for e in block.iterchildren(DC + "subject") if (t := element_text(e))],
             language=child_text(block, DC + "language") or "en",
             version=metadata.parse_version(root, block, classification),
             dates=metadata.parse_dates(class_block),
             extent=self.root_extent,
+            status=metadata.parse_status(root.get("Status"), "Legislation"),
             territorial_application=parse_extent(
                 root.get("TerritorialApplication"),
                 "Legislation",
@@ -275,6 +318,8 @@ class Parser:
             associated=metadata.parse_associated(block),
             unapplied_effects=metadata.parse_unapplied_effects(class_block),
             eu=metadata.parse_eu(block),
+            current_status=metadata.parse_current_status(class_block),
+            dublin_core=metadata.parse_dublin_core(block),
             source=source,
             has_text=_find_class_container(root) is not None,
         )
@@ -283,15 +328,16 @@ class Parser:
         """Reads the metadata `Year`.
 
         If it is missing or not a four-digit year, the problem is reported to drift and the year
-        in the id is used instead. An id in regnal form has no year, so the result is then None.
+        in the id is used instead. An id in regnal form or with no year gives None. A missing year
+        is not reported for an id with no year, such as that of a treaty.
         """
         raw = ukm_value(class_block, "Year")
         year = parse_value(_calendar_year, raw, "Year", "Value", self.drift)
         if year is not None:
             return year
-        if raw is None or not raw.strip():
+        if (raw is None or not raw.strip()) and self.work.year:
             self.drift.bad_value("Year", "Value", "")
-        return None if self.work.is_regnal else int(self.work.year)
+        return self.work.calendar_year
 
     def _check_root(self, root: _Element) -> None:
         """Reports children of the root that are not the metadata, the text or a known block."""
@@ -313,11 +359,11 @@ class Parser:
                 self.versions[ident] = version
 
     def _check_references(self, notes: Mapping[str, Mapping[str, Any]]) -> None:
-        """Reports references in `note_refs` to notes that the document does not hold.
+        """Reports references in `note_refs` to notes or resources that the document does not hold.
 
         Args:
-            notes: The notes that were read, by kind (`commentary`, `footnote` or `margin`) and
-                then by id.
+            notes: The notes and resources that were read, by kind (`commentary`, `footnote`,
+                `margin` or `resource`) and then by id.
         """
         for note, ref in self.note_refs:
             if ref not in notes[note]:

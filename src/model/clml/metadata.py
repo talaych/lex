@@ -5,18 +5,20 @@ elements. The `ukm:` elements are found in three places:
 
 * Directly in `Metadata`: supersession and the lists of associated documents.
 * In one class element (`PrimaryMetadata`, `SecondaryMetadata` or `EUMetadata`):
-  classification, numbers, dates, unapplied effects and EU identifiers.
+  classification, numbers, department code, dates, unapplied effects, current status and EU
+  identifiers.
 * For secondary legislation, corrections, in either of the above.
 
 `MetadataParser` reads these, together with the attributes of the root element that describe
 the item, into the parts of a `LegislationMetadata`. The module also holds the small helpers
-`class_metadata` and `ukm_value`, which the parser uses to find the class element and read values
-from it.
+`class_metadata`, `ukm_value` and `english_text`, which the parser uses to find the class element
+and read values from it.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 from enum import Enum
 from typing import TYPE_CHECKING, TypeVar
 
@@ -41,25 +43,33 @@ from model.clml.xml import (
     parse_extent,
     parse_value,
 )
-from model.effects import Effect, InForce
+from model.effects import Effect, InForce, ProvisionRef, RefKind
 from model.extent import Extent
+from model.identity import LegislationId
 from model.legislation import (
+    AlternativeName,
     AlternativeNumber,
     AssociatedDocument,
     AssociatedKind,
     AttachedTo,
     Classification,
+    Creator,
+    CurrentStatus,
     Dates,
     DocumentStatus,
     EUMetadata,
+    InForceStatus,
     Laid,
     LaidBefore,
     MinorType,
     Moment,
     Related,
     Relation,
+    Subject,
+    Treaty,
     VersionInfo,
 )
+from model.provision import Status
 from model.registry import Category, UnknownDocumentType, type_for_clml
 
 if TYPE_CHECKING:
@@ -90,6 +100,13 @@ _ASSOCIATED_KINDS = {
 # The `ukm:` names that are read, or deliberately not modelled, in `Metadata` (`_METADATA_KNOWN`)
 # and in the class element (`_CLASS_KNOWN`). `check_vocabulary` reports any other `ukm:` child to
 # drift. The Dublin Core and Atom vocabularies are not checked.
+#
+# Of the Dublin Core elements, `dc:title`, `dc:description`, `dc:subject`, `dc:language`,
+# `dc:modified`, `dc:identifier`, `dct:valid` and `dct:alternative` are read into fields of their
+# own (`_DUBLIN_CORE_READ`), and `parse_dublin_core` collects every other one. Of the Atom links,
+# `replaces` and `isReplacedBy` are read. The rest are not modelled: the links to other versions
+# (one version of each item is kept), to the formats of the document and to its navigation pages
+# (which follow from the identity).
 _METADATA_KNOWN = {
     *_CLASS_ELEMENTS,
     *_ASSOCIATED_KINDS,
@@ -117,27 +134,47 @@ _CLASS_KNOWN = {
     "UnappliedEffects",
     "Correction",
     "DepartmentCode",
-    "Citations",  # commentary on citations, duplicated in the Commentaries block
-    "DocumentCurrentStatus",  # derived from the effects
+    "DocumentCurrentStatus",
     "EURLexIdentifiers",
     "EURLexModified",
+    # When the site downloaded, converted and imported an EU document. They change whenever the
+    # document is imported again and say nothing about the item.
     "EURLexExtracted",
     "XMLGenerated",
     "XMLImported",
     "EURLexMetadata",
+    "Name",  # the slug of a treaty, which is the number of its id
+    "AlternativeName",
     "Treaty",
     "CreatedBy",
     "Subject",
 }
 
-# Version labels of the original (not revised) form of an item, as the last segment of its URI.
-_ORIGINAL_LABELS = {"enacted", "made", "adopted"}
-# The label of a `final` document whose URI does not name the version, by category. Any other
-# category is labelled `enacted`.
-_FINAL_LABELS: dict[Category | None, str] = {
+# The label of the original (`final`) version of an item, by CLML category.
+_ORIGINAL_LABELS = {
+    Category.PRIMARY: "enacted",
     Category.SECONDARY: "made",
     Category.EU_RETAINED: "adopted",
 }
+# The label for each last segment of `DocumentURI` that names the original version. It is used only
+# when the category is unreadable. `created` is the segment for ministerial orders and church
+# instruments, which are secondary legislation.
+_URI_ORIGINAL_LABELS = {
+    "enacted": "enacted",
+    "made": "made",
+    "created": "made",
+    "adopted": "adopted",
+}
+# The attributes of a `Note` that are read.
+_NOTE_READ = {"IdURI", "DocumentURI"}
+# The identifiers that the EUR-Lex identifiers element can hold.
+_EU_IDENTIFIERS = {"CELEX", "ELI", "Cellar", "OfficialJournal"}
+# The letters of "same as affected", the value that an effects extent can take instead of regions.
+_DUBLIN_CORE_READ = {
+    DC + name for name in ("title", "description", "subject", "language", "identifier", "modified")
+} | {DCT + name for name in ("valid", "alternative")}
+_NOT_LETTERS = re.compile(r"[^a-z]")
+_SAME_AS_AFFECTED = "sameasaffected"
 
 
 _SUPERSEDED_CHILDREN = {"title", "DocumentMainType", "Year", "Number", "ISBN", "AlternativeNumber"}
@@ -158,10 +195,12 @@ _DOCUMENT_READ = {
 }
 
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+_WELSH = "cy"
 
 # Attributes of `UnappliedEffect` that are read (`_EFFECT_READ`) and that are left out on purpose
-# (`_EFFECT_SKIPPED`). The class, year and number of each item are parts of its URI. `URI` is an
-# obsolete effect id. `Row` and `Index` locate the effect in the spreadsheet it was loaded from.
+# (`_EFFECT_SKIPPED`). The class, year and number of each item are parts of its URI. `URI` holds
+# an earlier effect id and is not the identifier of the effect. `Row` and `Index` locate the
+# effect in the spreadsheet it was loaded from.
 _EFFECT_READ = {
     "EffectId",
     "Type",
@@ -181,6 +220,8 @@ _EFFECT_READ = {
     "Notes",
     "Comments",
     "AppendedCommentary",
+    "SuggestedCommentary",
+    "affectingLegislation",
     "Created",
     "Modified",
     "AppliedModified",
@@ -200,6 +241,7 @@ _EFFECT_SKIPPED = {
 _EFFECT_CHILDREN = {
     "AffectedProvisions",
     "AffectingProvisions",
+    "Commenced",
     "AffectedTitle",
     "AffectingTitle",
     "Savings",
@@ -219,7 +261,21 @@ _IN_FORCE_READ = {
     "CommencingURI",
 }
 _IN_FORCE_SKIPPED = {"CommencingClass", "CommencingYear", "CommencingNumber", "AffectingClass"}
-_SECTION_ATTRIBUTES = {"Ref", "URI", "FoundRef", "Missing"}
+# Attributes of a `Section` that are read. `Ref` is the hyphenated form of the last part of the
+# `URI`. The attributes in the error namespace, which share the names `Ref`, `Start` and `End`,
+# hold the message "Section missing in legislation" and always go with `Missing`.
+_SECTION_ATTRIBUTES = {
+    "Ref",
+    "URI",
+    "FoundRef",
+    "Missing",
+    "Extent",
+    "ExtentStatus",
+    "StartDate",
+    "StartDateStatus",
+}
+# Attributes of a `SectionRange` that are read. `Start`, `End`, `URI` and `UpTo` repeat the `Ref`
+# and `URI` of its two sections, which are read instead.
 _RANGE_ATTRIBUTES = {
     "Start",
     "End",
@@ -231,6 +287,9 @@ _RANGE_ATTRIBUTES = {
     "MissingEnd",
     "Missing",
 }
+# Attributes of a `Citation` in an effect that are read. `Class`, `Year` and `Number` are parts of
+# its `URI`.
+_CITATION_ATTRIBUTES = {"URI", "Title", "Class", "Year", "Number"}
 
 
 class MetadataParser:
@@ -278,7 +337,9 @@ class MetadataParser:
         """Parses the `DocumentClassification` of the class element.
 
         This reads the `DocumentCategory`, `DocumentMainType`, `DocumentMinorType` and
-        `DocumentStatus`. A value outside the known set is reported to drift and read as None.
+        `DocumentStatus`. A category, minor type or status outside the known set is reported to
+        drift and read as None. A main type that the registry does not know is reported and kept
+        as written.
 
         Args:
             class_element: The class element, or None.
@@ -297,7 +358,6 @@ class MetadataParser:
                 type_for_clml(main_type)
             except UnknownDocumentType:
                 self.drift.bad_value("DocumentMainType", "Value", main_type)
-                main_type = None
         return Classification(
             category=member(Category, "DocumentCategory"),
             main_type=main_type,
@@ -305,25 +365,97 @@ class MetadataParser:
             status=member(DocumentStatus, "DocumentStatus"),
         )
 
+    def parse_title(self, metadata: _Element) -> str:
+        """Returns the English `dc:title`, or an empty string, reported to drift, if there is none.
+
+        Args:
+            metadata: The `ukm:Metadata` element.
+        """
+        title = english_text(metadata, DC + "title")
+        if title is None:
+            self.drift.bad_value("title", "text", "")
+        return title or ""
+
+    def parse_dublin_core(self, metadata: _Element) -> dict[str, list[str]]:
+        """Collects the Dublin Core elements that no other field holds.
+
+        Every `dc:` and `dct:` child of `Metadata` is kept except those in `_DUBLIN_CORE_READ`
+        and those tagged Welsh. A blank element is left out.
+
+        Args:
+            metadata: The `ukm:Metadata` element.
+
+        Returns:
+            The texts of the elements by local name, in document order, such as
+            `{"publisher": ["Statute Law Database"]}`.
+        """
+        found: dict[str, list[str]] = {}
+        for node in children(metadata):
+            if not node.tag.startswith((DC, DCT)) or node.tag in _DUBLIN_CORE_READ:
+                continue
+            if node.get(_XML_LANG) != _WELSH and (text := element_text(node)):
+                found.setdefault(local(node), []).append(text)
+        return found
+
+    def parse_status(self, raw: str | None, tag: str) -> frozenset[Status]:
+        """Parses a `Status` attribute, which holds whitespace-separated values.
+
+        Args:
+            raw: The attribute value, or None if it is absent.
+            tag: The name of the element that held it, for the drift report.
+
+        Returns:
+            The values that are known. Each other value is reported to drift and left out.
+        """
+        found = set()
+        for token in (raw or "").split():
+            try:
+                found.add(Status(token))
+            except ValueError:
+                self.drift.bad_value(tag, "Status", token)
+        return frozenset(found)
+
+    def parse_current_status(self, class_element: _Element | None) -> CurrentStatus | None:
+        """Parses the `DocumentCurrentStatus` of the class element.
+
+        Args:
+            class_element: The class element, or None.
+
+        Returns:
+            The status, or None if the class element has no `DocumentCurrentStatus`.
+        """
+        node = None if class_element is None else class_element.find(UKM + "DocumentCurrentStatus")
+        if node is None:
+            return None
+        check_children(node, {"UKAmended", "InForce"}, self.drift)
+        return CurrentStatus(
+            uk_amended=self._read_optional_flag(ukm_value(node, "UKAmended"), "UKAmended", "Value"),
+            in_force=parse_value(
+                InForceStatus, ukm_value(node, "InForce"), "InForce", "Value", self.drift
+            ),
+        )
+
     def parse_version(
         self, root: _Element, metadata: _Element, classification: Classification
     ) -> VersionInfo:
         """Parses which version of the item the document is, and the interval it covers.
 
-        The interval starts at the root `RestrictStartDate`, or at `dct:valid` if the root has
-        none. It ends at the root `RestrictEndDate`. The links to the neighbouring versions come
-        from the `replaces` and `isReplacedBy` Atom links.
+        The interval starts at `dct:valid`, or at the root `RestrictStartDate` if there is no
+        `dct:valid`. For an item that was revised in the Statute Law Database, the root dates are
+        not updated when a provision is amended, so `dct:valid` is the more reliable of the two. It
+        ends at the root `RestrictEndDate`, or else at the date of the `isReplacedBy` link if that
+        is later than the start. A stale link, which a version that has not been replaced can
+        carry, names an earlier date and is not used. The links to the neighbouring versions
+        come from the `replaces` and `isReplacedBy` Atom links.
 
-        The label is chosen by the first rule that applies:
-
-        1. The last segment of `DocumentURI`, if it is `enacted`, `made` or `adopted`.
-        2. For a `final` document, `made` for secondary legislation, `adopted` for retained EU
-           legislation and `enacted` otherwise.
-        3. The date on which the version starts.
-        4. `latest`.
-
-        The date in the `DocumentURI` of a dated version is the date that was requested. It can
-        fall inside a longer version, so it is not used.
+        The label of the original version is the same for every request of an item. It follows
+        the category: `enacted` for primary legislation, `made` for secondary legislation and
+        `adopted` for retained EU legislation. The version is original if the status is `final`.
+        Where the status is unreadable, a `DocumentURI` that ends in `enacted`, `made`, `created`
+        or `adopted` says that it is. Where the category is unreadable, that word gives the label
+        (`created` gives `made`). Any other version is labelled with the date on which it starts,
+        and `latest` if it has none. The date in the `DocumentURI` of a dated version is the date
+        that was requested. It can fall inside a longer version, so it is not used.
 
         Args:
             root: The root `Legislation` element.
@@ -338,24 +470,30 @@ class MetadataParser:
         )
         end = parse_date(root.get("RestrictEndDate"), "Legislation", "RestrictEndDate", self.drift)
         valid = parse_date(child_text(metadata, DCT + "valid"), "valid", "text", self.drift)
-        valid_from = start or valid
-
-        suffix = last_segment(root.get("DocumentURI"))
-        if suffix in _ORIGINAL_LABELS:
-            label = suffix
-        elif classification.status is DocumentStatus.FINAL:
-            label = _FINAL_LABELS.get(classification.category, "enacted")
-        elif valid_from is not None:
-            label = valid_from.isoformat()
-        else:
-            label = "latest"
+        valid_from = valid or start
+        replaced_by = _link_label(metadata, "isReplacedBy")
         return VersionInfo(
-            label=label,
+            label=self._version_label(root, classification, valid_from),
             valid_from=valid_from,
-            valid_to=end,
+            valid_to=end or _date_after(replaced_by, valid_from),
             replaces=_link_label(metadata, "replaces"),
-            replaced_by=_link_label(metadata, "isReplacedBy"),
+            replaced_by=replaced_by,
         )
+
+    def _version_label(
+        self, root: _Element, classification: Classification, valid_from: dt.date | None
+    ) -> str:
+        """Returns the label of a version, by the rules in `parse_version`."""
+        suffix = last_segment(root.get("DocumentURI"))
+        status = classification.status
+        if status is DocumentStatus.FINAL or (status is None and suffix in _URI_ORIGINAL_LABELS):
+            category = classification.category
+            label = _ORIGINAL_LABELS.get(category) if category else None
+            label = label or _URI_ORIGINAL_LABELS.get(suffix)
+            if label:
+                return label
+            self.drift.bad_value("DocumentCategory", "Value", "")
+        return "latest" if valid_from is None else valid_from.isoformat()
 
     def parse_dates(self, class_element: _Element | None) -> Dates:
         """Parses the dates in the class element.
@@ -430,7 +568,9 @@ class MetadataParser:
 
         `Correction` is declared inside the class element but occurs there or in `Metadata`, so
         both are searched. A correction with a missing or unknown `Type` is reported and skipped.
-        Attributes and children that are not read are reported to drift.
+        Attributes and children that are not read are reported to drift. The `Class`, `Year` and
+        `Number` (or `ISBN`) of a correction name the other item, so they give its `/id/` URI. The
+        number is written without leading zeros there, and as written in `number`.
 
         Args:
             metadata: The `ukm:Metadata` element.
@@ -471,14 +611,19 @@ class MetadataParser:
                 continue
             check_attributes(node, {"Type", "Class", "Year", "Number", "ISBN"}, self.drift)
             check_children(node, {"identifier", "DocumentMainType", "Year", "Number"}, self.drift)
+            doc_type = node.get("Class") or ukm_value(node, "DocumentMainType")
+            year = node.get("Year") or ukm_value(node, "Year")
+            number = node.get("Number") or ukm_value(node, "Number")
+            isbn = node.get("ISBN")
             related.append(
                 Related(
                     relation=kind,
-                    uri=child_text(node, DC + "identifier"),
-                    doc_type=node.get("Class") or ukm_value(node, "DocumentMainType"),
-                    year=node.get("Year") or ukm_value(node, "Year"),
-                    number=node.get("Number") or ukm_value(node, "Number"),
-                    isbn=node.get("ISBN"),
+                    uri=self._correction_uri(doc_type, year, number, isbn)
+                    or child_text(node, DC + "identifier"),
+                    doc_type=doc_type,
+                    year=year,
+                    number=number,
+                    isbn=isbn,
                 )
             )
         return related
@@ -492,7 +637,8 @@ class MetadataParser:
 
         * Inside `Notes`, the alternatives are renditions of the explanatory note, so they have
           kind `EXPLANATORY_NOTE`, and the correction slips are attached to the note.
-        * The `Notes` element itself only says that notes exist, so it is not listed.
+        * A `Note` is the notes resource of the item. It is listed as an explanatory note, with
+          its `DocumentURI`, or its `IdURI` where it has no `DocumentURI`.
         * A list under an unfamiliar name has kind `OTHER` if every entry has a `URI`.
           `check_vocabulary` reports the name.
 
@@ -521,10 +667,16 @@ class MetadataParser:
             name = local(container)
             if name == "Notes":
                 for inner in children(container):
-                    if local(inner) == "Alternatives":
+                    if local(inner) == "Note":
+                        note = self._parse_note(inner)
+                        if note is not None:
+                            documents.append(note)
+                    elif local(inner) == "Alternatives":
                         collect(inner, AssociatedKind.EXPLANATORY_NOTE, AttachedTo.ITEM)
                     elif local(inner) == "CorrectionSlips":
                         collect(inner, AssociatedKind.CORRECTION_SLIP, AttachedTo.EXPLANATORY_NOTE)
+                    else:
+                        self.drift.unknown_element(local(inner), "Notes")
             elif name in _ASSOCIATED_KINDS:
                 collect(container, _ASSOCIATED_KINDS[name], AttachedTo.ITEM)
             elif name not in _METADATA_KNOWN and _is_document_list(container):
@@ -534,12 +686,14 @@ class MetadataParser:
     def parse_unapplied_effects(self, class_element: _Element | None) -> list[Effect]:
         """Parses the effects that have not yet been applied to the text.
 
-        Each `UnappliedEffect` in the class element's `UnappliedEffects` becomes an `Effect`. Its
-        id is the `EffectId`, or else the last segment of its `URI`. An element with no id, or
-        with no affecting or affected `URI`, is reported to drift and skipped. Attributes and
-        children that are not read are also reported.
+        Each `UnappliedEffect` in the class element's `UnappliedEffects` becomes an `Effect`. An
+        element with no `EffectId`, or with no affecting or affected `URI`, is reported to drift
+        and skipped. The `URI` attribute is not an identifier of the effect, so it is not a
+        substitute for the `EffectId`. Attributes and children that are not read are also
+        reported.
 
-        An `AffectingEffectsExtent` of "Same as affected" is read as a flag, not as an extent.
+        An `AffectedEffectsExtent` or `AffectingEffectsExtent` of "Same as affected" is read as a
+        flag, not as an extent. The provisions that an effect names are read as `ProvisionRef`s.
 
         Args:
             class_element: The class element, or None.
@@ -551,15 +705,28 @@ class MetadataParser:
             return []
         effects = []
         for node in class_element.iterfind(f"{UKM}UnappliedEffects/{UKM}UnappliedEffect"):
-            effect_id = node.get("EffectId") or last_segment(node.get("URI"))
+            effect_id = node.get("EffectId")
             affected, affecting = node.get("AffectedURI"), node.get("AffectingURI")
-            if not (effect_id and affected and affecting):
-                self.drift.bad_value("UnappliedEffect", "EffectId", effect_id or "")
+            missing = [
+                name
+                for name, value in (
+                    ("EffectId", effect_id),
+                    ("AffectedURI", affected),
+                    ("AffectingURI", affecting),
+                )
+                if not value
+            ]
+            if missing:
+                for name in missing:
+                    self.drift.bad_value("UnappliedEffect", name, "")
                 continue
             check_attributes(node, _EFFECT_READ | _EFFECT_SKIPPED, self.drift)
             check_children(node, _EFFECT_CHILDREN, self.drift)
 
-            affecting_effects_extent, same_as_affected = self._read_effects_extent(
+            affected_effects_extent, affected_same = self._read_effects_extent(
+                node, "AffectedEffectsExtent"
+            )
+            affecting_effects_extent, affecting_same = self._read_effects_extent(
                 node, "AffectingEffectsExtent"
             )
             effects.append(
@@ -576,21 +743,23 @@ class MetadataParser:
                         node.get("RequiresWelshApplied"), "UnappliedEffect", "RequiresWelshApplied"
                     ),
                     affected_uri=affected,
-                    affected_title=_read_title(node, "AffectedTitle"),
+                    affected_title=english_text(node, UKM + "AffectedTitle"),
                     affected_provisions=node.get("AffectedProvisions") or "",
-                    affected_provision_uris=self._read_provision_uris(node, "AffectedProvisions"),
+                    affected_provision_refs=self._read_provisions(node, "AffectedProvisions"),
                     affecting_uri=affecting,
-                    affecting_title=_read_title(node, "AffectingTitle"),
+                    affecting_title=english_text(node, UKM + "AffectingTitle"),
                     affecting_provisions=node.get("AffectingProvisions") or "",
-                    affecting_provision_uris=self._read_provision_uris(node, "AffectingProvisions"),
+                    affecting_provision_refs=self._read_provisions(node, "AffectingProvisions"),
+                    affecting_legislation=node.get("affectingLegislation") or None,
                     affected_extent=self._read_extent(node, "AffectedExtent"),
-                    affected_effects_extent=self._read_extent(node, "AffectedEffectsExtent"),
+                    affected_effects_extent=affected_effects_extent,
+                    affected_effects_same_as_affected=affected_same,
                     affected_territorial_application=self._read_extent(
                         node, "AffectedTerritorialApplication"
                     ),
                     affecting_extent=self._read_extent(node, "AffectingExtent"),
                     affecting_effects_extent=affecting_effects_extent,
-                    affecting_effects_same_as_affected=same_as_affected,
+                    affecting_effects_same_as_affected=affecting_same,
                     affecting_territorial_application=self._read_extent(
                         node, "AffectingTerritorialApplication"
                     ),
@@ -598,12 +767,14 @@ class MetadataParser:
                         self._parse_in_force(item)
                         for item in node.iterfind(f"{UKM}InForceDates/{UKM}InForce")
                     ],
-                    commencement_authority=self._read_provision_uris(node, "CommencementAuthority"),
-                    savings=self._read_provision_uris(node, "Savings"),
+                    commenced=self._read_provisions(node, "Commenced"),
+                    commencement_authority=self._read_provisions(node, "CommencementAuthority"),
+                    savings=self._read_provisions(node, "Savings"),
                     notes=node.get("Notes") or None,
                     comments=node.get("Comments") or None,
                     type_notes=node.get("TypeNotes") or None,
                     appended_commentary=node.get("AppendedCommentary") or None,
+                    suggested_commentary=node.get("SuggestedCommentary") or None,
                     created=self._read_timestamp(node, "Created"),
                     modified=self._read_timestamp(node, "Modified"),
                     applied_modified=self._read_timestamp(node, "AppliedModified"),
@@ -615,7 +786,9 @@ class MetadataParser:
     def parse_eu(self, metadata: _Element) -> EUMetadata | None:
         """Parses the metadata that is specific to EU legislation.
 
-        The EUR-Lex notice uses its own unprefixed vocabulary, so it is kept as an XML string.
+        An identifier that occurs more than once keeps its first value, and the later ones are
+        reported to drift. The EUR-Lex notice uses its own unprefixed vocabulary, so it is kept as
+        an XML string.
 
         Args:
             metadata: The `ukm:Metadata` element.
@@ -626,29 +799,34 @@ class MetadataParser:
         block = metadata.find(UKM + "EUMetadata")
         if block is None:
             return None
-        identifiers = block.find(UKM + "EURLexIdentifiers")
         notice = block.find(UKM + "EURLexMetadata")
         modified = block.find(UKM + "EURLexModified")
+        identifiers = self._read_eu_identifiers(block.find(UKM + "EURLexIdentifiers"))
+        name = ukm_value(block, "Name")
+        if name is not None and name != self.parser.work.number:
+            self.drift.bad_value("Name", "Value", name)
         return EUMetadata(
             alternative_title=child_text(metadata, DCT + "alternative"),
-            celex=ukm_value(identifiers, "CELEX"),
-            eli=ukm_value(identifiers, "ELI"),
-            cellar=ukm_value(identifiers, "Cellar"),
-            official_journal=ukm_value(identifiers, "OfficialJournal"),
+            celex=identifiers.get("CELEX"),
+            eli=identifiers.get("ELI"),
+            cellar=identifiers.get("Cellar"),
+            official_journal=identifiers.get("OfficialJournal"),
+            alternative_names=[
+                AlternativeName(slug=slug, name=node.get("Name"))
+                for node in self._eu_nodes(block, "AlternativeName", {"Value", "Name"})
+                if (slug := _value(node))
+            ],
             treaties=[
-                title
-                for node in block.iterchildren(UKM + "Treaty")
-                if (title := node.get("Title") or node.get("Code"))
+                Treaty(title=node.get("Title"), code=node.get("Code"))
+                for node in self._eu_nodes(block, "Treaty", {"Title", "Code"})
             ],
             created_by=[
-                label
-                for node in block.iterchildren(UKM + "CreatedBy")
-                if (label := node.get("Label"))
+                Creator(label=node.get("Label"), uri=node.get("URI"))
+                for node in self._eu_nodes(block, "CreatedBy", {"Label", "URI"})
             ],
             subjects=[
-                label
-                for node in block.iterchildren(UKM + "Subject")
-                if (label := node.get("Label"))
+                Subject(label=node.get("Label"), uri=node.get("URI"), scheme=node.get("Scheme"))
+                for node in self._eu_nodes(block, "Subject", {"Label", "URI", "Scheme"})
             ],
             eurlex_modified=(
                 None
@@ -667,6 +845,30 @@ class MetadataParser:
                 else etree.tostring(notice, encoding="unicode", with_tail=False)
             ),
         )
+
+    def _eu_nodes(self, block: _Element, name: str, known: set[str]) -> list[_Element]:
+        """Returns the `ukm:` children `name` of the EU class element, checking their attributes."""
+        nodes = list(block.iterchildren(UKM + name))
+        for node in nodes:
+            check_attributes(node, known, self.drift)
+        return nodes
+
+    def _read_eu_identifiers(self, identifiers: _Element | None) -> dict[str, str | None]:
+        """Reads the `EURLexIdentifiers` element into the value of each identifier by name.
+
+        Each name keeps its first value. A repeated name and a name that is not an identifier are
+        reported to drift.
+        """
+        found: dict[str, str | None] = {}
+        for node in () if identifiers is None else children(identifiers):
+            name = local(node)
+            if name not in _EU_IDENTIFIERS:
+                self.drift.unknown_element(name, "EURLexIdentifiers")
+            elif name in found:
+                self.drift.bad_value(name, "Value", node.get("Value") or "")
+            else:
+                found[name] = _value(node)
+        return found
 
     def _read_moment(self, element: _Element) -> Moment | None:
         """Reads the `Date` attribute of an element, with its optional `Time`, or returns None."""
@@ -708,17 +910,50 @@ class MetadataParser:
             number=node.get("Number"),
         )
 
-    def _read_effects_extent(self, node: _Element, attribute: str) -> tuple[Extent | None, bool]:
-        """Reads an `...EffectsExtent` attribute.
+    def _parse_note(self, node: _Element) -> AssociatedDocument | None:
+        """Reads a `Note` as an explanatory note, or reports it and returns None if it has no URI."""
+        check_attributes(node, _NOTE_READ, self.drift)
+        check_children(node, (), self.drift)
+        uri = node.get("DocumentURI") or node.get("IdURI")
+        if not uri:
+            self.drift.bad_value("Note", "DocumentURI", "")
+            return None
+        return AssociatedDocument(kind=AssociatedKind.EXPLANATORY_NOTE, uri=uri)
 
-        The text "Same as affected" is stored with its letters joined by `+`, like an extent. It
-        is recognised and returned as a flag, with no extent.
+    def _correction_uri(
+        self, class_name: str | None, year: str | None, number: str | None, isbn: str | None
+    ) -> str | None:
+        """Returns the `/id/` URI of the item that a correction names, or None.
+
+        The registry gives the type code of the class. A class that it does not know is reported
+        to drift. A number is written without leading zeros, as in the URI of the item. An ISBN
+        stands in for the number, as written.
+        """
+        if number and number.isdecimal():
+            number = number.lstrip("0") or "0"
+        identifier = number or isbn
+        if not (class_name and year and identifier):
+            return None
+        try:
+            code = type_for_clml(class_name).code
+        except UnknownDocumentType:
+            self.drift.bad_value("Correction", "Class", class_name)
+            return None
+        return LegislationId(type=code, year=year, number=identifier).id_uri
+
+    def _read_effects_extent(self, node: _Element, attribute: str) -> tuple[Extent | None, bool]:
+        """Reads an `AffectedEffectsExtent` or `AffectingEffectsExtent` attribute.
+
+        Both attributes can hold the text "Same as affected" instead of an extent. Real data has
+        it with its letters joined by `+`, like an extent, so the letters would read as regions.
+        The text is recognised by its letters alone, whatever the spacing and punctuation, and is
+        returned as a flag with no extent.
 
         Returns:
             The extent, and whether the attribute says "same as affected".
         """
         raw = node.get(attribute)
-        if raw is not None and raw.replace("+", "").replace(" ", "").lower() == "sameasaffected":
+        if raw is not None and _NOT_LETTERS.sub("", raw.lower()) == _SAME_AS_AFFECTED:
             return None, True
         return self._read_extent(node, attribute), False
 
@@ -736,23 +971,93 @@ class MetadataParser:
             dt.datetime.fromisoformat, node.get(attribute), local(node), attribute, self.drift
         )
 
-    def _read_provision_uris(self, effect: _Element, name: str) -> list[str]:
-        """Returns the `URI` of every `Section` in the child `name` of an effect or in-force item.
+    def _read_provisions(self, parent: _Element, name: str) -> list[ProvisionRef]:
+        """Reads the references in the child `name` of an effect or in-force item.
 
-        The two ends of a `SectionRange` are included. Other content is reported to drift.
+        The child holds `Section`, `SectionRange` and `Citation` elements in a mixed text. The
+        text is not read. A `SectionRange` becomes the references of its two sections, as the
+        range start and the range end. An element with no `URI` is reported to drift and left
+        out, as is any other child.
         """
-        uris = []
-        for parent in effect.iterchildren(UKM + name):
-            check_children(parent, {"Section", "SectionRange"}, self.drift)
-            for item in children(parent):
-                if local(item) == "Section":
-                    check_attributes(item, _SECTION_ATTRIBUTES, self.drift)
-                elif local(item) == "SectionRange":
-                    check_attributes(item, _RANGE_ATTRIBUTES, self.drift)
-                    for end in item.iterchildren(UKM + "Section"):
-                        check_attributes(end, _SECTION_ATTRIBUTES, self.drift)
-            uris += [s.get("URI") or "" for s in parent.iter(UKM + "Section") if s.get("URI")]
-        return uris
+        refs = []
+        for container in parent.iterchildren(UKM + name):
+            check_children(container, {"Section", "SectionRange", "Citation"}, self.drift)
+            for item in children(container):
+                kind = local(item)
+                if kind == "Section":
+                    refs += self._read_section(item, RefKind.SECTION)
+                elif kind == "SectionRange":
+                    refs += self._read_range(item)
+                elif kind == "Citation":
+                    refs += self._read_citation(item)
+        return refs
+
+    def _read_range(self, node: _Element) -> list[ProvisionRef]:
+        """Reads a `SectionRange` as its two sections, which are its start and its end.
+
+        The range's `MissingStart`, `MissingEnd` and `Missing`, and its `FoundStart` and
+        `FoundEnd`, are taken as the `missing` and `found_ref` of the section that they describe.
+        A range without exactly two sections is reported to drift and read as plain sections.
+        """
+        check_attributes(node, _RANGE_ATTRIBUTES, self.drift)
+        check_children(node, {"Section"}, self.drift)
+        ends = list(node.iterchildren(UKM + "Section"))
+        if len(ends) != 2:
+            self.drift.bad_value("SectionRange", "Section", str(len(ends)))
+            return [ref for end in ends for ref in self._read_section(end, RefKind.SECTION)]
+        refs = []
+        for end, kind, edge in zip(
+            ends, (RefKind.RANGE_START, RefKind.RANGE_END), ("Start", "End"), strict=True
+        ):
+            missing = flag(node.get("Missing"), "SectionRange", "Missing", self.drift) or flag(
+                node.get("Missing" + edge), "SectionRange", "Missing" + edge, self.drift
+            )
+            refs += self._read_section(end, kind, missing, node.get("Found" + edge))
+        return refs
+
+    def _read_section(
+        self, node: _Element, kind: RefKind, missing: bool = False, found_ref: str | None = None
+    ) -> list[ProvisionRef]:
+        """Reads a `Section` as a reference, or as nothing if it has no `URI`.
+
+        Args:
+            node: The `Section`.
+            kind: What the reference stands for.
+            missing: Whether the range that the section ends says that it is missing.
+            found_ref: The `FoundStart` or `FoundEnd` of the range that the section ends, used
+                when the section has no `FoundRef` of its own.
+        """
+        check_attributes(node, _SECTION_ATTRIBUTES, self.drift)
+        uri = node.get("URI")
+        if not uri:
+            self.drift.bad_value("Section", "URI", "")
+            return []
+        return [
+            ProvisionRef(
+                kind=kind,
+                uri=uri,
+                missing=flag(node.get("Missing"), "Section", "Missing", self.drift) or missing,
+                found_ref=node.get("FoundRef") or found_ref or None,
+                extent=self._read_extent(node, "Extent"),
+                extent_status=node.get("ExtentStatus") or None,
+                start_date=parse_date(node.get("StartDate"), "Section", "StartDate", self.drift),
+                start_date_status=node.get("StartDateStatus") or None,
+            )
+        ]
+
+    def _read_citation(self, node: _Element) -> list[ProvisionRef]:
+        """Reads a `Citation` as a reference, or as nothing if it has no `URI`."""
+        check_attributes(node, _CITATION_ATTRIBUTES, self.drift)
+        uri = node.get("URI")
+        if not uri:
+            self.drift.bad_value("Citation", "URI", "")
+            return []
+        text = "".join(node.itertext()).strip()
+        return [
+            ProvisionRef(
+                kind=RefKind.CITATION, uri=uri, title=node.get("Title") or None, text=text or None
+            )
+        ]
 
     def _parse_in_force(self, item: _Element) -> InForce:
         """Reads one `InForce` element of an unapplied effect."""
@@ -771,8 +1076,8 @@ class MetadataParser:
             notes=item.get("Notes") or None,
             appended_commentary=item.get("AppendedCommentary") or None,
             commencing_uri=item.get("CommencingURI") or None,
-            commencing_provisions=self._read_provision_uris(item, "CommencingProvisions"),
-            commencing_savings=self._read_provision_uris(item, "CommencingSavings"),
+            commencing_provisions=self._read_provisions(item, "CommencingProvisions"),
+            commencing_savings=self._read_provisions(item, "CommencingSavings"),
         )
 
 
@@ -782,14 +1087,19 @@ def class_metadata(metadata: _Element) -> _Element | None:
 
 
 def ukm_value(parent: _Element | None, name: str) -> str | None:
-    """Returns the `Value` attribute of the `ukm:` child `name`.
+    """Returns the `Value` attribute of the `ukm:` child `name`, stripped of surrounding spaces.
 
-    Returns None if `parent` is None, the child is absent or it has no `Value`.
+    Returns None if `parent` is None, the child is absent or it has no `Value` or a blank one.
     """
     if parent is None:
         return None
     child = parent.find(UKM + name)
-    return None if child is None else child.get("Value")
+    return None if child is None else _value(child)
+
+
+def _value(element: _Element) -> str | None:
+    """Returns the stripped `Value` attribute of an element, or None if it is absent or blank."""
+    return (element.get("Value") or "").strip() or None
 
 
 def _link_label(metadata: _Element, relation: str) -> str | None:
@@ -809,13 +1119,28 @@ def _is_document_list(node: _Element) -> bool:
     return bool(kids) and all(child.get("URI") for child in kids)
 
 
-def _read_title(effect: _Element, name: str) -> str | None:
-    """Returns the English text of the child `name`, or None.
+def english_text(parent: _Element, tag: str) -> str | None:
+    """Returns the text of the first child `tag` that is not tagged Welsh, or None.
 
-    The titles (`AffectedTitle` and `AffectingTitle`) are repeated for each language, and the
-    Welsh one is skipped.
+    Some elements are repeated for each language. The English one is untagged and the Welsh one is
+    tagged `cy`, in either order.
+
+    Args:
+        parent: The element that holds the children.
+        tag: The qualified name of the children, such as `DC + "title"`.
     """
-    for node in effect.iterchildren(UKM + name):
-        if node.get(_XML_LANG) != "cy" and (text := element_text(node)):
+    for node in parent.iterchildren(tag):
+        if node.get(_XML_LANG) != _WELSH and (text := element_text(node)):
             return text
     return None
+
+
+def _date_after(label: str | None, start: dt.date | None) -> dt.date | None:
+    """Returns the date that `label` reads as, if it is later than `start`, else None."""
+    if label is None or start is None:
+        return None
+    try:
+        date = dt.date.fromisoformat(label)
+    except ValueError:
+        return None
+    return date if date > start else None

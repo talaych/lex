@@ -11,7 +11,7 @@ The model describes one version of one item of legislation. These modules define
     content.py       the text inside provisions: inline runs and blocks
     effects.py       `Effect`: one provision of legislation changing another
     extent.py        `Extent`: the UK jurisdictions a provision is law in
-    identity.py      `LegislationId`: canonical identity, including regnal-year forms
+    identity.py      `LegislationId`: canonical identity, in calendar, regnal or named form
     registry.py      the document types and what each code means
 
 These packages convert a source into the model:

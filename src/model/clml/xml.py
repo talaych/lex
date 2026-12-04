@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping
+from copy import deepcopy
 from typing import Any, TypeVar
 
 from lxml import etree
@@ -17,7 +18,7 @@ from lxml.etree import _Element
 from pydantic import BaseModel
 
 from model.clml.drift import Drift
-from model.extent import Extent
+from model.extent import Extent, is_source_error
 
 LEGISLATION = "{http://www.legislation.gov.uk/namespaces/legislation}"
 UKM = "{http://www.legislation.gov.uk/namespaces/metadata}"
@@ -49,6 +50,18 @@ def attrs(element: _Element) -> dict[str, str]:
     The namespace prefix is dropped, so `xml:lang` becomes `lang` and `fo:color` becomes `color`.
     """
     return {k.rpartition("}")[2]: v for k, v in element.attrib.items()}
+
+
+def serialise(element: _Element) -> str:
+    """Returns an element and its content as XML text, to be read on its own.
+
+    The text after the element is left out. Namespaces are declared on the element where its
+    content uses them, and not for the namespaces of its ancestors that it does not use.
+    """
+    copy = deepcopy(element)
+    copy.tail = None
+    etree.cleanup_namespaces(copy)
+    return etree.tostring(copy, encoding="unicode")
 
 
 def find_first(parent: _Element, namespace: str, names: Collection[str]) -> _Element | None:
@@ -163,23 +176,43 @@ def parse_date(raw: str | None, tag: str, attribute: str, drift: Drift) -> dt.da
 def parse_extent(raw: str | None, tag: str, attribute: str, drift: Drift) -> Extent | None:
     """Reads an extent such as `E+W+S`.
 
-    Each token that is not a region is reported to drift and left out of the result. Returns None
-    if `raw` is missing or empty.
+    The value is read all or nothing, as `Extent.parse` does. Returns None if `raw` is missing or
+    blank, is a known source error, or is not fully readable. A value that is not readable is
+    reported to drift as a whole.
     """
-    if not raw:
+    if raw is None or not raw.strip():
         return None
-    return Extent.parse(raw, on_unrecognised=lambda t: drift.bad_value(tag, attribute, t))
+    extent = Extent.parse(raw)
+    if extent is None and not is_source_error(raw):
+        drift.bad_value(tag, attribute, raw)
+    return extent
+
+
+_BOOLEANS = {"true": True, "1": True, "false": False, "0": False}
 
 
 def flag(raw: str | None, tag: str, attribute: str, drift: Drift) -> bool:
-    """Reads a `true` or `false` attribute.
+    """Reads a boolean attribute, as `xsd:boolean` writes it: `true`, `false`, `1` or `0`.
 
-    Returns False if the attribute is absent. Any value other than `true` or `false` is reported
-    to drift and read as False.
+    Surrounding whitespace is ignored, as `xsd:boolean` ignores it. An absent attribute is read
+    as False.
+
+    Args:
+        raw: The attribute value, or None if the attribute is absent.
+        tag: The name of the element that held the attribute, for the drift report.
+        attribute: The name of the attribute, for the drift report.
+        drift: The collector that receives a value that is not a boolean.
+
+    Returns:
+        The value. A value that is not a boolean is reported to drift and read as False.
     """
-    if raw is not None and raw not in ("true", "false"):
+    if raw is None:
+        return False
+    value = _BOOLEANS.get(raw.strip())
+    if value is None:
         drift.bad_value(tag, attribute, raw)
-    return raw == "true"
+        return False
+    return value
 
 
 # ---- Nodes ----------------------------------------------------------------------------------
@@ -193,6 +226,7 @@ def build_node(
     *,
     read: Collection[str] = (),
     keep_rest: bool = False,
+    known: Collection[str] | None = None,
     **fields: Any,
 ) -> _N:
     """Builds a model node from the attributes of an element.
@@ -207,6 +241,9 @@ def build_node(
             reported.
         keep_rest: If true, the attributes not in `mapping` or `read` are collected in the
             node's `attrs` field. Otherwise they are reported to drift.
+        known: Attributes that are expected among the rest. When given, any other attribute among
+            the rest is reported to drift, and is still collected if `keep_rest` is true. When
+            omitted, no attribute is reported if `keep_rest` is true.
         **fields: The remaining fields of the node, passed to `cls` as they are.
 
     Returns:
@@ -221,7 +258,8 @@ def build_node(
     if keep_rest:
         fields["attrs"] = rest
     node = cls(**values, **fields)
-    if not keep_rest:
+    if known is not None or not keep_rest:
         for name in rest:
-            drift.unknown_attribute(local(element), name)
+            if name not in (known or ()):
+                drift.unknown_attribute(local(element), name)
     return node

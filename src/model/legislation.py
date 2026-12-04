@@ -15,11 +15,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from model.content import Block
+from model.content import Block, Resource
 from model.effects import Effect
 from model.extent import Extent
 from model.identity import LegislationId
-from model.provision import Provision
+from model.provision import Provision, Status
 from model.registry import Category
 
 
@@ -78,14 +78,16 @@ class Classification(BaseModel):
     """The classification of a document: its category, main type, minor type and status.
 
     A field is None when the source gives no value, or gives one that is not a known value. An
-    unknown value is reported as drift.
+    unknown value is reported as drift. The exception is `main_type`, which keeps any value that
+    the source gives.
     """
 
     model_config = ConfigDict(frozen=True)
 
     category: Category | None = None
-    # CLML `DocumentMainType`, e.g. "UnitedKingdomPublicGeneralAct". The published schema does not
-    # enumerate it; `model.registry.type_for_clml` maps it to a registered type.
+    # CLML `DocumentMainType` as written, e.g. "UnitedKingdomPublicGeneralAct". It is kept even
+    # when the registry does not know it; `model.registry.type_for_clml` maps it to a registered
+    # type.
     main_type: str | None = None
     minor_type: MinorType | None = None  # secondary legislation only
     status: DocumentStatus | None = None
@@ -108,9 +110,13 @@ class VersionInfo(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    label: str  # "enacted", "made", or the date of a revised version
-    valid_from: dt.date | None = None
-    valid_to: dt.date | None = None  # absent on the latest version
+    # The original version is "enacted" (primary), "made" (secondary) or "adopted" (EU). A revised
+    # version is labelled by its start date, and a version with no start date "latest".
+    label: str
+    valid_from: dt.date | None = None  # `dct:valid`, else the root `RestrictStartDate`
+    # The root `RestrictEndDate`, else the date of the `isReplacedBy` link when it is after
+    # `valid_from`. None does not imply the latest version.
+    valid_to: dt.date | None = None
     replaces: str | None = None  # label of the previous version
     replaced_by: str | None = None
 
@@ -263,7 +269,8 @@ class Commentary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
-    type: CommentaryType
+    type: CommentaryType | None = None  # None if the source gives no readable `Type`
+    raw_type: str | None = None  # the `Type` as written, when it is not a `CommentaryType`
     source: str | None = None  # CLML `Source`: where the note comes from, e.g. "EU"
     content: list[Block] = Field(default_factory=list)
 
@@ -290,6 +297,77 @@ class MarginNote(BaseModel):
     content: list[Block] = Field(default_factory=list)
 
 
+class InForceStatus(StrEnum):
+    """Whether an EU item is in force, and by which legislation it was repealed if not.
+
+    The values are those of the CLML `DocumentCurrentStatus/InForce` attribute.
+    """
+
+    IN_FORCE = "true"
+    UK_REPEALED = "UKRepealed"
+    EU_REPEALED = "EURepealed"
+    UK_EU_REPEALED = "UKEURepealed"
+
+
+class CurrentStatus(BaseModel):
+    """The `DocumentCurrentStatus` of an item.
+
+    It says whether UK legislation has amended the item and whether the item is in force. A field
+    is None when the source does not state it. A `uk_amended` of false is stated by the source
+    and is never inferred.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    uk_amended: bool | None = None
+    in_force: InForceStatus | None = None
+
+
+class AlternativeName(BaseModel):
+    """A name by which a treaty is also known.
+
+    The `slug` is the form of the name that the site accepts in a URL, such as
+    `treaty-of-maastricht`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    slug: str  # CLML `AlternativeName/@Value`
+    name: str | None = None  # CLML `AlternativeName/@Name`: the name as written, e.g. "TEU"
+
+
+class Treaty(BaseModel):
+    """A treaty under which the EU made an item, as listed in the EUR-Lex authority table."""
+
+    model_config = ConfigDict(frozen=True)
+
+    title: str | None = None
+    code: str | None = None  # the entry in the authority table, e.g. "TFEU_2008"
+
+
+class Creator(BaseModel):
+    """An institution that created an EU item, as listed in the EUR-Lex authority table."""
+
+    model_config = ConfigDict(frozen=True)
+
+    label: str | None = None
+    uri: str | None = None
+
+
+class Subject(BaseModel):
+    """A subject classification of an EU item.
+
+    `scheme` is `EuroVoc`, `SubjectMatter` or `DirectoryCode`. The same label can occur under
+    several schemes.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    label: str | None = None
+    uri: str | None = None
+    scheme: str | None = None
+
+
 class EUMetadata(BaseModel):
     """The metadata that only EU-origin documents have."""
 
@@ -299,9 +377,10 @@ class EUMetadata(BaseModel):
     eli: str | None = None
     cellar: str | None = None
     official_journal: str | None = None
-    treaties: list[str] = Field(default_factory=list)
-    created_by: list[str] = Field(default_factory=list)
-    subjects: list[str] = Field(default_factory=list)
+    alternative_names: list[AlternativeName] = Field(default_factory=list)  # treaties only
+    treaties: list[Treaty] = Field(default_factory=list)
+    created_by: list[Creator] = Field(default_factory=list)
+    subjects: list[Subject] = Field(default_factory=list)
     eurlex_modified: dt.datetime | None = None
     alternative_title: str | None = None  # the short form of the title, e.g. without the subject
     raw_notice_xml: str | None = None  # the EUR-Lex document notice, unparsed
@@ -323,6 +402,9 @@ class LegislationMetadata(BaseModel):
     number: str
     alt_numbers: list[AlternativeNumber] = Field(default_factory=list)
     isbn: str | None = None
+    # CLML `DepartmentCode`: the department's domestic serial number, printed on the first page
+    # of secondary legislation.
+    department_code: str | None = None
 
     title: str
     description: str | None = None  # the long title
@@ -332,12 +414,19 @@ class LegislationMetadata(BaseModel):
     version: VersionInfo
     dates: Dates = Field(default_factory=Dates)
     extent: Extent | None = None  # the document's overall extent
+    # CLML root `Status`: why the document as a whole is not in force, e.g. repealed. Empty when
+    # the root states none. It is not the `DocumentStatus` of the classification.
+    status: frozenset[Status] = frozenset()
     territorial_application: Extent | None = None  # the territories it applies in, if stated
     modified: dt.date | None = None  # when legislation.gov.uk last changed the record
     related: list[Related] = Field(default_factory=list)
     associated: list[AssociatedDocument] = Field(default_factory=list)
     unapplied_effects: list[Effect] = Field(default_factory=list)
     eu: EUMetadata | None = None
+    current_status: CurrentStatus | None = None  # CLML `DocumentCurrentStatus`
+    # CLML Dublin Core elements (`dc:`, `dct:`) not read into another field, such as `publisher`,
+    # `creator`, `contributor`, `date`, `source`, `rights`, `type` and `format`: texts by local name.
+    dublin_core: dict[str, list[str]] = Field(default_factory=dict)
 
     source: Source
     has_text: bool  # false when the source holds metadata only (e.g. a PDF-only item)
@@ -346,8 +435,8 @@ class LegislationMetadata(BaseModel):
 class Legislation(LegislationMetadata):
     """One version of an item of legislation, with its text.
 
-    It adds to the metadata the provision tree (`body`) and the commentaries, footnotes and
-    margin notes that the text refers to by id.
+    It adds to the metadata the provision tree (`body`) and the commentaries, footnotes, margin
+    notes and resources that the text refers to by id.
     """
 
     # Top-level provisions in document order (prelims, body, schedules, appendices, notes).
@@ -355,6 +444,8 @@ class Legislation(LegislationMetadata):
     commentaries: dict[str, Commentary] = Field(default_factory=dict)
     footnotes: dict[str, Footnote] = Field(default_factory=dict)
     margin_notes: dict[str, MarginNote] = Field(default_factory=dict)
+    # The files that images and included documents in the text refer to, by id.
+    resources: dict[str, Resource] = Field(default_factory=dict)
 
     def walk(self, *, variants: bool = True) -> Iterator[Provision]:
         """Yields every provision of the document in document order.

@@ -51,7 +51,7 @@ The table below summarises the different types of legislation by legislature inc
 | UK Parliament | `ukpga` UK Public General Acts (1801–1962) | Regnal year + chapter, e.g. *Statute of Westminster 1931 (22 & 23 Geo. 5 c. 4)* | `uksro` UK Statutory Rules and Orders (to 1947) | TBC |
 |  | `ukpga` UK Public General Acts (1963–) | Chapter, e.g. *Data Protection Act 2018 (c. 12)* | `uksi` UK Statutory Instruments (1948–) | S.I. year/number, e.g. *The Detergents Regulations 2005 (S.I. 2005/2469)* |
 |  | `ukla` UK Local Acts | Chapter in Roman numerals, e.g. *London Local Authorities Act 1996 (c. ix)* | `ukmo` UK Ministerial Orders | TBC |
-|  | `ukppa` UK Private and Personal Acts | TBC |  |  |
+|  | `ukppa` UK Private and Personal Acts | TBC | `nisi` Northern Ireland Orders in Council (1972–)[^nisi] | S.I. + (N.I. n), e.g. *S.I. 2005/860 (N.I. 3)* |
 | Parliament of Northern Ireland | `apni` Acts of the Parliament of Northern Ireland (1921–1972) | TBC | `nisro` Northern Ireland Statutory Rules and Orders (1922–1973) | TBC |
 | Scottish Parliament | `asp` Acts of the Scottish Parliament (1999–) | asp n, e.g. *Human Tissue (Scotland) Act 2006 (asp 4)* | `ssi` Scottish Statutory Instruments (1999–) | S.S.I. year/number, e.g. *The Tuberculosis (Scotland) Order 2005 (S.S.I. 2005/434)* |
 | National Assembly for Wales / Senedd Cymru | `mwa` Measures of the National Assembly for Wales (2008–2011) | nawm n, e.g. *NHS (Redress) (Wales) Measure 2008 (nawm 1)* | `wsi` Welsh Statutory Instruments (1999–) | S.I. + (W. n), e.g. *S.I. 2005/1234 (W. 22)* |
@@ -59,10 +59,9 @@ The table below summarises the different types of legislation by legislature inc
 |  | `asc` Acts of Senedd Cymru (2020–) | asc n, e.g. *Health and Social Care (Quality and Engagement) (Wales) Act 2020 (asc 1)* |  |  |
 | Northern Ireland Assembly | `mnia` Measures of the Northern Ireland Assembly (1974) | TBC | `nisr` Northern Ireland Statutory Rules (1974–) | S.R. year/number, e.g. *The Quarries Regulations (Northern Ireland) 2006 (S.R. 2006/205)* |
 |  | `nia` Acts of the Northern Ireland Assembly | c. (N.I.), e.g. *Social Security Act (Northern Ireland) 2002 (c. 10)* |  |  |
-|  | `nisi` Northern Ireland Orders in Council (1972–)[^nisi] | S.I. + (N.I. n), e.g. *S.I. 2005/860 (N.I. 3)* |  |  |
 | Church Assembly (to 1970) / General Synod | `ukcm` Church Measures (1920–) | Measure No., e.g. *Clergy Discipline Measure 2003 (No. 3)* | `ukci` Church Instruments | TBC |
 
-[^nisi]: Northern Ireland Orders in Council are technically secondary legislation of the UK Parliament, but we treat them as primary legislation of Northern Ireland. They were made during periods of direct rule.
+[^nisi]: Northern Ireland Orders in Council are secondary legislation of the UK Parliament, and we classify them as legislation.gov.uk does. The UK Parliament approves them by affirmative resolution. For most purposes they are treated like primary legislation of Northern Ireland (for example, MPs cannot amend them in Westminster debates). They were made during periods of direct rule.
 
 ### Lex as a copy of legislation.gov.uk
 

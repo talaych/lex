@@ -1,14 +1,17 @@
 """Inline runs and blocks: the text that a provision holds.
 
 Inline runs (`Inline`) make up a line of text: plain characters, marked text, citations, links,
-amendments, note references and elisions. Blocks (`Block`) are the units that hold runs:
-paragraphs, lists, tables, quoted amendments and the elements the model keeps by name. Provisions
-(`model.provision`) hold blocks and child provisions. Every node is immutable and carries a
-`kind` tag, which Pydantic uses to choose the right class when it loads stored data.
+amendments, note references, elisions, mathematical expressions and images. Blocks (`Block`) are
+the units that hold runs: paragraphs, lists, tables, figures, formulae, quoted amendments and the
+elements the model keeps by name. Provisions (`model.provision`) hold blocks and child provisions.
+Every node is immutable and carries a `kind` tag, which Pydantic uses to choose the right class
+when it loads stored data. `Resource` describes a file that an image or included document refers
+to.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,8 +70,9 @@ class Citation(_Node):
     id: str | None = None  # a `Citation` is the target of `citation_ref` in sub-references
     section_ref: str | None = None  # for a reference to a provision of the cited item
     citation_ref: str | None = None  # for a sub-reference: the `id` of the cited item's `Citation`
-    # Other attributes of a sub-reference (`Operative`, and `UpTo`, `Type`, `StartSectionRef`,
-    # `EndSectionRef` for a range of provisions).
+    # The attributes that have no field above, as written. A citation has `Locator`,
+    # `Prospective`, the series numbers (`WelshNumber` and so on) and others. A sub-reference has
+    # `Operative`, `Type`, and `UpTo`, `StartSectionRef` and `EndSectionRef` for a range.
     attrs: dict[str, str] = Field(default_factory=dict)
     children: list[Inline]
 
@@ -82,6 +86,11 @@ class Link(_Node):
     kind: Literal["link"] = "link"
     uri: str | None = None
     ref: str | None = None
+    id: str | None = None
+    title: str | None = None  # the title of an external link's target
+    # The attributes that have no field above, as written: `DocumentURI` (the page form of the
+    # `IdURI` that is in `uri`) and `EndRef` for a range of elements.
+    attrs: dict[str, str] = Field(default_factory=dict)
     children: list[Inline]
 
 
@@ -100,6 +109,10 @@ class Amendment(_Node):
     correction: bool = False  # the amendment corrects an error rather than changing the law
     retain_text: bool = False  # for a repeal: the text still applies elsewhere
     substitution_ref: str | None = None  # for a repeal: the change id of the replacing addition
+    prospective: bool = False  # the amending provision is not yet in force
+    # The attributes that have no field above, as written: `Status` (`Proposed` for an amending
+    # provision in a bill or draft instrument), `Mark` and `id`.
+    attrs: dict[str, str] = Field(default_factory=dict)
     children: list[Inline]
 
 
@@ -127,6 +140,36 @@ class Elision(_Node):
     text: str
 
 
+class Math(_Node):
+    """A mathematical expression, kept as the MathML `math` element that it was written as.
+
+    `xml` holds that element, serialised. It declares the MathML namespace, so it can be read on
+    its own. `children` is the text of the expression without its markup, for search and for code
+    that walks the runs of a paragraph.
+    """
+
+    kind: Literal["math"] = "math"
+    xml: str
+    children: list[Inline] = Field(default_factory=list)
+
+
+class Image(_Node):
+    """An image, shown from a resource of the document.
+
+    It is a run when it sits in a line of text, and a block when it is a child of a `Figure`.
+    `resource` is the id of the `Resource` that holds the file. The sizes are as written: `auto`,
+    `scale-to-fit`, `fit-page-to-image`, `spread`, or a number with the unit `pt`, `em` or `%`.
+    A size that is absent is `auto`.
+    """
+
+    kind: Literal["image"] = "image"
+    id: str | None = None
+    resource: str  # CLML `ResourceRef`
+    description: str | None = None
+    width: str | None = None
+    height: str | None = None
+
+
 class FallbackInline(_Node):
     """Any inline markup that the model does not interpret.
 
@@ -141,7 +184,7 @@ class FallbackInline(_Node):
 
 # Any inline run. The `kind` field says which class a value is.
 Inline = Annotated[
-    Text | Marked | Citation | Link | Amendment | NoteRef | Elision | FallbackInline,
+    Text | Marked | Citation | Link | Amendment | NoteRef | Elision | Math | Image | FallbackInline,
     Field(discriminator="kind"),
 ]
 
@@ -185,15 +228,205 @@ class ListBlock(_Node):
     items: list[ListItem]
 
 
-class Table(_Node):
-    """A table, kept as the XHTML `table` element that it was written as.
+class _TablePart(_Node):
+    """Base class of a table and its parts: an `id` and the attributes that have no field."""
 
-    `xhtml` holds that element, serialised.
+    id: str | None = None  # `id`, in the format t00000
+    # The other attributes by local name, as written, so `fo:border-top-style` is
+    # `border-top-style`. They are the borders, colours, sizes, alignment and the like. A table
+    # element that has two attributes with the same local name is reported to drift.
+    attrs: dict[str, str] = Field(default_factory=dict)
+
+
+class Cell(_TablePart):
+    """One cell of a row: a `td`, or a `th` when `heading` is true.
+
+    The content is in `blocks`, converted as the content of a provision is: paragraphs, lists,
+    figures, nested tables and child provisions. Text that the cell holds directly is a
+    paragraph. A footnote that the cell defines is a `Tagged` block named `Footnote`.
+    """
+
+    heading: bool = False  # `th` rather than `td`
+    colspan: int = 1  # `colspan`: the number of columns that the cell spans
+    rowspan: int = 1  # `rowspan`: the number of rows that the cell spans
+    blocks: list[Content] = Field(default_factory=list)
+
+
+class Row(_TablePart):
+    """A row of cells: a `tr`."""
+
+    cells: list[Cell]
+
+
+class RowGroup(_TablePart):
+    """A group of rows: a `thead`, `tbody` or `tfoot`, which `Table` tells apart by field."""
+
+    rows: list[Row]
+
+
+class Column(_TablePart):
+    """The properties of a column, or of several: a `col`, or a `colgroup` when `group` is true.
+
+    `columns` holds the `col` elements of a `colgroup`.
+    """
+
+    group: bool = False  # `colgroup` rather than `col`
+    span: int = 1  # `span`: the number of columns that the element applies to
+    columns: list[Column] = Field(default_factory=list)
+
+
+class Table(_TablePart):
+    """A table, as the XHTML `table` element of CLML describes it.
+
+    It has an optional `caption`, the column properties, an optional header group (`thead`), one
+    or more body groups (`tbody`) and an optional footer group (`tfoot`). Each group holds rows
+    and each row holds cells. A cell that spans columns or rows is one `Cell` with a `colspan` or
+    `rowspan`, so the rows hold fewer cells than the table has columns. An element that the schema
+    does not allow where it is found is kept as a fallback block in a cell of its own, and
+    reported to drift.
+
+    A `Tabular` can hold several tables, and each takes the attributes of the `Tabular`. Its
+    number, title and text are blocks that come before the tables.
     """
 
     kind: Literal["table"] = "table"
-    xhtml: str
+    cols: int | None = None  # `cols`: the number of columns
+    summary: str | None = None  # `summary`: a description for accessibility
+    caption: Tagged | None = None  # `caption`: runs, with `align` and the other attributes
+    columns: list[Column] = Field(default_factory=list)  # `colgroup` elements, or `col` elements
+    header: RowGroup | None = None  # `thead`
+    body: list[RowGroup] = Field(default_factory=list)  # `tbody`, which may repeat
+    footer: RowGroup | None = None  # `tfoot`
     landscape: bool = False  # the `Orientation` of the CLML `Tabular` that holds the table
+    # The attributes of the `Tabular`, which say where and when the tables apply. None, or empty
+    # for `status`, means that the `Tabular` does not state them. `extent` is not inherited from
+    # the enclosing provision.
+    extent: Extent | None = None  # `RestrictExtent`
+    territorial_application: Extent | None = None  # `TerritorialApplication`
+    start: dt.date | None = None  # `RestrictStartDate`
+    end: dt.date | None = None  # `RestrictEndDate`
+    status: frozenset[str] = frozenset()  # `Status`, as the values of `model.provision.Status`
+
+
+class Figure(_Node):
+    """A figure: images with an optional number, title, text and notes.
+
+    `blocks` holds them in the order they were written. The images are `Image` blocks. The
+    `orientation` is as written, and the schema gives it as `portrait` or `landscape`. `layout`
+    is the `ImageLayout`: `vertical`, `horizontal` or a matrix such as `matrix-2-wide`.
+    """
+
+    kind: Literal["figure"] = "figure"
+    id: str | None = None
+    orientation: str | None = None
+    layout: str | None = None
+    blocks: list[Block] = Field(default_factory=list)
+
+
+class IncludedDocument(_Node):
+    """A document that is not marked up as CLML, shown from a resource of the document.
+
+    `resource` is the id of the `Resource` that holds it. `runs` is the explanatory text that
+    the element may hold.
+    """
+
+    kind: Literal["included_document"] = "included_document"
+    id: str | None = None
+    resource: str  # CLML `ResourceRef`
+    runs: list[Inline] = Field(default_factory=list)
+
+
+class Form(_Node):
+    """A form, written as an included document or as markup.
+
+    The `content` holds the number, title and reference of the form, and then either its
+    `IncludedDocument` blocks or the provisions and blocks that make up its text. `orientation`
+    is as written.
+    """
+
+    kind: Literal["form"] = "form"
+    id: str | None = None
+    orientation: str | None = None
+    content: list[Content] = Field(default_factory=list)
+
+
+class KeyListItem(_Node):
+    """One entry of a key list: the key, and the text that defines it."""
+
+    id: str | None = None
+    key: list[Inline]
+    definition: ListItem
+
+
+class KeyList(_Node):
+    """A list of keys and their definitions, such as the legend of a formula.
+
+    `separator` is the text that goes between a key and its definition, when the source gives
+    one. `attrs` holds the other attributes, as written.
+    """
+
+    kind: Literal["key_list"] = "key_list"
+    id: str | None = None
+    separator: str | None = None
+    attrs: dict[str, str] = Field(default_factory=dict)
+    items: list[KeyListItem]
+
+
+class Formula(_Node):
+    """A mathematical formula and the legend that explains its symbols.
+
+    The formula is in `runs`: `Math` runs, which may be wrapped in amendment runs when the formula
+    was added, substituted or repealed. `equation_number` is the number of the equation, when it
+    has one, and `where` the legend, as a key list, a list or paragraphs. `alt_version_refs` are
+    the ids of the `Version` elements that hold other forms of the formula, such as an image.
+    """
+
+    kind: Literal["formula"] = "formula"
+    id: str | None = None
+    alt_version_refs: list[str] = Field(default_factory=list)
+    attrs: dict[str, str] = Field(default_factory=dict)  # the other attributes, as written
+    equation_number: list[Inline] = Field(default_factory=list)
+    runs: list[Inline]
+    where: list[Block] = Field(default_factory=list)
+
+
+class ResourceVersion(BaseModel):
+    """One form in which a resource is held: a file that is located by reference, or content.
+
+    `kind` says which. An `external` version has a `uri`. A `binary` version has the base64 text
+    of the file in `data`. An `xml` version has the serialised XML in `data`. `format` is the file
+    format, such as `png` or `pdf`, when the source gives one. The sizes are as for `Image`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["external", "binary", "xml"]
+    id: str | None = None
+    uri: str | None = None
+    format: str | None = None
+    width: str | None = None
+    height: str | None = None
+    data: str | None = None
+
+
+class Resource(BaseModel):
+    """A file that the text refers to, such as the image in a figure or a form.
+
+    A resource has an id, which `Image.resource` and `IncludedDocument.resource` name. It has one
+    or more versions, and the first is the one that `uri` gives. `group` is the id of the
+    resource group that holds it, if there is one.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    group: str | None = None
+    versions: list[ResourceVersion] = Field(default_factory=list)
+
+    @property
+    def uri(self) -> str | None:
+        """Returns the URI of the first version that is located by reference, or None."""
+        return next((v.uri for v in self.versions if v.uri), None)
 
 
 class FallbackBlock(_Node):
@@ -214,31 +447,38 @@ class Tagged(_Node):
 
     Examples are `LongTitle`, `DateText`, `Signee`, `BlockText` (an indented block) and
     `Reference`. The model does not interpret them. The content is in `runs` when the element
-    holds only text and inline markup, and otherwise in `blocks`.
+    holds only text and inline markup, and otherwise in `blocks`. `IntroductoryText` holds `P`
+    elements, so its `blocks` are child provisions.
     """
 
     kind: Literal["tagged"] = "tagged"
     tag: str
     attrs: dict[str, str] = Field(default_factory=dict)
     runs: list[Inline] = Field(default_factory=list)
-    blocks: list[Block] = Field(default_factory=list)
+    blocks: list[Content] = Field(default_factory=list)
 
 
 class QuotedAmendment(_Node):
     """Text of another enactment that an amendment quotes.
 
-    It comes from a CLML `BlockAmendment` or `Extract` element. The quote may hold whole
-    provisions, with their own numbers, so `content` can contain child provisions as well as
-    blocks.
+    It comes from a CLML `BlockAmendment`, which quotes the new text of an enactment that is being
+    amended, or from a `BlockExtract`, which quotes text of another document. `tag` says which.
+    The quote may hold whole provisions, with their own numbers, so `content` can contain child
+    provisions as well as blocks.
     """
 
     kind: Literal["quoted_amendment"] = "quoted_amendment"
+    tag: Literal["BlockAmendment", "BlockExtract"] = "BlockAmendment"
     format: str | None = None  # CLML `Format`
-    # CLML `TargetClass`, `TargetSubClass` and `Context`: what kind of enactment is amended, and
-    # whether the quote belongs in its main text or a schedule. `PartialRefs`: ids of the
-    # paragraphs the quote continues from.
+    # CLML `TargetClass` and `TargetSubClass` of an amendment: what kind of enactment is amended.
     target_class: str | None = None
     target_subclass: str | None = None
+    # CLML `SourceClass` and `SourceSubClass` of an extract: what kind of enactment the text is
+    # from.
+    source_class: str | None = None
+    source_subclass: str | None = None
+    # CLML `Context`: whether the quote belongs in the main text or a schedule. `PartialRefs`: ids
+    # of the paragraphs the quote continues from.
     context: str | None = None
     partial_refs: str | None = None
     # The quoted text and provisions in document order (`Content` is defined in model.provision).
@@ -248,6 +488,17 @@ class QuotedAmendment(_Node):
 
 # Any block. The `kind` field says which class a value is.
 Block = Annotated[
-    Paragraph | ListBlock | Table | Tagged | FallbackBlock | QuotedAmendment,
+    Paragraph
+    | ListBlock
+    | Table
+    | Image
+    | Figure
+    | IncludedDocument
+    | Form
+    | KeyList
+    | Formula
+    | Tagged
+    | FallbackBlock
+    | QuotedAmendment,
     Field(discriminator="kind"),
 ]

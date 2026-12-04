@@ -23,7 +23,7 @@ from model.clml.xml import (
     parse_date,
     parse_extent,
 )
-from model.content import Amendment, Elision, Inline, Marked, NoteRef, Text
+from model.content import Amendment, Block, Elision, Image, Inline, NoteRef, Text
 from model.extent import Extent
 from model.identity import normalise_uri, provision_uri
 from model.provision import Provision, ProvisionKind, Status
@@ -54,6 +54,7 @@ STRUCTURAL_KINDS: Mapping[str, ProvisionKind] = {
     "Division": ProvisionKind.DIVISION,
     "Pblock": ProvisionKind.CROSSHEADING,
     "PsubBlock": ProvisionKind.SUBHEADING,
+    "P": ProvisionKind.PARAGRAPH,
     "P1group": ProvisionKind.GROUP,
     "P2group": ProvisionKind.GROUP,
     "P3group": ProvisionKind.GROUP,
@@ -97,6 +98,8 @@ _GROUP_KEPT = (
     "start",
     "end",
     "status",
+    "alt_dates",
+    "valid_dates",
     "confers_power",
     "blanket_amendment",
     "commentary_refs",
@@ -114,8 +117,6 @@ _UNKEPT_ATTRIBUTES = frozenset(
         "AltVersionRefs",
         "FragmentId",
         "Version",
-        "AltDates",
-        "ValidDates",
         "NumberFormat",
         "shortId",
     }
@@ -139,12 +140,18 @@ _PROVISION_ATTRIBUTES = _UNKEPT_ATTRIBUTES | frozenset(
         "ConfersPower",
         "BlanketAmendment",
         "FootnoteRef",
+        "AltDates",
+        "ValidDates",
     }
 )
 
 # The numbered provisions `P1` to `P7`; the group captures the level.
 _LEVEL = re.compile(r"P([1-7])$")
-_SPACES = re.compile(r" +")
+# Runs of whitespace of any kind, including the non-breaking space.
+_SPACES = re.compile(r"\s+")
+# The elements that hold text quoted from another enactment. A provision inside one is not part
+# of this document.
+_QUOTATIONS = frozenset({"BlockAmendment", "BlockExtract"})
 
 
 class ProvisionParser:
@@ -203,7 +210,8 @@ class ProvisionParser:
 
         The remaining children are converted by `BlockParser.parse_content`. That puts the text and
         the child provisions in one list in document order, so text that follows a child
-        provision (such as the words closing a list of paragraphs) keeps its place.
+        provision (such as the words closing a list of paragraphs) keeps its place. Whatever else a
+        `TitleBlock` holds beside its heading comes first.
 
         An element whose name is not in `STRUCTURAL_KINDS` is parsed in the same way, with kind
         `OTHER`, and reported to drift.
@@ -223,11 +231,11 @@ class ProvisionParser:
             parent = element.getparent()
             self.drift.unknown_element(name, "" if parent is None else local(parent))
             kind = ProvisionKind.OTHER
-        fields, extent, skip = self._read_fields(element, parent_extent)
+        fields, extent, skip, lead = self._read_fields(element, parent_extent)
         return Provision(
             tag=name,
             kind=kind,
-            content=self.parser.blocks.parse_content(element, extent, skip),
+            content=[*lead, *self.parser.blocks.parse_content(element, extent, skip)],
             concurrent=self.parse_concurrent(element, parent_extent),
             **fields,
         )
@@ -244,7 +252,8 @@ class ProvisionParser:
         2. A Welsh-language version is skipped, as is a version that is already being converted
            (one that refers back to itself).
         3. Otherwise each child of the version that is marked `Concurrent` is parsed like the
-           main provision. Children that are not so marked are not variants and are ignored.
+           main provision. Children that are not so marked are not variants and are ignored. The
+           mark is read as a boolean attribute, so a value that is not one is reported to drift.
 
         Args:
             element: The provision element whose variants are wanted.
@@ -266,7 +275,7 @@ class ProvisionParser:
                 out.extend(
                     self.parse_provision(child, parent_extent)
                     for child in children(version)
-                    if child.get("Concurrent") == "true"
+                    if flag(child.get("Concurrent"), local(child), "Concurrent", self.drift)
                 )
             finally:
                 self.parser.resolving.discard(ref)
@@ -278,10 +287,12 @@ class ProvisionParser:
         The list starts with the element's own `HEADING` provision, if it has one, and continues
         with its children as provisions.
         """
-        fields, extent, skip = self._read_fields(element, parent_extent)
+        fields, extent, skip, lead = self._read_fields(element, parent_extent)
         out: list[Provision] = []
         if any(fields[name] for name in _GROUP_KEPT):
-            out.append(Provision(tag=local(element), kind=ProvisionKind.HEADING, **fields))
+            out.append(
+                Provision(tag=local(element), kind=ProvisionKind.HEADING, content=[*lead], **fields)
+            )
         out.extend(
             self.parse_provision(child, extent) for child in children(element) if child not in skip
         )
@@ -289,13 +300,14 @@ class ProvisionParser:
 
     def _read_fields(
         self, element: _Element, parent_extent: Extent | None
-    ) -> tuple[dict[str, Any], Extent | None, list[_Element]]:
+    ) -> tuple[dict[str, Any], Extent | None, list[_Element], list[Block]]:
         """Reads the fields of a `Provision` that come from the element itself.
 
         These are the element's attributes, its number and its heading. Footnote and commentary
-        references on the number and heading are collected into the reference fields. Footnote
-        references on the element are also recorded in the parser's note references, to be checked
-        once the footnotes are read.
+        references on the number and heading are collected into the reference fields, together
+        with the `CommentaryRef` children of the element, which refer to the element as a whole.
+        Footnote references on the element are also recorded in the parser's note references, to
+        be checked once the footnotes are read.
 
         The prelims have no number or heading to read: the fields that hold them, and the
         punctuation and reference fields that go with them, are left empty, and nothing is added to
@@ -307,32 +319,42 @@ class ProvisionParser:
             parent_extent: The extent of the enclosing provision.
 
         Returns:
-            A tuple of three items:
+            A tuple of four items:
 
             1. The fields, by name, ready to pass to `Provision`.
-            2. The extent that the element's children inherit: its own `RestrictExtent`, else
-               `parent_extent`.
-            3. The child elements that were read as number or heading. The caller leaves them out
-               of the content.
+            2. The extent that the element's children inherit: its own `RestrictExtent` if that
+               names a region, else `parent_extent`.
+            3. The child elements that were read as number, heading or commentary reference. The
+               caller leaves them out of the content.
+            4. The blocks that the heading element holds beside the heading, which come at the
+               start of the content.
         """
         name = local(element)
         inline = self.parser.inline
         check_attributes(element, _PROVISION_ATTRIBUTES, self.drift)
         own = self._read_extent(element.get("RestrictExtent"), name, "RestrictExtent")
-        extent = own or parent_extent
-        commentary: list[str] = []
+        extent = own if own is not None else parent_extent
+        inherited = own if own is not None and own.regions else parent_extent
         footnotes: list[str] = (element.get("FootnoteRef") or "").split()
         self.parser.note_refs.extend(("footnote", ref) for ref in footnotes)
         skip: list[_Element] = []
         prelims = STRUCTURAL_KINDS.get(name) is ProvisionKind.PRELIMS
+
+        commentary: list[str] = []
+        if not prelims and (refs := [c for c in children(element) if local(c) == "CommentaryRef"]):
+            skip += refs
+            commentary += _note_ids(inline.parse_items(refs, name))[0]
 
         number = punc_before = punc_after = None
         number_runs: list[Inline] = []
         if not prelims and (number_el := _first(element, *NUMBER_ELEMENTS)) is not None:
             skip.append(number_el)
             runs = inline.parse_inline(number_el)
-            number = _plain(runs) or None
-            if _has_markup(runs):
+            text, alternatives = _plain(runs)
+            number = text or None
+            if alternatives:
+                self.drift.alternative_texts(local(number_el))
+            if _needs_runs(runs, number):
                 number_runs = runs
             number_commentary, number_footnotes = _note_ids(runs)
             commentary += number_commentary
@@ -341,10 +363,13 @@ class ProvisionParser:
             punc_before, punc_after = number_el.get("PuncBefore"), number_el.get("PuncAfter")
 
         title: list[Inline] = []
+        lead: list[Block] = []
         heading = None if prelims else self._find_heading(element)
         if heading is not None:
             title_el: _Element | None = heading[0]
             skip.append(heading[1])
+            if heading[1] is not title_el:
+                lead = self.parser.blocks.parse_blocks(heading[1], skip=[title_el])
         else:
             title_el = None if prelims else _group_title(element)
         if title_el is not None:
@@ -369,6 +394,8 @@ class ProvisionParser:
                 element.get("RestrictStartDate"), name, "RestrictStartDate", self.drift
             ),
             "end": parse_date(element.get("RestrictEndDate"), name, "RestrictEndDate", self.drift),
+            "alt_dates": _tokens(element.get("AltDates")),
+            "valid_dates": _tokens(element.get("ValidDates")),
             "status": self._read_status(element.get("Status"), name),
             "confers_power": flag(element.get("ConfersPower"), name, "ConfersPower", self.drift),
             "blanket_amendment": flag(
@@ -377,14 +404,15 @@ class ProvisionParser:
             "commentary_refs": _unique(commentary),
             "footnote_refs": _unique(footnotes),
         }
-        return fields, extent, skip
+        return fields, inherited, skip, lead
 
     def _find_heading(self, element: _Element) -> tuple[_Element, _Element] | None:
         """Finds the heading of an element.
 
-        The heading is the first `Title` child. Failing that, it is the `Title` inside a
-        `TitleBlock` child, provided that the block holds nothing else. The attributes of the
-        elements involved are checked here.
+        The heading is the first `Title` child. Failing that, it is the first `Title` inside the
+        first `TitleBlock` child. Any other `Title`, `Subtitle` or further `TitleBlock` is not part
+        of the heading and stays in the content. The attributes of the elements involved are
+        checked here.
 
         Returns:
             A tuple of the `Title` to read and the child of `element` to leave out of the content
@@ -395,18 +423,22 @@ class ProvisionParser:
             check_attributes(title, _TITLE_ATTRIBUTES, self.drift)
             return title, title
         block = _first(element, "TitleBlock")
-        if block is not None:
-            kids = list(children(block))
-            if len(kids) == 1 and local(kids[0]) == "Title":
-                check_attributes(block, (), self.drift)
-                check_attributes(kids[0], _TITLE_ATTRIBUTES, self.drift)
-                return kids[0], block
+        if block is not None and (title := _first(block, "Title")) is not None:
+            check_attributes(block, (), self.drift)
+            check_attributes(title, _TITLE_ATTRIBUTES, self.drift)
+            return title, block
         return None
 
     def _read_extent(self, raw: str | None, tag: str, attribute: str) -> Extent | None:
-        """Parses an extent attribute, treating a value with no recognised region as absent."""
+        """Parses an extent attribute.
+
+        A missing or blank value gives None. A value that cannot be read, because a term of it is
+        unknown, is kept as an extent with no regions, whose `raw` holds what the source said.
+        """
+        if raw is None or not raw.strip():
+            return None
         extent = parse_extent(raw, tag, attribute, self.drift)
-        return extent if extent is not None and extent.regions else None
+        return extent if extent is not None else Extent(regions=frozenset(), raw=raw)
 
     def _read_status(self, raw: str | None, tag: str) -> frozenset[Status]:
         """Parses the whitespace-separated values of `Status`, reporting unknown ones to drift."""
@@ -419,38 +451,70 @@ class ProvisionParser:
         return frozenset(found)
 
     def _read_uri(self, element: _Element) -> str | None:
-        """Returns the element's `IdURI`, else the URI derived from its `id`, else None."""
+        """Returns the element's `IdURI`, else the URI derived from its `id`, else None.
+
+        No URI is derived for a provision inside a quotation, which belongs to another enactment,
+        nor for an `id` that is not a structural one (see `provision_uri`).
+        """
         if raw := element.get("IdURI"):
             return normalise_uri(raw)
-        if ident := element.get("id"):
+        ident = element.get("id")
+        if ident and not any(local(a) in _QUOTATIONS for a in element.iterancestors()):
             return provision_uri(self.parser.work, ident)
         return None
 
 
-def _plain(runs: list[Inline]) -> str:
+def _plain(runs: list[Inline]) -> tuple[str, bool]:
     """Returns the plain text of `runs`, with all markup dropped and spaces collapsed.
 
-    Note references contribute nothing. The text inside marks and amendment markers is kept.
+    Note references and images contribute nothing. The text inside marks and amendment markers is
+    kept. Every kind of whitespace, the non-breaking space included, becomes a single space.
+
+    A retained repeal that names its replacement (`SubstitutionRef`) is an alternative to the
+    addition with that `ChangeId`, and the two apply to different extents. The text is the retained
+    repeal's, the label that still applies outside the amended extent, so a replacing addition
+    among `runs` contributes nothing.
+
+    Returns:
+        A tuple of the text and whether a replacing addition was left out of it.
     """
+    replaced = {
+        run.substitution_ref
+        for run in runs
+        if isinstance(run, Amendment)
+        and run.change == "repeal"
+        and run.retain_text
+        and run.substitution_ref
+    }
     parts: list[str] = []
+    left_out = False
     for run in runs:
         if isinstance(run, Text | Elision):
             parts.append(run.text)
-        elif not isinstance(run, NoteRef):
-            parts.append(_plain(run.children))
-    return _SPACES.sub(" ", "".join(parts)).strip()
+        elif isinstance(run, Amendment) and run.change == "addition" and run.change_id in replaced:
+            left_out = True
+        elif not isinstance(run, NoteRef | Image):
+            text, nested = _plain(run.children)
+            parts.append(text)
+            left_out = left_out or nested
+    return _SPACES.sub(" ", "".join(parts)).strip(), left_out
 
 
-def _has_markup(runs: list[Inline]) -> bool:
-    """Returns whether `runs` hold an amendment marker or a mark, at any depth.
+def _needs_runs(runs: list[Inline], number: str | None) -> bool:
+    """Returns whether `runs` hold anything that `number` and the note references do not.
 
-    Plain text and note references are not markup in this sense.
+    That is so unless the runs, with the note references removed, are a single `Text` that is
+    `number` apart from spaces at its ends (or are empty, when there is no number).
     """
-    return any(
-        isinstance(run, Amendment | Marked)
-        or (not isinstance(run, Text | Elision | NoteRef) and _has_markup(run.children))
-        for run in runs
-    )
+    rest = [run for run in runs if not isinstance(run, NoteRef)]
+    if not number:
+        return bool(rest)
+    return not (len(rest) == 1 and isinstance(rest[0], Text) and rest[0].text.strip(" ") == number)
+
+
+def _tokens(raw: str | None) -> list[str] | None:
+    """Returns the whitespace-separated tokens of an attribute, or None if it is absent."""
+    return None if raw is None else raw.split()
 
 
 def _note_ids(runs: list[Inline]) -> tuple[list[str], list[str]]:
@@ -467,7 +531,7 @@ def _note_ids(runs: list[Inline]) -> tuple[list[str], list[str]]:
                 commentary.append(run.ref)
             elif run.note == "footnote":
                 footnotes.append(run.ref)
-        elif not isinstance(run, Text | Elision):
+        elif not isinstance(run, Text | Elision | Image):
             if isinstance(run, Amendment) and run.commentary_ref:
                 commentary.append(run.commentary_ref)
             nested = _note_ids(run.children)

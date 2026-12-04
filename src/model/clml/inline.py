@@ -15,15 +15,26 @@ from typing import TYPE_CHECKING, Literal
 
 from lxml.etree import _Element
 
-from model.clml.xml import attrs, build_node, check_attributes, flag, local, parse_extent
+from model.clml.xml import (
+    attrs,
+    build_node,
+    check_attributes,
+    check_children,
+    flag,
+    local,
+    parse_extent,
+    serialise,
+)
 from model.content import (
     Amendment,
     Citation,
     Elision,
     FallbackInline,
+    Image,
     Inline,
     Link,
     Marked,
+    Math,
     NoteKind,
     NoteRef,
     Text,
@@ -39,15 +50,18 @@ InlineHandler = Callable[[_Element], list[Inline]]
 # Whitespace inside text is always meaningful. A space between two inline siblings, as in
 # `<Emphasis>a</Emphasis> <Emphasis>b</Emphasis>`, separates two words. Documents differ only in
 # how much whitespace surrounds and splits the text: indentation after a tag, line breaks inside
-# a sentence, or double spaces left where a marker was removed.
+# a sentence, or double spaces left at the boundary of an element.
 #
 # So the text of one paragraph or heading is treated as a single flow and normalised in three
 # rules:
 #
 # 1. Every run of ASCII whitespace becomes one space.
 # 2. A space is dropped when the flow already ends in a space. This holds across element
-#    boundaries and around note references.
+#    boundaries. A note reference, an elision or an image is not a space, so the spaces on both
+#    sides of one are kept.
 # 3. The flow is stripped at both ends.
+#
+# A mark with nothing left inside it, and no id or other attribute, marks no text and is dropped.
 #
 # Non-ASCII spaces, such as the no-break and thin spaces, are deliberate and are kept. Whitespace
 # between block-level elements is not text at all, and `BlockParser` ignores it.
@@ -85,6 +99,38 @@ _CHARACTERS = {
     "BoxPadding": " ",
 }
 
+# The attributes that every inline element may have, by local name (the namespace prefix of
+# `xml:lang` is dropped).
+_COMMON = ("id", "AltVersionRefs", "lang", "space", "base")
+
+# The attributes that the schema defines for each element, in addition to those that the handler
+# maps to fields and to `_COMMON`. A handler keeps these in `attrs`. Any other attribute is also
+# kept and is reported to drift.
+_CITATION = (
+    "Locator",
+    "DOI",
+    "StartSectionRef",
+    "EndSectionRef",
+    "WelshNumber",
+    "ScottishNumber",
+    "NorthernIrishNumber",
+    "CommencementNumber",
+    "LegalNumber",
+    "CommentaryRef",
+    "StartDate",
+    "EndDate",
+    "Prospective",
+    "Series",
+    "Volume",
+    "StartPage",
+    "EndPage",
+    "RegnalYear",
+)
+_CITATION_SUB_REF = ("Type", "Operative", "UpTo", "StartSectionRef", "EndSectionRef")
+# `DocumentURI` is not in the schema. The publishing system adds it beside `IdURI`.
+_INTERNAL_LINK = ("EndRef", "DocumentURI")
+_AMENDMENT = ("Status", "Mark")
+
 # The elements that mark up a span of text. Each becomes a `Marked` run whose `mark` is the
 # lower-cased element name.
 _MARKS = (
@@ -117,6 +163,9 @@ class InlineParser:
     * `Addition`, `Substitution` and `Repeal` become `Amendment` runs.
     * `CommentaryRef`, `FootnoteRef` and `MarginNoteRef` become `NoteRef` runs.
     * `Character` becomes `Text` holding the character that its `Name` stands for.
+    * `math` (MathML) becomes a `Math` run that holds the element as XML text.
+    * `Image` becomes an `Image` run. It is a block when it is a child of a `Figure`, which
+      `BlockParser` converts with `parse_image`.
 
     An element with no handler is kept as a `FallbackInline` and reported to drift. Text that
     contains elisions is split into `Text` and `Elision` runs.
@@ -143,6 +192,8 @@ class InlineParser:
             "FootnoteRef": partial(self._parse_note_ref, "footnote"),
             "MarginNoteRef": partial(self._parse_note_ref, "margin"),
             "Character": self._parse_character,
+            "math": self._parse_math,
+            "Image": self._parse_image,
         }
 
     def parse_items(self, items: Iterable[str | _Element], parent: str) -> list[Inline]:
@@ -217,7 +268,11 @@ class InlineParser:
         ]
 
     def _parse_citation(self, element: _Element) -> list[Inline]:
-        """Converts a `Citation` into a `Citation` run."""
+        """Converts a `Citation` into a `Citation` run.
+
+        Attributes that have no field are kept in `attrs`. Those that the schema does not define
+        for a citation are also reported to drift.
+        """
         mapping = {
             "URI": "uri",
             "Class": "doc_class",
@@ -230,14 +285,23 @@ class InlineParser:
             "SectionRef": "section_ref",
         }
         return [
-            build_node(Citation, element, self.drift, mapping, children=self._parse_runs(element))
+            build_node(
+                Citation,
+                element,
+                self.drift,
+                mapping,
+                keep_rest=True,
+                known=_COMMON + _CITATION,
+                children=self._parse_runs(element),
+            )
         ]
 
     def _parse_citation_sub_ref(self, element: _Element) -> list[Inline]:
         """Converts a `CitationSubRef` into a `Citation` run.
 
         A `CitationSubRef` refers to a provision of a cited item. Attributes that have no field
-        are kept.
+        are kept in `attrs`, and those that the schema does not define for it are also reported
+        to drift.
         """
         mapping = {
             "URI": "uri",
@@ -252,30 +316,46 @@ class InlineParser:
                 self.drift,
                 mapping,
                 keep_rest=True,
+                known=_COMMON + _CITATION_SUB_REF,
                 children=self._parse_runs(element),
             )
         ]
 
     def _parse_internal_link(self, element: _Element) -> list[Inline]:
-        """Converts an `InternalLink` into a `Link` run."""
-        # `DocumentURI` is the page form of `IdURI`, and is not kept.
-        mapping = {"IdURI": "uri", "Ref": "ref"}
+        """Converts an `InternalLink` into a `Link` run.
+
+        Attributes that have no field, such as `DocumentURI`, are kept in `attrs`. Those that the
+        schema does not define for it are also reported to drift.
+        """
+        mapping = {"IdURI": "uri", "Ref": "ref", "id": "id"}
         return [
             build_node(
                 Link,
                 element,
                 self.drift,
                 mapping,
-                read=("DocumentURI",),
+                keep_rest=True,
+                known=_COMMON + _INTERNAL_LINK,
                 children=self._parse_runs(element),
             )
         ]
 
     def _parse_external_link(self, element: _Element) -> list[Inline]:
-        """Converts an `ExternalLink` into a `Link` run."""
+        """Converts an `ExternalLink` into a `Link` run.
+
+        Attributes that have no field are kept in `attrs`. Those that the schema does not define
+        for it are also reported to drift.
+        """
+        mapping = {"URI": "uri", "Title": "title", "id": "id"}
         return [
             build_node(
-                Link, element, self.drift, {"URI": "uri"}, children=self._parse_runs(element)
+                Link,
+                element,
+                self.drift,
+                mapping,
+                keep_rest=True,
+                known=_COMMON,
+                children=self._parse_runs(element),
             )
         ]
 
@@ -283,7 +363,9 @@ class InlineParser:
         """Converts an `Addition`, `Substitution` or `Repeal` into an `Amendment` run.
 
         The reference to the commentary that explains the change is recorded in the parser's
-        note references, to be checked once the commentaries are read.
+        note references, to be checked once the commentaries are read. Attributes that have no
+        field, such as `Status`, are kept in `attrs`. Those that the schema does not define for
+        a change are also reported to drift.
         """
         name = local(element)
         mapping = {
@@ -296,11 +378,14 @@ class InlineParser:
             element,
             self.drift,
             mapping,
-            read=("Extent", "Correction", "RetainText"),
+            read=("Extent", "Correction", "RetainText", "Prospective"),
+            keep_rest=True,
+            known=_COMMON + _AMENDMENT,
             change=_CHANGES[name],
             extent=parse_extent(element.get("Extent"), name, "Extent", self.drift),
             correction=flag(element.get("Correction"), name, "Correction", self.drift),
             retain_text=flag(element.get("RetainText"), name, "RetainText", self.drift),
+            prospective=flag(element.get("Prospective"), name, "Prospective", self.drift),
             children=self._parse_runs(element),
         )
         if node.commentary_ref:
@@ -337,6 +422,48 @@ class InlineParser:
             self.drift.bad_value("Character", "Name", name)
             return [FallbackInline(tag="Character", attrs=attrs(element), children=[])]
         return [Text(text=_CHARACTERS[name])]
+
+    def _parse_math(self, element: _Element) -> list[Inline]:
+        """Converts a MathML `math` element into a `Math` run that holds it as XML text.
+
+        The text of the run is the text of the element's tokens, separated by spaces.
+        """
+        text = " ".join(t for part in element.itertext() if (t := part.strip()))
+        return [Math(xml=serialise(element), children=[Text(text=text)] if text else [])]
+
+    def parse_image(self, element: _Element) -> Image:
+        """Converts an `Image` into an `Image`, and records its reference to a resource.
+
+        A missing `ResourceRef` is reported to drift. `BlockParser` also uses this for the images
+        of a `Figure`.
+        """
+        check_children(element, (), self.drift)
+        mapping = {"id": "id", "Description": "description", "Width": "width", "Height": "height"}
+        return build_node(
+            Image,
+            element,
+            self.drift,
+            mapping,
+            read=("ResourceRef",),
+            resource=self.resource_ref(element),
+        )
+
+    def resource_ref(self, element: _Element) -> str:
+        """Returns the `ResourceRef` of an element.
+
+        The reference is recorded, to be checked against the resources once they are read. A
+        missing reference is reported to drift and read as an empty string.
+        """
+        ref = element.get("ResourceRef") or ""
+        if ref:
+            self.parser.note_refs.append(("resource", ref))
+        else:
+            self.drift.bad_value(local(element), "ResourceRef", "")
+        return ref
+
+    def _parse_image(self, element: _Element) -> list[Inline]:
+        """Converts an `Image` in a line of text into an `Image` run."""
+        return [self.parse_image(element)]
 
 
 def _items(element: _Element) -> Iterator[str | _Element]:
@@ -376,21 +503,24 @@ def _text_runs(s: str) -> list[Inline]:
     return out
 
 
+def _is_empty_mark(run: Inline) -> bool:
+    """Returns whether `run` is a mark with no content, no id and no other attribute."""
+    return isinstance(run, Marked) and not run.children and run.id is None and not run.attrs
+
+
 def _strip_end(runs: list[Inline]) -> bool:
     """Removes the trailing spaces from the flow in `runs`, in place.
 
-    The search goes backwards and descends into the children of marks and links. Note references
-    are passed over. A text run that is only spaces is removed, and the search continues.
+    The search goes backwards and descends into the children of marks and links. A text run that
+    is only spaces is removed, and the search continues. A mark that this empties is removed.
 
     Returns:
-        Whether the end of the flow was reached. This is true once text other than spaces, or
-        an elision, is found, and the caller then stops searching.
+        Whether the end of the flow was reached. This is true once text other than spaces, a note
+        reference, an elision or an image is found, and the caller then stops searching.
     """
     for i in range(len(runs) - 1, -1, -1):
         run = runs[i]
-        if isinstance(run, NoteRef):
-            continue
-        if isinstance(run, Elision):
+        if isinstance(run, NoteRef | Elision | Image):
             return True
         if isinstance(run, Text):
             text = run.text.rstrip(" ")
@@ -401,7 +531,9 @@ def _strip_end(runs: list[Inline]) -> bool:
             continue
         children = list(run.children)
         found = _strip_end(children)
-        runs[i] = run.model_copy(update={"children": children})
+        run = runs[i] = run.model_copy(update={"children": children})
+        if _is_empty_mark(run):
+            del runs[i]
         if found:
             return True
     return False
@@ -416,11 +548,13 @@ def _finish(runs: list[Inline]) -> list[Inline]:
     1. Each `Text` run has its ASCII whitespace collapsed to single spaces. A leading space is
        dropped if the flow so far is empty or ends in a space, including inside an enclosing
        mark. Adjacent `Text` runs are joined.
-    2. Note references leave the flow unchanged, and an `Elision` counts as non-space text.
+    2. A note reference, an `Elision` or an `Image` counts as non-space text, so the spaces on
+       both sides of it are kept.
     3. The trailing spaces of the whole flow are removed.
 
-    For example, the text `"a "` followed by a mark that holds the text `" b"` becomes `"a "`
-    followed by a mark that holds `"b"`.
+    A mark that is left with no content, id or other attribute is dropped. For example, the
+    text `"a "` followed by a mark that holds the text `" b"` becomes `"a "` followed by a mark
+    that holds `"b"`.
     """
     ends_in_space = True  # whether the flow built so far ends in a space (or is empty)
 
@@ -440,13 +574,13 @@ def _finish(runs: list[Inline]) -> list[Inline]:
                     out[-1] = Text(text=out[-1].text + text)
                 else:
                     out.append(Text(text=text))
-            elif isinstance(run, NoteRef):
-                out.append(run)
-            elif isinstance(run, Elision):
+            elif isinstance(run, NoteRef | Elision | Image):
                 ends_in_space = False
                 out.append(run)
             else:
-                out.append(run.model_copy(update={"children": normalise(run.children)}))
+                run = run.model_copy(update={"children": normalise(run.children)})
+                if not _is_empty_mark(run):
+                    out.append(run)
         return out
 
     out = normalise(runs)

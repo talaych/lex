@@ -15,8 +15,8 @@ log = logging.getLogger("model.clml.drift")
 class Drift:
     """Collects the unfamiliar content met while converting CLML.
 
-    This covers unknown elements, unknown attributes, unreadable values and dangling note
-    references. Each distinct occurrence is logged once, as a warning. Every occurrence is
+    This covers unknown elements, unknown attributes, unreadable values, repeated ids and dangling
+    note references. Each distinct occurrence is logged once, as a warning. Every occurrence is
     counted, and `summary` reports the counts.
 
     Attributes:
@@ -49,6 +49,25 @@ class Drift:
             value: The unreadable value.
         """
         self._note(f"unreadable {attribute} on <{tag}>: {value!r}")
+
+    def alternative_texts(self, tag: str) -> None:
+        """Reports a retained repeal that sits beside the addition that replaces it.
+
+        The two texts apply to different extents, so the element holds alternatives, not one text.
+
+        Args:
+            tag: The element that holds both, such as `Pnumber`.
+        """
+        self._note(f"retained repeal beside its replacing addition in <{tag}>")
+
+    def duplicate_id(self, tag: str, value: str) -> None:
+        """Reports an `id` that an earlier element of the same kind already has.
+
+        Args:
+            tag: The element that repeated the id.
+            value: The repeated id.
+        """
+        self._note(f"duplicate id {value!r} on <{tag}>")
 
     def dangling_reference(self, note: str) -> None:
         """Reports a reference to a note that the document does not hold.

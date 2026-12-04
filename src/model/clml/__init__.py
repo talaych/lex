@@ -13,14 +13,15 @@ its own module:
                                       `EURetained`: parts,
                                       sections, schedules, ...
     blocks.py       BlockParser       block content: paragraphs,     blocks, in document order
-                                      lists, tables, quoted
-                                      amendments, front matter
+                                      lists, tables, figures,
+                                      formulae, quoted amendments,
+                                      front matter
     inline.py       InlineParser      inline content: text, marks,   inline runs
                                       citations, links, amendment
-                                      marks, note references
-    annotations.py  AnnotationParser  the `Commentaries`,            `Commentary`, `Footnote`
-                                      `Footnotes` and `MarginNotes`  and `MarginNote`
-                                      blocks
+                                      marks, note references, MathML
+    annotations.py  AnnotationParser  the `Commentaries`,            `Commentary`, `Footnote`,
+                                      `Footnotes`, `MarginNotes`     `MarginNote` and
+                                      and `Resources` blocks         `Resource`
     provisions.py   ProvisionParser   concurrent variants of a       `Provision.concurrent`
                                       provision, from `Versions`
 
@@ -49,9 +50,10 @@ Element names are dispatched through tables:
   become. `provisions.PARA_WRAPPERS` names the wrappers that hold the content of a provision, and
   `provisions.CLASS_CONTAINERS` the class containers.
 * `InlineParser.handlers` maps the inline elements to the methods that convert them.
-* `BlockParser.handlers` does the same for blocks. These are paragraphs, lists, tables, wrappers
-  that are replaced by their content, quoted amendments, and `blocks.TAGGED_BLOCKS`, the named
-  elements of the front matter, signatures and notes.
+* `BlockParser.handlers` does the same for blocks. These are paragraphs, lists, tables, figures,
+  images, forms, formulae, key lists, wrappers that are replaced by their content, quoted
+  amendments, and `blocks.TAGGED_BLOCKS`, the named elements of the front matter, signatures and
+  notes.
 
 The handler tables are built when the converter is created. An element in none of them is
 converted to a fallback node and reported to drift. A top-level element becomes a provision of

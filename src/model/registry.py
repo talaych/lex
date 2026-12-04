@@ -73,6 +73,7 @@ class DocumentType(BaseModel):
     category: Category
     citation: CitationStyle
     is_legislation: bool = True  # false for associated kinds of document, e.g. impact assessments
+    slug_id: bool = False  # items are identified by a name (`eut/teu`), with no year or number
     first_year: int | None = None
     last_year: int | None = None
 
@@ -85,10 +86,12 @@ class UnknownDocumentType(KeyError):
 
 
 # Codes and main types come from the type facets of the `/all/data.feed` listing, where the facet
-# label is the main type. `first_year` and `last_year` are given only for types where the span is
-# known. `ukpga` is cited by calendar year and chapter, but before 1963 by regnal year and
-# chapter, which `LegislationId.is_regnal` tells apart. Types that accompany legislation without
-# being legislation (impact assessments, draft instruments) have `is_legislation=False`.
+# label is the main type, and from the table of legislation types on `/developer/uris`, which also
+# names the types that have no items (`gbppa`, `wdsi`). `first_year` and `last_year` are given
+# only for types where the span is known. `ukpga` is cited by calendar year and chapter, but before
+# 1963 by regnal year and chapter, which `LegislationId.is_regnal` tells apart. Types that
+# accompany legislation without being legislation (impact assessments, draft instruments) have
+# `is_legislation=False`. Types whose items are named, not numbered, have `slug_id=True`.
 _TYPES = (
     DocumentType(
         code="aep",
@@ -139,6 +142,14 @@ _TYPES = (
         citation=CitationStyle.CALENDAR_CHAPTER,
         first_year=1801,
         last_year=2026,
+    ),
+    DocumentType(
+        code="gbppa",
+        name="Private and Personal Acts of the Parliament of Great Britain",
+        clml_main_type="GreatBritainPrivateOrPersonalAct",
+        legislature=Legislature.GB_PARLIAMENT,
+        category=Category.PRIMARY,
+        citation=CitationStyle.OTHER,
     ),
     DocumentType(
         code="ukla",
@@ -224,8 +235,8 @@ _TYPES = (
         code="nisi",
         name="Northern Ireland Orders in Council",
         clml_main_type="NorthernIrelandOrderInCouncil",
-        legislature=Legislature.NI_ASSEMBLY,
-        category=Category.PRIMARY,
+        legislature=Legislature.UK_PARLIAMENT,
+        category=Category.SECONDARY,
         citation=CitationStyle.SERIAL_NUMBER,
     ),
     DocumentType(
@@ -331,6 +342,7 @@ _TYPES = (
         legislature=Legislature.EU,
         category=Category.EU_RETAINED,
         citation=CitationStyle.OTHER,
+        slug_id=True,
     ),
     DocumentType(
         code="ukia",
@@ -357,6 +369,15 @@ _TYPES = (
         name="Scottish Draft Statutory Instruments",
         clml_main_type="ScottishDraftStatutoryInstrument",
         legislature=Legislature.SCOTTISH_PARLIAMENT,
+        category=Category.SECONDARY,
+        citation=CitationStyle.OTHER,
+        is_legislation=False,
+    ),
+    DocumentType(
+        code="wdsi",
+        name="Welsh Draft Statutory Instruments",
+        clml_main_type="WelshDraftStatutoryInstrument",
+        legislature=Legislature.WELSH_PARLIAMENT,
         category=Category.SECONDARY,
         citation=CitationStyle.OTHER,
         is_legislation=False,

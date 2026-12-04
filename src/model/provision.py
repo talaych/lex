@@ -42,6 +42,10 @@ class ProvisionKind(StrEnum):
     SUBHEADING = "subheading"  # PsubBlock
     GROUP = "group"  # P1group: a heading shared by one or more P1 provisions
     PROVISION = "provision"  # numbered P1..P7: section, article, regulation, rule, paragraph...
+    # P: an unnumbered paragraph, which holds text and lists, and can hold numbered provisions.
+    # `Provision.walk_blocks` reads the text of a provision through these nodes. The value
+    # differs from the kind of the `Paragraph` block, because the two are told apart by `kind`.
+    PARAGRAPH = "unnumbered_paragraph"
     SCHEDULE = "schedule"
     APPENDIX = "appendix"
     ATTACHMENT = "attachment"
@@ -70,12 +74,15 @@ class Provision(BaseModel):
     """One node of the document tree, made from a CLML structural element.
 
     The element can be a part, chapter, cross-heading, heading group, numbered provision,
-    schedule and so on. The node holds the element's own content and its child provisions.
+    unnumbered paragraph (`P`), schedule and so on. The node holds the element's own content and
+    its child provisions. Use `walk_blocks` to read the text that belongs to a provision whether
+    or not the source wrapped it in a `P`.
 
-    The number is held twice when it carries an amendment marker or a mark: `number` is its plain
-    text, and `number_runs` keeps all of its inline runs, including note references. A number with
-    only plain text and note references has no `number_runs`, as the note references are already
-    in `commentary_refs` and `footnote_refs`.
+    The number is held twice when it holds more than plain text: `number` is its plain text, with
+    every run of whitespace folded to one space, and `number_runs` keeps all of its inline runs,
+    including note references, as written. A number whose runs are only its text and note
+    references has no `number_runs`, as the note references are already in `commentary_refs` and
+    `footnote_refs`.
 
     For a provision of kind `PRELIMS`, `number` and `title` are empty by design, and so are
     `punc_before`, `punc_after`, `number_runs`, `commentary_refs` and `footnote_refs`. The number
@@ -95,15 +102,11 @@ class Provision(BaseModel):
     * `NumberOfProvisions`: a count generated on publication, which can be derived from the tree.
     * `FragmentId` and `Version`: identifiers from the Statute Law Database, which preceded
       legislation.gov.uk. They have no meaning outside it.
-    * `AltDates` and `ValidDates`: used inside legislation.gov.uk to draw its timeline, and not
-      present in its published output.
     * `DocumentURI`: the page form of `IdURI`, for the version served.
     * `NumberFormat`: a hint about how to typeset the number.
     * `shortId`: a shortened id for amendment-affected paragraphs. `id` and `IdURI` already
       identify the element.
     * `id` of a `Title`: a generic element identifier (`p00099`) that nothing refers to.
-    * `IdURI`, `DocumentURI` and `shortId` of a `P` (a wrapper of text inside a provision): the
-      URI derives from its `id`, which is kept on the first paragraph of its content.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -119,30 +122,42 @@ class Provision(BaseModel):
     # Attribute `IdURI` (the stable `/id/` URI). Computed from `id` when the element has none.
     uri: str | None = None
 
-    # Child `Pnumber` (or `Number` on containers): its text, with amendment wrappers removed.
-    # Empty for kind `PRELIMS`, whose number stays in `content`.
+    # Child `Pnumber` (or `Number` on containers): its text, with markup removed and whitespace
+    # (the non-breaking space included) folded to single spaces. Where a retained `Repeal` that
+    # names its replacement sits beside the `Addition` that replaces it, it is the text of the
+    # `Repeal`, the label that still applies outside the amended extent, and `number_runs` keeps
+    # both. Empty for kind `PRELIMS`, whose number stays in `content`.
     number: str | None = None
     # The inline content of the child `Pnumber` (or `Number`), all runs including note references,
-    # kept so that amendment markers and marks around the number survive. Empty unless the runs
-    # contain an `Amendment` or a `Marked` run, at any depth. Empty for kind `PRELIMS`.
+    # kept so that the markup of the number (amendment markers, marks, citations, spaces other than
+    # `" "`) survives. Empty when the runs are only the text of `number` and note references.
+    # Empty for kind `PRELIMS`.
     number_runs: list[Inline] = Field(default_factory=list)
     # Attributes `PuncBefore` and `PuncAfter` of the child `Pnumber`. None means absent (the
     # punctuation is implied by the level); "" means suppressed; otherwise as written.
     punc_before: str | None = None
     punc_after: str | None = None
-    # Child `Title`, as inline runs. A provision inside a `P1group` takes the group's `Title`.
+    # Child `Title` (or the first `Title` of a `TitleBlock`, whose other children stay in
+    # `content`), as inline runs. A provision inside a `P1group` takes the group's `Title`.
     # Empty for kind `PRELIMS`, whose title stays in `content`.
     title: list[Inline] = Field(default_factory=list)
 
-    # Attribute `RestrictExtent` when present; otherwise computed by inheriting the parent's.
+    # Attribute `RestrictExtent` when present; otherwise computed by inheriting the nearest
+    # ancestor's. A value that names no region is kept with no regions and its text in `raw`, and
+    # the children of the provision inherit from the nearest ancestor that does name a region.
     extent: Extent | None = None
-    # Computed: whether `RestrictExtent` was present on this element.
+    # Computed: whether `RestrictExtent` was present (and not blank) on this element.
     extent_explicit: bool = False
     # Attribute `TerritorialApplication`.
     territorial_application: Extent | None = None
     # Attributes `RestrictStartDate` and `RestrictEndDate`, as written (not inherited).
     start: date | None = None
     end: date | None = None
+    # Attributes `AltDates` (the dates at which amendments were applied) and `ValidDates` (the
+    # dates at which the provision is in force). Each token is a date or the word `prospective`,
+    # as written. None means the attribute is absent and [] that it is empty.
+    alt_dates: list[str] | None = None
+    valid_dates: list[str] | None = None
     # Attribute `Status`, split on whitespace.
     status: frozenset[Status] = frozenset()
     # Attributes `ConfersPower` and `BlanketAmendment`; absent means false.
@@ -189,20 +204,45 @@ class Provision(BaseModel):
            except elisions, blank text and note references, and every child provision is
            repealed. There must be at least one elision or child provision, so an empty
            provision is not repealed.
+
+        A provision with any other status is not repealed, whatever it holds.
+
+        Dots inside a `Repeal` marker that is not a retained repeal count as an elision, because
+        the dots in a `Repeal` denote repealed text. Dots in a retained repeal do not, as that
+        text still applies elsewhere.
         """
         if Status.REPEALED in self.status:
             return True
+        if self.status:
+            return False
         elided = False
         for block in self.blocks:
             if not isinstance(block, content.Paragraph):
                 return False
-            for run in block.runs:
-                if isinstance(run, content.Elision):
-                    elided = True
-                elif not (isinstance(run, content.NoteRef) or _blank(run)):
-                    return False
+            found = _elisions(block.runs)
+            if found is None:
+                return False
+            elided = elided or found
         children = self.children
         return (elided or bool(children)) and all(c.is_repealed for c in children)
+
+    def walk_blocks(self) -> Iterator[Block]:
+        """Yields the blocks of this provision in document order, paragraph nodes included.
+
+        A `P` element is a child provision of kind `PARAGRAPH`, so its text is not in `blocks` of
+        the provision that holds it. This method reads `content` and goes down into those
+        paragraph nodes, and into no other child provision, so that the result is the text that
+        belongs to this provision itself, whichever way the source wrapped it. A numbered child
+        provision, a heading and any other child have their own text and are not entered.
+
+        Yields:
+            Each block, with the blocks of a paragraph node in the place of that node.
+        """
+        for item in self.content:
+            if not isinstance(item, Provision):
+                yield item
+            elif item.kind is ProvisionKind.PARAGRAPH:
+                yield from item.walk_blocks()
 
     def walk(self, *, variants: bool = True) -> Iterator[Provision]:
         """Yields this node and its descendants in document order.
@@ -241,6 +281,30 @@ def _blank(run: Inline) -> bool:
     return isinstance(run, content.Text) and not run.text.strip()
 
 
+def _elisions(runs: list[Inline]) -> bool | None:
+    """Reports whether `runs` hold elisions and nothing else of substance.
+
+    Note references and blank text are ignored. The children of a `Repeal` marker that is not a
+    retained repeal are read in the same way, because the dots in such a marker denote repealed
+    text. Any other run is substance.
+
+    Returns:
+        None if there is any substance. Otherwise whether there is at least one elision.
+    """
+    found = False
+    for run in runs:
+        if isinstance(run, content.Elision):
+            found = True
+        elif isinstance(run, content.Amendment) and run.change == "repeal" and not run.retain_text:
+            inner = _elisions(run.children)
+            if inner is None:
+                return None
+            found = found or inner
+        elif not (isinstance(run, content.NoteRef) or _blank(run)):
+            return None
+    return found
+
+
 _PROVISION_KINDS = frozenset(ProvisionKind)
 
 
@@ -262,14 +326,19 @@ Content = Annotated[
 
 
 # Resolve the forward references between the content blocks and the provision tree. `Provision`
-# holds blocks, and blocks that can hold a quoted amendment hold `Content`, which includes
-# `Provision`.
+# holds blocks, and blocks that can hold a quoted amendment or a table cell hold `Content`, which
+# includes `Provision`.
 Provision.model_rebuild()
 for _model in (
+    content.Cell,
+    content.Row,
+    content.RowGroup,
+    content.Table,
     content.ListItem,
     content.ListBlock,
     content.Tagged,
     content.FallbackBlock,
     content.QuotedAmendment,
+    content.Form,
 ):
     _model.model_rebuild(_types_namespace={"Content": Content})
