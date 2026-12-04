@@ -53,7 +53,8 @@ Handler = Callable[[_Element, _Walk], None]
 # Named elements of the front matter, signatures and notes that are kept as `Tagged` blocks:
 # the headings and dates of the prelims, the text of the preamble, signatories and their details,
 # explanatory notes, and the labels of schedules. `Title`, `Number` and `TitleBlock` are here for
-# headings that the enclosing provision did not read as its own, such as a second heading.
+# headings that the enclosing provision did not read as its own: the `Number` and `Title` of
+# the prelims, and a second heading.
 TAGGED_BLOCKS = frozenset(
     {
         "Title",

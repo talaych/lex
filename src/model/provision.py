@@ -26,7 +26,10 @@ class ProvisionKind(StrEnum):
     name.
     """
 
-    PRELIMS = "prelims"  # title page: title, number, long title, dates, subject
+    # The title page: title, number, long title, dates, subject. Unlike other provisions, a
+    # prelims provision has no `number` or `title`: they stay in `content` as blocks, in source
+    # order.
+    PRELIMS = "prelims"
     # Enacting formula and introductory text; the recitals are `DIVISION` children.
     PREAMBLE = "preamble"
     BODY = "body"
@@ -69,6 +72,16 @@ class Provision(BaseModel):
     The element can be a part, chapter, cross-heading, heading group, numbered provision,
     schedule and so on. The node holds the element's own content and its child provisions.
 
+    The number is held twice when it carries an amendment marker or a mark: `number` is its plain
+    text, and `number_runs` keeps all of its inline runs, including note references. A number with
+    only plain text and note references has no `number_runs`, as the note references are already
+    in `commentary_refs` and `footnote_refs`.
+
+    For a provision of kind `PRELIMS`, `number` and `title` are empty by design, and so are
+    `punc_before`, `punc_after`, `number_runs`, `commentary_refs` and `footnote_refs`. The number
+    and title stay in `content` as blocks, in source order, because the order of the title-page
+    items differs between documents. A document's own title and number are in its metadata.
+
     The comment on each field says where its value comes from: an attribute of the element, a
     child element, or a computation.
 
@@ -107,12 +120,18 @@ class Provision(BaseModel):
     uri: str | None = None
 
     # Child `Pnumber` (or `Number` on containers): its text, with amendment wrappers removed.
+    # Empty for kind `PRELIMS`, whose number stays in `content`.
     number: str | None = None
+    # The inline content of the child `Pnumber` (or `Number`), all runs including note references,
+    # kept so that amendment markers and marks around the number survive. Empty unless the runs
+    # contain an `Amendment` or a `Marked` run, at any depth. Empty for kind `PRELIMS`.
+    number_runs: list[Inline] = Field(default_factory=list)
     # Attributes `PuncBefore` and `PuncAfter` of the child `Pnumber`. None means absent (the
     # punctuation is implied by the level); "" means suppressed; otherwise as written.
     punc_before: str | None = None
     punc_after: str | None = None
     # Child `Title`, as inline runs. A provision inside a `P1group` takes the group's `Title`.
+    # Empty for kind `PRELIMS`, whose title stays in `content`.
     title: list[Inline] = Field(default_factory=list)
 
     # Attribute `RestrictExtent` when present; otherwise computed by inheriting the parent's.

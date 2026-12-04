@@ -23,7 +23,7 @@ from model.clml.xml import (
     parse_date,
     parse_extent,
 )
-from model.content import Amendment, Elision, Inline, NoteRef, Text
+from model.content import Amendment, Elision, Inline, Marked, NoteRef, Text
 from model.extent import Extent
 from model.identity import normalise_uri, provision_uri
 from model.provision import Provision, ProvisionKind, Status
@@ -68,7 +68,8 @@ STRUCTURAL_KINDS: Mapping[str, ProvisionKind] = {
 }
 
 # The elements that hold a provision's number. The first such child of an element is read into
-# `Provision.number` and is not part of the content. Any further one is left in the content.
+# `Provision.number` and is not part of the content. Any further one is left in the content. The
+# prelims are the exception: they read no number, and `Number` stays in their content.
 NUMBER_ELEMENTS = ("Pnumber", "Number")
 
 # Wrappers around a provision's content and child provisions that are not provisions themselves.
@@ -194,10 +195,13 @@ class ProvisionParser:
         """Parses a structural element and its descendants into a provision.
 
         The element's own attributes, number and heading become fields of the provision (see
-        `_read_fields`). A `P1` inside a `P1group` that has no `Title` of its own takes the
-        `Title` of the group as its heading, and likewise for `P2` and `P3`.
+        `_read_fields`). The prelims (`PrimaryPrelims`, `SecondaryPrelims` and `EUPrelims`) are
+        the exception: they read no number or heading, so that `number`, `title` and the fields
+        that go with them are empty, and their `Number` and `Title` are converted with the rest of
+        their children, in source order. A `P1` inside a `P1group` that has no `Title` of its own
+        takes the `Title` of the group as its heading, and likewise for `P2` and `P3`.
 
-        All other children are converted by `BlockParser.parse_content`. That puts the text and
+        The remaining children are converted by `BlockParser.parse_content`. That puts the text and
         the child provisions in one list in document order, so text that follows a child
         provision (such as the words closing a list of paragraphs) keeps its place.
 
@@ -293,6 +297,11 @@ class ProvisionParser:
         references on the element are also recorded in the parser's note references, to be checked
         once the footnotes are read.
 
+        The prelims have no number or heading to read: the fields that hold them, and the
+        punctuation and reference fields that go with them, are left empty, and nothing is added to
+        the children to skip. Their `Number` and `Title` are converted as content, where their
+        note references are recorded as for any other block.
+
         Args:
             element: The structural element.
             parent_extent: The extent of the enclosing provision.
@@ -315,12 +324,16 @@ class ProvisionParser:
         footnotes: list[str] = (element.get("FootnoteRef") or "").split()
         self.parser.note_refs.extend(("footnote", ref) for ref in footnotes)
         skip: list[_Element] = []
+        prelims = STRUCTURAL_KINDS.get(name) is ProvisionKind.PRELIMS
 
         number = punc_before = punc_after = None
-        if (number_el := _first(element, *NUMBER_ELEMENTS)) is not None:
+        number_runs: list[Inline] = []
+        if not prelims and (number_el := _first(element, *NUMBER_ELEMENTS)) is not None:
             skip.append(number_el)
             runs = inline.parse_inline(number_el)
             number = _plain(runs) or None
+            if _has_markup(runs):
+                number_runs = runs
             number_commentary, number_footnotes = _note_ids(runs)
             commentary += number_commentary
             footnotes += number_footnotes
@@ -328,12 +341,12 @@ class ProvisionParser:
             punc_before, punc_after = number_el.get("PuncBefore"), number_el.get("PuncAfter")
 
         title: list[Inline] = []
-        heading = self._find_heading(element)
+        heading = None if prelims else self._find_heading(element)
         if heading is not None:
             title_el: _Element | None = heading[0]
             skip.append(heading[1])
         else:
-            title_el = _group_title(element)
+            title_el = None if prelims else _group_title(element)
         if title_el is not None:
             title = inline.parse_inline(title_el)
             commentary += _note_ids(title)[0]
@@ -343,6 +356,7 @@ class ProvisionParser:
             "id": element.get("id"),
             "uri": self._read_uri(element),
             "number": number,
+            "number_runs": number_runs,
             "punc_before": punc_before,
             "punc_after": punc_after,
             "title": title,
@@ -425,6 +439,18 @@ def _plain(runs: list[Inline]) -> str:
         elif not isinstance(run, NoteRef):
             parts.append(_plain(run.children))
     return _SPACES.sub(" ", "".join(parts)).strip()
+
+
+def _has_markup(runs: list[Inline]) -> bool:
+    """Returns whether `runs` hold an amendment marker or a mark, at any depth.
+
+    Plain text and note references are not markup in this sense.
+    """
+    return any(
+        isinstance(run, Amendment | Marked)
+        or (not isinstance(run, Text | Elision | NoteRef) and _has_markup(run.children))
+        for run in runs
+    )
 
 
 def _note_ids(runs: list[Inline]) -> tuple[list[str], list[str]]:
