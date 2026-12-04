@@ -4167,7 +4167,7 @@ wheels = [
 [[package]]
 name = "uk-lex"
 version = "0.0.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "azure-monitor-opentelemetry" },
