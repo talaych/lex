@@ -1,5 +1,47 @@
-"""Maintainer-facing scraper that fetches legislation.gov.uk and builds the index.
+"""Maintainer-facing scraper that copies legislation.gov.uk and builds the index from it.
 
 The package is for those who maintain the index and is not part of the user-facing API. It
 depends on `model` and `utils`, and `api` never imports it.
+
+Work flows through four stages. Bulk scraping and update scraping differ only in the first; the
+rest is shared:
+
+    discover   find the items to process and what is known about them from the feeds
+    fetch      download each item's raw source (CLML, or its PDF if it has no CLML text)
+    parse      convert the raw source into the model and compare it with what was parsed before
+    index      apply the differences to the search index, embedding what needs it
+
+Each stage reads and writes durable state, so a stage can run on its own, be interrupted and
+resumed, and be repeated without effect. `Scraper.run` chains the stages item by item. There is no
+barrier between them.
+
+The state is in two places:
+
+* The raw store (`store.raw`) holds downloaded files, cached PDF extractions and the parsed model
+  of each item (gzipped JSON, which the index stage and the API read), all named by the hash of
+  their content. Only the latest of each is kept. The downloaded files are the source of truth;
+  everything else can be rebuilt from them.
+* The state database (`store.state`, Postgres) holds one record per item with the hashes and
+  watermarks of each stage, what each index collection holds of each item, the discovery cursors,
+  and a record of what each run changed.
+
+What was parsed is compared with what was parsed before, and what was indexed with what is now
+parsed, by fingerprints of the model (`model.fingerprint`). A fingerprint holds a hash of the
+text and of the other data of every provision, and of the document's metadata, so the difference
+between two says which provisions need re-embedding, which need only their data updated, and
+which items are new. The raw bytes are only a cheap first check, because the same document can
+serialise differently from one request to the next.
+
+    config.py          settings, and the scope (types, years, items) of a run
+    http.py            the rate-limited HTTP client for legislation.gov.uk
+    feeds/             the Atom feeds: listings, the publication log, the type facets
+    fetch.py           the fetch stage: one item to raw files
+    parse.py           the parse stage: raw files to a model, a fingerprint and a change
+    report.py          what a run did to each item, and the counts for the run
+    store/             the raw store and the state database
+    scraper.py         `Scraper`, which runs the stages
+    cli.py             the command line
+
+The functions and classes in this package are interfaces only: each method raises
+`NotImplementedError`.
 """

@@ -13,6 +13,8 @@ The model describes one version of one item of legislation. These modules define
     extent.py        `Extent`: the UK jurisdictions a provision is law in
     identity.py      `LegislationId`: canonical identity, in calendar, regnal or named form
     registry.py      the document types and what each code means
+    fingerprint.py   `Fingerprint`: a summary of a document that says what changed between two
+                     versions of it, and `diff`, which compares two
 
 These packages convert a source into the model:
 
