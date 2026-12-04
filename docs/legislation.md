@@ -86,3 +86,4 @@ Lex is, in concept, composed of the following parts:
 2. A legislation model, which is principaly a thin wrapper around the [Crown legislation markup language (CLML)](https://legislation.github.io/clml-schema/userguide.html). For legislation which does not (yet) have its CLML available, but does have a pdf with machine-readable text, their should be a lightweight fallback; for legislation which has only a non-machine-readable pdf, there should be a heavier fallback. The fallbacks should aim only to create a copy of the limited copy of the legislation.
 3. An indexing part, which indexes elements of legislation to facilitate search.
 4. An API which wraps around the search endpoints with some additional conveniences.
+
