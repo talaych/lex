@@ -173,7 +173,7 @@ class Provision(BaseModel):
     # `CommentaryRef` children, and the `CommentaryRef` of the amendment markers in them.
     commentary_refs: list[str] = Field(default_factory=list)
     # Ids of the footnotes on the provision's number: the attribute `FootnoteRef` (allowed on
-    # `P1` and `P2` only) and the `FootnoteRef` children of `Pnumber`. Footnote
+    # `P1` to `P3` only) and the `FootnoteRef` children of `Pnumber`. Footnote
     # references in headings and text are inline note references.
     footnote_refs: list[str] = Field(default_factory=list)
 

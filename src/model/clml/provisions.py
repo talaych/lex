@@ -145,6 +145,10 @@ _PROVISION_ATTRIBUTES = _UNKEPT_ATTRIBUTES | frozenset(
     }
 )
 
+# Values of the `Language` attribute of a `Version` that keep the version. An absent attribute
+# means the language of the document, which is English. Any other language is not captured.
+_ENGLISH_VERSIONS = frozenset({"English", "notApplicable"})
+
 # The numbered provisions `P1` to `P7`; the group captures the level.
 _LEVEL = re.compile(r"P([1-7])$")
 # Runs of whitespace of any kind, including the non-breaking space.
@@ -249,8 +253,8 @@ class ProvisionParser:
         the parser indexed in `Parser.versions`. For each one:
 
         1. A version that is not in the index is reported to drift and skipped.
-        2. A Welsh-language version is skipped, as is a version that is already being converted
-           (one that refers back to itself).
+        2. A version in a language other than English is skipped, as is a version that is already
+           being converted (one that refers back to itself).
         3. Otherwise each child of the version that is marked `Concurrent` is parsed like the
            main provision. Children that are not so marked are not variants and are ignored. The
            mark is read as a boolean attribute, so a value that is not one is reported to drift.
@@ -268,7 +272,9 @@ class ProvisionParser:
             if version is None:
                 self.drift.bad_value(local(element), "AltVersionRefs", ref)
                 continue
-            if version.get("Language") == "Welsh" or ref in self.parser.resolving:
+            if version.get("Language", "English") not in _ENGLISH_VERSIONS:
+                continue
+            if ref in self.parser.resolving:
                 continue
             self.parser.resolving.add(ref)
             try:
