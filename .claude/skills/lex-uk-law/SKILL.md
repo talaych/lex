@@ -1,1 +1,0 @@
-../../../skills/lex-uk-law/SKILL.md
