@@ -1,27 +1,63 @@
-"""Records where a CLML document differs from what the model understands."""
+"""Records where a CLML document differs from what the model understands.
+
+`Drift` is the collector that every converter in `model.clml` reports to. Unfamiliar content is
+logged and counted, never raised, so conversion always carries on.
+"""
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
+
+log = logging.getLogger("model.clml.drift")
 
 
 class Drift:
-    """Collects unknown elements, unknown attributes and unreadable values met while parsing.
-    Each distinct occurrence is logged as a warning once; counts are kept for `summary`."""
+    """Collects the unfamiliar content met while converting CLML.
+
+    This covers unknown elements, unknown attributes, unreadable values and dangling note
+    references. Each distinct occurrence is logged once, as a warning. Every occurrence is
+    counted, and `summary` reports the counts.
+
+    Attributes:
+        counts: The number of occurrences of each description.
+    """
 
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
 
+    def _note(self, description: str) -> None:
+        """Counts an occurrence, and logs it if it is the first of its description."""
+        if self.counts[description] == 0:
+            log.warning(description)
+        self.counts[description] += 1
+
     def unknown_element(self, tag: str, parent: str) -> None:
-        raise NotImplementedError
+        """Reports an element that the model does not know, found inside `parent`."""
+        self._note(f"unknown element <{tag}> in <{parent}>")
 
     def unknown_attribute(self, tag: str, attribute: str) -> None:
-        raise NotImplementedError
+        """Reports an attribute that the model does not know, found on the element `tag`."""
+        self._note(f"unknown attribute {attribute} on <{tag}>")
 
     def bad_value(self, tag: str, attribute: str, value: str) -> None:
-        """A value that could not be parsed (an extent, date or number)."""
-        raise NotImplementedError
+        """Reports a value that could not be read, such as an extent, date or number.
+
+        Args:
+            tag: The element that held the value.
+            attribute: The attribute that held the value (`text` for element text).
+            value: The unreadable value.
+        """
+        self._note(f"unreadable {attribute} on <{tag}>: {value!r}")
+
+    def dangling_reference(self, note: str) -> None:
+        """Reports a reference to a note that the document does not hold.
+
+        Args:
+            note: The kind of note, such as `commentary`, `footnote` or `margin note`.
+        """
+        self._note(f"reference to a {note} that is not in the document")
 
     def summary(self) -> dict[str, int]:
-        """Counts by description, for reporting at the end of a run."""
-        raise NotImplementedError
+        """Returns the number of occurrences of each description, to report at the end of a run."""
+        return dict(self.counts)

@@ -1,4 +1,8 @@
-"""Options common to all renderers."""
+"""Options common to all renderers.
+
+`RenderOptions` is a frozen dataclass whose defaults give a full rendering. A caller changes only
+the options it cares about.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,12 @@ from model.extent import Region
 
 @dataclass(frozen=True)
 class RenderOptions:
+    """The settings that all renderers share.
+
+    Each field has a comment that says what it controls. The defaults show every provision and
+    variant, with amendment marks, annotations and repealed text as dots.
+    """
+
     # Show only the text that applies in this region: provisions whose extent excludes it are
     # left out, and for concurrent provisions the variant covering it is chosen.
     region: Region | None = None

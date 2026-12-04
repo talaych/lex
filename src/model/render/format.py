@@ -1,4 +1,8 @@
-"""Formatting rules shared by the renderers."""
+"""Formatting rules shared by the renderers.
+
+Each function turns one stored fact into the text that a reader sees, so that every renderer
+shows numbers, list labels, elisions and amendments in the same way.
+"""
 
 from __future__ import annotations
 
@@ -8,34 +12,72 @@ from model.render.options import RenderOptions
 
 
 def number_label(provision: Provision) -> str:
-    """The provision's number as printed: the bare number with its punctuation, taken from
-    `punc_before`/`punc_after` when given and otherwise implied by the level (a full stop after
-    a top-level provision, brackets for lower levels)."""
+    """Returns the provision's number as it is printed.
+
+    The printed form is the bare number with its punctuation. The punctuation is taken from
+    `punc_before` and `punc_after` when they are set. Otherwise it is implied by the level: a
+    full stop after a top-level provision and brackets for lower levels.
+
+    Args:
+        provision: The provision whose number is wanted.
+    """
     raise NotImplementedError
 
 
 def list_label(block: ListBlock, index: int, item: ListItem) -> str:
-    """The label of the `index`th item of a list: the item's own label when the source gave one,
-    otherwise computed from the list's type, start and decoration."""
+    """Returns the label of one item of a list.
+
+    The label is the item's own `number_override` when the source gave one. Otherwise it is
+    worked out from the list's type, start and decoration.
+
+    Args:
+        block: The list that holds the item.
+        index: The position of the item in the list, counting from zero.
+        item: The item to label.
+    """
     raise NotImplementedError
 
 
 def elision_text(elision: Elision) -> str:
-    """Repealed text as dots, in the form used by legislation.gov.uk."""
+    """Returns repealed text as dots, in the form used by legislation.gov.uk.
+
+    Args:
+        elision: The elision to show.
+    """
     raise NotImplementedError
 
 
 def amendment_marks(amendment: Amendment) -> tuple[str, str]:
-    """The opening and closing marks shown around an amendment (square brackets). Only the
-    first and last run of one change carry them."""
+    """Returns the opening and closing marks shown around an amendment.
+
+    The marks are square brackets. When one change is split over several runs, only the first
+    run carries the opening mark and only the last carries the closing mark.
+
+    Args:
+        amendment: The amendment run to mark.
+
+    Returns:
+        The opening and closing marks, as a pair.
+    """
     raise NotImplementedError
 
 
 def heading_level(provision: Provision, depth: int, options: RenderOptions) -> int:
-    """The heading level (1-6) for a provision `depth` levels below the top of the output."""
+    """Returns the heading level, from 1 to 6, for a provision.
+
+    Args:
+        provision: The provision to give a heading.
+        depth: How many levels the provision is below the top of the output.
+        options: The render options; `heading_base` gives the level at the top.
+    """
     raise NotImplementedError
 
 
 def visible(provision: Provision, options: RenderOptions) -> bool:
-    """Whether the provision is shown under the region and variant options."""
+    """Returns whether the provision is shown under the region and variant options.
+
+    Args:
+        provision: The provision to test.
+        options: The render options; `region` and `variants` decide what is shown.
+    """
     raise NotImplementedError

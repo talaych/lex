@@ -1,12 +1,18 @@
-"""Provisions: the tree of parts, sections, paragraphs and schedules that makes up a document."""
+"""Provisions: the tree of parts, sections, paragraphs and schedules that makes up a document.
+
+A `Provision` is one node of that tree. It holds its own blocks of text (`model.content`) and its
+child provisions in a single list, in document order. This module also defines the enums that
+classify a node (`ProvisionKind`, `Status`) and `Content`, the type of one item of that list.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import date
 from enum import StrEnum
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag
 
 from model import content
 from model.content import Block, Inline
@@ -14,12 +20,21 @@ from model.extent import Extent
 
 
 class ProvisionKind(StrEnum):
-    """A normalised kind for a CLML structural element."""
+    """The normalised kind of a CLML structural element.
 
-    PRELIMS = "prelims"  # title page, preamble, enacting formula
+    Several CLML elements can map to one kind, so `Provision.tag` keeps the original element
+    name.
+    """
+
+    PRELIMS = "prelims"  # title page: title, number, long title, dates, subject
+    # Enacting formula and introductory text; the recitals are `DIVISION` children.
+    PREAMBLE = "preamble"
     BODY = "body"
     PART = "part"
     CHAPTER = "chapter"
+    # An EU heading level with no generic equivalent (`EUTitle`, `EUSection`, `EUSubsection`),
+    # and `Division`, which holds one recital of an EU preamble.
+    DIVISION = "division"
     CROSSHEADING = "crossheading"  # Pblock
     SUBHEADING = "subheading"  # PsubBlock
     GROUP = "group"  # P1group: a heading shared by one or more P1 provisions
@@ -27,6 +42,9 @@ class ProvisionKind(StrEnum):
     SCHEDULE = "schedule"
     APPENDIX = "appendix"
     ATTACHMENT = "attachment"
+    # A heading standing alone, such as the title above all the schedules; also the `Schedules`
+    # element itself, when it has no title but carries a date, extent or status.
+    HEADING = "heading"
     SIGNATURE = "signature"
     EXPLANATORY_NOTE = "explanatory_note"
     EARLIER_ORDERS = "earlier_orders"
@@ -34,7 +52,10 @@ class ProvisionKind(StrEnum):
 
 
 class Status(StrEnum):
-    """Why a provision is not (or not yet) in force; mirrors CLML `Status`."""
+    """The reason a provision is not, or not yet, in force.
+
+    The values are those of the CLML `Status` attribute.
+    """
 
     PROSPECTIVE = "Prospective"
     REPEALED = "Repealed"
@@ -43,22 +64,33 @@ class Status(StrEnum):
 
 
 class Provision(BaseModel):
-    """One node of the document tree: a structural element of CLML (a part, chapter, cross-heading,
-    heading group, numbered provision, schedule, ...) with its own content and its children.
+    """One node of the document tree, made from a CLML structural element.
 
-    Each field notes where it comes from: an attribute of the element, a child element, or a
-    computation. CLML attributes that are not kept:
+    The element can be a part, chapter, cross-heading, heading group, numbered provision,
+    schedule and so on. The node holds the element's own content and its child provisions.
+
+    The comment on each field says where its value comes from: an attribute of the element, a
+    child element, or a computation.
+
+    These CLML attributes are not kept:
 
     * `Match`: added by legislation.gov.uk when it serves a page, to say whether the provision
-      is in force. It describes the response, not the legislation, and `status` and the dates
+      is in force. It describes the response and not the legislation. `status` and the dates
       already carry the underlying facts.
     * `Concurrent`: implied by `concurrent` being non-empty.
     * `AltVersionRefs`: used to find the concurrent variants, which are then held in `concurrent`.
-    * `NumberOfProvisions`: a count generated on publication; derivable from the tree.
+    * `NumberOfProvisions`: a count generated on publication, which can be derived from the tree.
     * `FragmentId` and `Version`: identifiers from the Statute Law Database, which preceded
-      legislation.gov.uk; they have no meaning outside it.
+      legislation.gov.uk. They have no meaning outside it.
     * `AltDates` and `ValidDates`: used inside legislation.gov.uk to draw its timeline, and not
       present in its published output.
+    * `DocumentURI`: the page form of `IdURI`, for the version served.
+    * `NumberFormat`: a hint about how to typeset the number.
+    * `shortId`: a shortened id for amendment-affected paragraphs. `id` and `IdURI` already
+      identify the element.
+    * `id` of a `Title`: a generic element identifier (`p00099`) that nothing refers to.
+    * `IdURI`, `DocumentURI` and `shortId` of a `P` (a wrapper of text inside a provision): the
+      URI derives from its `id`, which is kept on the first paragraph of its content.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -98,14 +130,17 @@ class Provision(BaseModel):
     confers_power: bool = False
     blanket_amendment: bool = False
 
-    # The remaining child elements other than child provisions, converted to blocks.
-    content: list[Block] = Field(default_factory=list)
-    # The child structural elements, converted recursively.
-    children: list[Provision] = Field(default_factory=list)
-    # Attribute `Ref` of the `CommentaryRef` children of the child `Pnumber` and `Title`.
+    # The remaining child elements, converted to blocks, and the child structural elements,
+    # converted recursively, in document order. Text can follow child provisions (for example the
+    # words that close a list of paragraphs), so the two are kept in one list. `blocks` and
+    # `children` give each kind on its own.
+    content: list[Content] = Field(default_factory=list)
+    # Ids of the commentaries attached to the child `Pnumber` and `Title`: the `Ref` of their
+    # `CommentaryRef` children, and the `CommentaryRef` of the amendment markers in them.
     commentary_refs: list[str] = Field(default_factory=list)
-    # Attribute `FootnoteRef` (ids of footnotes on the provision's number); rare, and allowed
-    # on `P1` and `P2` only. Footnote references in headings and text are inline note references.
+    # Ids of the footnotes on the provision's number: the attribute `FootnoteRef` (allowed on
+    # `P1` and `P2` only) and the `FootnoteRef` children of `Pnumber`. Footnote
+    # references in headings and text are inline note references.
     footnote_refs: list[str] = Field(default_factory=list)
 
     # Computed: the variants of this provision for other extents (this node is the main
@@ -115,33 +150,107 @@ class Provision(BaseModel):
     concurrent: list[Provision] = Field(default_factory=list)
 
     @property
+    def blocks(self) -> list[Block]:
+        """Returns the provision's own blocks, without its child provisions."""
+        return [item for item in self.content if not isinstance(item, Provision)]
+
+    @property
+    def children(self) -> list[Provision]:
+        """Returns the child provisions, in document order."""
+        return [item for item in self.content if isinstance(item, Provision)]
+
+    @property
     def is_repealed(self) -> bool:
-        """Whether the provision is repealed: `status` contains `Status.REPEALED`, or, since
-        the source does not always set the status, its content is only an elision."""
-        raise NotImplementedError
+        """Returns whether the provision is repealed.
+
+        A provision is repealed in either of two cases:
+
+        1. `status` contains `Status.REPEALED`.
+        2. The source has not set the status, but the provision's own content holds nothing
+           except elisions, blank text and note references, and every child provision is
+           repealed. There must be at least one elision or child provision, so an empty
+           provision is not repealed.
+        """
+        if Status.REPEALED in self.status:
+            return True
+        elided = False
+        for block in self.blocks:
+            if not isinstance(block, content.Paragraph):
+                return False
+            for run in block.runs:
+                if isinstance(run, content.Elision):
+                    elided = True
+                elif not (isinstance(run, content.NoteRef) or _blank(run)):
+                    return False
+        children = self.children
+        return (elided or bool(children)) and all(c.is_repealed for c in children)
 
     def walk(self, *, variants: bool = True) -> Iterator[Provision]:
-        """This node and its descendants in document order; concurrent variants follow the
-        node they vary when `variants` is true."""
-        raise NotImplementedError
+        """Yields this node and its descendants in document order.
+
+        Args:
+            variants: Whether to include concurrent variants. When true, the variants of a node,
+                each with its own subtree, follow the subtree of that node.
+
+        Yields:
+            Each provision, starting with this one.
+        """
+        yield self
+        for child in self.children:
+            yield from child.walk(variants=variants)
+        if variants:
+            for variant in self.concurrent:
+                yield from variant.walk(variants=variants)
 
     def find(self, uri: str) -> Provision | None:
-        """The descendant (or this node) with the given `/id/` URI, if any."""
-        raise NotImplementedError
+        """Returns the provision with the given `/id/` URI, or None if there is none.
+
+        The search covers this node and its descendants. It does not look in concurrent
+        variants, so where variants share a URI the main variant is the one returned.
+
+        Args:
+            uri: The `/id/` URI of the provision, as held in `Provision.uri`.
+
+        Returns:
+            The matching provision, or None.
+        """
+        return next((p for p in self.walk(variants=False) if p.uri == uri), None)
 
 
-# Resolve the forward references between the content blocks and the provision tree.
+def _blank(run: Inline) -> bool:
+    """Returns whether the run is text that holds only whitespace."""
+    return isinstance(run, content.Text) and not run.text.strip()
+
+
+_PROVISION_KINDS = frozenset(ProvisionKind)
+
+
+def _content_tag(value: Any) -> str:
+    """Returns the `Content` member that a value belongs to: "provision" or "block".
+
+    The two are told apart by `kind`. A provision's `kind` is a `ProvisionKind` and no block's
+    `kind` is. The value may be a model or the dict that it is loaded from.
+    """
+    kind = value.get("kind") if isinstance(value, dict) else value.kind
+    return "provision" if kind in _PROVISION_KINDS else "block"
+
+
+Content = Annotated[
+    Annotated[Block, Tag("block")] | Annotated[Provision, Tag("provision")],
+    Discriminator(_content_tag),
+]
+"""One item of a provision's content: a block of text, or a child provision."""
+
+
+# Resolve the forward references between the content blocks and the provision tree. `Provision`
+# holds blocks, and blocks that can hold a quoted amendment hold `Content`, which includes
+# `Provision`.
 Provision.model_rebuild()
 for _model in (
-    content.Marked,
-    content.Citation,
-    content.Link,
-    content.Amendment,
-    content.FallbackInline,
-    content.Paragraph,
     content.ListItem,
     content.ListBlock,
+    content.Tagged,
     content.FallbackBlock,
     content.QuotedAmendment,
 ):
-    _model.model_rebuild(_types_namespace={"Provision": Provision})
+    _model.model_rebuild(_types_namespace={"Content": Content})

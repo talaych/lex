@@ -1,5 +1,7 @@
 """Rendering of legislation as plain text, Markdown and HTML.
 
-The model stores facts (bare numbers, raw list labels, elisions, amendment runs); this package
-turns them into reading form. Formatting rules shared by the renderers live in `format`.
+The model stores facts such as bare numbers, raw list labels, elisions and amendment runs. This
+package turns them into a form for reading. `text`, `markdown` and `html` hold one renderer
+each, `options` holds the settings they share, and `format` holds the formatting rules that
+more than one renderer uses.
 """

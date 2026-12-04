@@ -1,4 +1,11 @@
-"""The legislation model: one version of one item of legislation."""
+"""The legislation model: one version of one item of legislation.
+
+`LegislationMetadata` holds everything about an item except its text, and `Legislation` adds the
+provision tree and the notes that the text refers to. The other classes here are the pieces of
+the metadata: classification, version, dates, related and associated documents, and EU-specific
+data. The metadata mirrors the CLML metadata block; the field comments name the source of each
+value.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +24,7 @@ from model.registry import Category
 
 
 class SourceKind(StrEnum):
-    """What the body of a document was built from."""
+    """The kind of source that the body of a document was built from."""
 
     CLML = "clml"
     PDF_TEXT = "pdf_text"  # a PDF with a machine-readable text layer
@@ -25,7 +32,11 @@ class SourceKind(StrEnum):
 
 
 class Source(BaseModel):
-    """Where a document's body came from, for update detection and fidelity."""
+    """Where a document's body came from.
+
+    It records enough to tell whether the source has changed (`content_hash`) and how far the
+    body can be trusted (`kind`, `confidence`).
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -38,8 +49,10 @@ class Source(BaseModel):
 
 
 class DocumentStatus(StrEnum):
-    """Whether the document is the item as made or enacted, a revised version, or a draft;
-    values as in CLML `DocumentStatus`."""
+    """Whether the document is the item as made or enacted, a revised version, or a draft.
+
+    The values are those of the CLML `DocumentStatus` attribute.
+    """
 
     FINAL = "final"
     REVISED = "revised"
@@ -48,7 +61,10 @@ class DocumentStatus(StrEnum):
 
 
 class MinorType(StrEnum):
-    """The subclass of a piece of secondary legislation; values as in CLML `DocumentMinorType`."""
+    """The subclass of a piece of secondary legislation.
+
+    The values are those of the CLML `DocumentMinorType` attribute.
+    """
 
     ORDER = "order"
     REGULATION = "regulation"
@@ -59,8 +75,11 @@ class MinorType(StrEnum):
 
 
 class Classification(BaseModel):
-    """The document's classification. A value that is absent, or that is not one of the known
-    values (reported as drift), is None."""
+    """The classification of a document: its category, main type, minor type and status.
+
+    A field is None when the source gives no value, or gives one that is not a known value. An
+    unknown value is reported as drift.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -73,7 +92,10 @@ class Classification(BaseModel):
 
 
 class AlternativeNumber(BaseModel):
-    """A number in another series: regnal, commencement, legal, Scottish, N.I. or Welsh."""
+    """A number that the item has in another series.
+
+    The series can be regnal, commencement, legal, Scottish, N.I. or Welsh.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -82,7 +104,7 @@ class AlternativeNumber(BaseModel):
 
 
 class VersionInfo(BaseModel):
-    """Which version of the item this document is."""
+    """The version of the item that this document is."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -103,7 +125,10 @@ class Moment(BaseModel):
 
 
 class LaidBefore(StrEnum):
-    """The body a document is laid before; values as in CLML `Laid/@Class`."""
+    """The body that a document is laid before.
+
+    The values are those of the CLML `Laid/@Class` attribute.
+    """
 
     UK_PARLIAMENT = "UnitedKingdomParliament"
     SCOTTISH_PARLIAMENT = "ScottishParliament"
@@ -113,7 +138,7 @@ class LaidBefore(StrEnum):
 
 
 class Laid(BaseModel):
-    """A laying of the document before a legislature."""
+    """One laying of the document before a legislature."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -122,20 +147,22 @@ class Laid(BaseModel):
 
 
 class Dates(BaseModel):
-    """Dates recorded in the metadata."""
+    """The dates recorded in the metadata."""
 
     model_config = ConfigDict(frozen=True)
 
     enacted: dt.date | None = None  # primary legislation; EU adoption
     made: Moment | None = None  # secondary legislation
-    laid: list[Laid] = []
-    coming_into_force: list[Moment] = []
+    laid: list[Laid] = Field(default_factory=list)
+    coming_into_force: list[Moment] = Field(default_factory=list)
     sifted: Moment | None = None
     resolution: dt.date | None = None
     royal_presence: dt.date | None = None
 
 
 class Relation(StrEnum):
+    """How another item relates to this one."""
+
     SUPERSEDES = "supersedes"
     SUPERSEDED_BY = "superseded_by"
     CORRECTS = "corrects"
@@ -143,8 +170,12 @@ class Relation(StrEnum):
 
 
 class Related(BaseModel):
-    """A link from this item to another item: superseded or superseding, correcting or
-    corrected."""
+    """A link from this item to another item.
+
+    The link says whether the other item supersedes or is superseded by this one, or corrects or
+    is corrected by it. It names the other item by `uri` and, where given, by type, year, number
+    and title.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -155,6 +186,7 @@ class Related(BaseModel):
     number: str | None = None
     isbn: str | None = None
     title: str | None = None
+    alt_numbers: list[AlternativeNumber] = Field(default_factory=list)
 
 
 class AssociatedKind(StrEnum):
@@ -184,8 +216,12 @@ class AttachedTo(StrEnum):
 
 
 class AssociatedDocument(BaseModel):
-    """A document linked to the item: an explanatory note, impact assessment, PDF rendition,
-    correction slip or other document."""
+    """A document that is linked to the item.
+
+    It can be an explanatory note, impact assessment, PDF rendition, correction slip or other
+    document. `kind` says which, and `attached_to` says whether it accompanies the item or its
+    explanatory note.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -195,11 +231,20 @@ class AssociatedDocument(BaseModel):
     title: str | None = None
     date: dt.date | None = None
     revised: dt.date | None = None  # for revised PDFs: date of the latest amendment included
-    size: int | None = None
-    stage: str | None = None  # impact assessments
+    size: int | None = None  # the file size in bytes, as the metadata gives it
+    bilingual: bool = False  # the one document holds English and Welsh text
+    print_version: bool | None = None  # PDF alternatives: print-ready, or not; None if not stated
+    # Impact assessments: the stage of the legislation it relates to, the department that made it,
+    # and its own year and number.
+    stage: str | None = None
+    department: str | None = None
+    year: str | None = None
+    number: str | None = None
 
 
 class CommentaryType(StrEnum):
+    """The type of a commentary, as in the CLML `Commentary/@Type` attribute."""
+
     F = "F"  # amendment, with authority to change the text
     I = "I"  # coming into force  # noqa: E741
     C = "C"  # change in application without a change to the text
@@ -210,25 +255,43 @@ class CommentaryType(StrEnum):
 
 
 class Commentary(BaseModel):
-    """An editorial note on a provision, held once and referred to by id."""
+    """An editorial note on a provision.
+
+    It is held once, in `Legislation.commentaries`, and referred to by id from the text.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     id: str
     type: CommentaryType
-    content: list[Block] = []
+    source: str | None = None  # CLML `Source`: where the note comes from, e.g. "EU"
+    content: list[Block] = Field(default_factory=list)
 
 
 class Footnote(BaseModel):
+    """A footnote, held once in `Legislation.footnotes` and referred to by id from the text."""
+
     model_config = ConfigDict(frozen=True)
 
     id: str
     number: str | None = None
-    content: list[Block] = []
+    content: list[Block] = Field(default_factory=list)
+
+
+class MarginNote(BaseModel):
+    """A note printed in the margin of an enacted text, usually a citation.
+
+    It is held once, in `Legislation.margin_notes`, and referred to by id from the text.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    content: list[Block] = Field(default_factory=list)
 
 
 class EUMetadata(BaseModel):
-    """Metadata specific to EU-origin documents."""
+    """The metadata that only EU-origin documents have."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -236,36 +299,44 @@ class EUMetadata(BaseModel):
     eli: str | None = None
     cellar: str | None = None
     official_journal: str | None = None
-    treaties: list[str] = []
-    created_by: list[str] = []
-    subjects: list[str] = []
+    treaties: list[str] = Field(default_factory=list)
+    created_by: list[str] = Field(default_factory=list)
+    subjects: list[str] = Field(default_factory=list)
     eurlex_modified: dt.datetime | None = None
+    alternative_title: str | None = None  # the short form of the title, e.g. without the subject
     raw_notice_xml: str | None = None  # the EUR-Lex document notice, unparsed
 
 
 class LegislationMetadata(BaseModel):
-    """Everything about a document except its text. Available even when no text is."""
+    """Everything about a document except its text.
+
+    It is available even when the source has no text, in which case `has_text` is false.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     id: LegislationId
     classification: Classification
-    year: int
+    # The year in the metadata, which for an item with a regnal-year id is still a calendar year.
+    # None when the metadata gives none that is valid and the id has none either.
+    year: int | None = None
     number: str
-    alt_numbers: list[AlternativeNumber] = []
+    alt_numbers: list[AlternativeNumber] = Field(default_factory=list)
     isbn: str | None = None
 
     title: str
     description: str | None = None  # the long title
-    subjects: list[str] = []
+    subjects: list[str] = Field(default_factory=list)
     language: str = "en"
 
     version: VersionInfo
-    dates: Dates = Dates()
+    dates: Dates = Field(default_factory=Dates)
     extent: Extent | None = None  # the document's overall extent
-    related: list[Related] = []
-    associated: list[AssociatedDocument] = []
-    unapplied_effects: list[Effect] = []
+    territorial_application: Extent | None = None  # the territories it applies in, if stated
+    modified: dt.date | None = None  # when legislation.gov.uk last changed the record
+    related: list[Related] = Field(default_factory=list)
+    associated: list[AssociatedDocument] = Field(default_factory=list)
+    unapplied_effects: list[Effect] = Field(default_factory=list)
     eu: EUMetadata | None = None
 
     source: Source
@@ -273,17 +344,40 @@ class LegislationMetadata(BaseModel):
 
 
 class Legislation(LegislationMetadata):
-    """A version of an item of legislation: metadata plus the provision tree."""
+    """One version of an item of legislation, with its text.
+
+    It adds to the metadata the provision tree (`body`) and the commentaries, footnotes and
+    margin notes that the text refers to by id.
+    """
 
     # Top-level provisions in document order (prelims, body, schedules, appendices, notes).
     body: list[Provision] = Field(default_factory=list)
-    commentaries: dict[str, Commentary] = {}
-    footnotes: dict[str, Footnote] = {}
+    commentaries: dict[str, Commentary] = Field(default_factory=dict)
+    footnotes: dict[str, Footnote] = Field(default_factory=dict)
+    margin_notes: dict[str, MarginNote] = Field(default_factory=dict)
 
     def walk(self, *, variants: bool = True) -> Iterator[Provision]:
-        """Every provision in document order."""
-        raise NotImplementedError
+        """Yields every provision of the document in document order.
+
+        Args:
+            variants: Whether to include concurrent variants; see `Provision.walk`.
+
+        Yields:
+            Each provision of each top-level provision's subtree.
+        """
+        for provision in self.body:
+            yield from provision.walk(variants=variants)
 
     def find(self, uri: str) -> Provision | None:
-        """The provision with the given `/id/` URI, if any."""
-        raise NotImplementedError
+        """Returns the provision with the given `/id/` URI, or None if there is none.
+
+        Concurrent variants are not searched, so where variants share a URI the main variant is
+        the one returned.
+
+        Args:
+            uri: The `/id/` URI of the provision, as held in `Provision.uri`.
+
+        Returns:
+            The matching provision, or None.
+        """
+        return next((p for p in self.walk(variants=False) if p.uri == uri), None)

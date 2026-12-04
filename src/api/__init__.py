@@ -1,4 +1,4 @@
-"""User-facing API: search and retrieval endpoints over the index.
+"""User-facing API with search and retrieval endpoints over the index.
 
-Depends on `model` and `utils`; never imports `scraper`.
+It depends on `model` and `utils`, and never imports `scraper`.
 """

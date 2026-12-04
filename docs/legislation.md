@@ -54,7 +54,7 @@ The table below summarises the different types of legislation by legislature inc
 |  | `ukppa` UK Private and Personal Acts | TBC |  |  |
 | Parliament of Northern Ireland | `apni` Acts of the Parliament of Northern Ireland (1921–1972) | TBC | `nisro` Northern Ireland Statutory Rules and Orders (1922–1973) | TBC |
 | Scottish Parliament | `asp` Acts of the Scottish Parliament (1999–) | asp n, e.g. *Human Tissue (Scotland) Act 2006 (asp 4)* | `ssi` Scottish Statutory Instruments (1999–) | S.S.I. year/number, e.g. *The Tuberculosis (Scotland) Order 2005 (S.S.I. 2005/434)* |
-| National Assembly for Wales / Senedd Cymru | `nawm` Measures of the National Assembly for Wales (2008–2011) | nawm n, e.g. *NHS (Redress) (Wales) Measure 2008 (nawm 1)* | `wsi` Welsh Statutory Instruments (1999–) | S.I. + (W. n), e.g. *S.I. 2005/1234 (W. 22)* |
+| National Assembly for Wales / Senedd Cymru | `mwa` Measures of the National Assembly for Wales (2008–2011) | nawm n, e.g. *NHS (Redress) (Wales) Measure 2008 (nawm 1)* | `wsi` Welsh Statutory Instruments (1999–) | S.I. + (W. n), e.g. *S.I. 2005/1234 (W. 22)* |
 |  | `anaw` Acts of the National Assembly for Wales (2012–2020) | anaw n, e.g. *Legislation (Wales) Act 2019 (anaw 4)* |  |  |
 |  | `asc` Acts of Senedd Cymru (2020–) | asc n, e.g. *Health and Social Care (Quality and Engagement) (Wales) Act 2020 (asc 1)* |  |  |
 | Northern Ireland Assembly | `mnia` Measures of the Northern Ireland Assembly (1974) | TBC | `nisr` Northern Ireland Statutory Rules (1974–) | S.R. year/number, e.g. *The Quarries Regulations (Northern Ireland) 2006 (S.R. 2006/205)* |

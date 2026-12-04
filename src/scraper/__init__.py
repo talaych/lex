@@ -1,4 +1,5 @@
-"""Maintainer-facing scraper: fetches legislation.gov.uk and builds the index.
+"""Maintainer-facing scraper that fetches legislation.gov.uk and builds the index.
 
-Depends on `model` and `utils`; never imported by `api`.
+The package is for those who maintain the index and is not part of the user-facing API. It
+depends on `model` and `utils`, and `api` never imports it.
 """
