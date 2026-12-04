@@ -6,7 +6,7 @@ This document is a log of the parsing logic that the converter introduces. CLML 
 
 It is written for maintainers who must decide whether a rule is safe to change or remove. Each entry says what the rule is for, what it assumes, why it is or is not needed, whether it gives the right result for every input it may meet, and what remains to be done about it.
 
-The converter code was last reviewed against commit `5b11bc8183915c313e7366c7072886c42c7db157`.
+The converter code was last reviewed against commit `0acfed5074bf5ff2ec4d33360cb196c5c4a993ca`.
 
 There are 142 entries and 200 premises in the register that are Observed, Unverified or Contradicted. The Summary table lists the entries with their rating and status. The Decisions needed and Deferred sections list what waits for the maintainer. The Concerns section lists the entries that are not Closed, ranked by rating. The Assumptions register lists the premises.
 
@@ -125,14 +125,14 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | P-19 | Provisions | The URI is `IdURI`, else derived from an id with a structural prefix, never inside a quotation. | B, D | Conditional | Open: check premise 3 when such an element appears. |
 | P-20 | Provisions | The heading is the first `Title`, or the first `Title` of the first `TitleBlock`. The rest of the block leads the content. | C | Weak | Open: decide whether `title` joins several titles. |
 | P-21 | Provisions | A `Pn` with no heading takes the `Title` of its group. | C | Conditional | Part open: copy vs accessor undecided. |
-| P-22 | Provisions | Commentary and footnote references are collected from different places, unevenly. | C | Conditional | Part open: correct the `footnote_refs` and `commentary_refs` comments. |
+| P-22 | Provisions | Commentary and footnote references are collected from different places, unevenly. | C | Conditional | Part open: correct the `commentary_refs` comment. |
 | P-23 | Provisions | Direct `CommentaryRef` children go to `commentary_refs` and out of the content. | C | Sound | Closed |
 | P-24 | Provisions | `number` is the plain text of the runs. A retained repeal beats its replacing addition, with drift. | C | Conditional | Part open: same choice for body text undecided. |
 | P-25 | Provisions | Every kind of whitespace is folded to one space in `number`. | C | Sound | Closed |
 | P-26 | Provisions | `number_runs` is kept unless the runs are one `Text` equal to `number` apart from note references. | C | Conditional | Closed |
 | P-27 | Provisions | The number, heading and direct `CommentaryRef`s are left out of the content and their tails stay. | C | Conditional | Closed |
 | P-28 | Provisions | Variants are the `Concurrent`-marked children of the referenced `Version`. | C | Conditional | Open: report a version with no variant. |
-| P-29 | Provisions | A `Version` with `Language="Welsh"` is skipped, silently. | C | Conditional | Part open: report each skip. Decide other languages. |
+| P-29 | Provisions | A `Version` whose `Language` is set and is not English is skipped, silently. | C | Conditional | Part open: report each skip. |
 | P-30 | Provisions | A version already being converted is not converted again. | C | Sound | Open: report the skip to drift. |
 | P-31 | Provisions | A variant with no `RestrictExtent` takes the extent of the main provision's parent. | A, C | Conditional | Open: report a variant with no `RestrictExtent`. |
 | P-32 | Provisions | Every `P` is a child provision of kind `PARAGRAPH`. `walk_blocks` reads through it. | C | Conditional | Open: reach into blocks deferred by the maintainer. A `P` in a note, list item or figure waits for a case in the data. |
@@ -267,9 +267,6 @@ Some IDs are cited in entries but have no entry of their own, because the rule t
 
 These items need a decision from the maintainer. The entry named for each holds the options.
 
-- **Retaining `number_runs` (P-26).** The decision recorded is that `Provision.number_runs` is kept only when the runs contain `Amendment` or `Marked`. The code (`provisions:_needs_runs`) keeps the runs whenever they hold anything beyond one plain `Text` equal to the number and the note references. Citations, links, fallback inline runs and non-plain spaces therefore keep them too. Align the code or the decision.
-- **The `footnote_refs` comment (P-22).** The comment on `Provision.footnote_refs` in `provision.py` says that the attribute `FootnoteRef` is allowed on `P1` and `P2` only. The schema allows it on `P1`, `P2` and `P3`. Correct the comment.
-- **Other languages (P-29).** Whether a `Version` in a language that is neither English nor Welsh, such as French, is out of scope under English only. The rule skips Welsh versions only.
 - **Timestamps (M-41).** Whether a timestamp with no zone is normalised, so that aware and naive values can be compared.
 - **Optional booleans (M-36, M-50).** Whether `RequiresApplied` and `Applied` become optional booleans, and whether an unreadable optional boolean becomes `None` and not false.
 - **English only (M-19).** Whether the converter enforces English only, and whether `xml:lang` is read as a second source of the language.
@@ -368,10 +365,10 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **P-14** (A-099) `TerritorialApplication` is not inherited. Open: Document non-inheritance. Semantics unconfirmed.
 - **P-19** (A-101, A-102) A provision's URI is `IdURI`, else a URI derived from a structural `id`. Open: Check premise 3 when such an element appears.
 - **P-21** (A-106) A `Pn` in a `Pngroup` takes the group's `Title` when it has none. Part open: Copy vs accessor undecided.
-- **P-22** (A-107) Which note references are collected into `commentary_refs` and `footnote_refs`. Part open: Correct the `footnote_refs` and `commentary_refs` comments.
+- **P-22** (A-107) Which note references are collected into `commentary_refs` and `footnote_refs`. Part open: Correct the `commentary_refs` comment.
 - **P-24** (A-109, A-110) `number` is the plain text of the runs, with a retained repeal preferred to its replacing addition. Part open: Same choice for body text undecided.
 - **P-28** (A-114) Concurrent variants are the children of the referenced `Version` that are marked `Concurrent`. Open: Report a version with no variant.
-- **P-29** (A-115, A-116, A-117) Welsh versions are skipped by `Language`. Part open: Report each skip. Decide other languages.
+- **P-29** (A-115, A-116, A-117) Versions in a language other than English are skipped by `Language`. Part open: Report each skip.
 - **P-31** (A-118) A variant inherits the extent of the main provision's parent unless it has its own. Open: Report a variant with no `RestrictExtent`.
 - **P-32** (A-119, A-120, A-192) Every `P` is a child provision of kind PARAGRAPH. Open: Reach into blocks deferred by the maintainer. A `P` in a note, list item or figure waits for a case in the data.
 - **T-01** (A-123) ASCII whitespace runs collapse to one space. Open: Document `xml:space` or honour `preserve`.
@@ -564,9 +561,9 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-112 | The position of a note reference within a number does not matter. | Unverified | P-26, P-27 |
 | A-113 | Every `Version` that holds a provision has one child marked `Concurrent` with its own `RestrictExtent`. | Observed | P-28, P-31 |
 | A-114 | Any other child of a referenced `Version` is not a variant. | Unverified | P-28 |
-| A-115 | A Welsh alternative always carries `Language="Welsh"`. | Unverified | P-29 |
-| A-116 | Only Welsh needs excluding as a language. | Unverified | P-29 |
-| A-117 | A Welsh `Version` can hold children marked `Concurrent`. | Unverified | P-29 |
+| A-115 | An alternative in another language always carries a `Language` other than English. | Unverified | P-29 |
+| A-116 | A `Version` marked `notApplicable` holds no text in another language. | Unverified | P-29 |
+| A-117 | A version in another language can hold children marked `Concurrent`. | Unverified | P-29 |
 | A-118 | A concurrent variant without its own `RestrictExtent` inherits from the parent of the main provision. | Unverified | P-31, D-21 |
 | A-119 | A `P` occurs only where provisions are wanted. | Unverified | P-32 |
 | A-120 | A consumer can reach provisions held in blocks by walking the blocks, and does not need them in `walk` and `find`. | Unverified | P-32, T-40 |
@@ -1621,7 +1618,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
   5. `shortId` adds nothing to `id` and `IdURI` (Unverified. The schema says only "a unique identifier").
   6. `Concurrent` is implied by `concurrent` being non-empty (Contradicted. One `Pblock` in the sample has `Concurrent="true"` and no `AltVersionRefs`, so it has no variants and the flag is lost).
 - **Necessity**: **Qualified no.** Only `Concurrent` and `NumberFormat` carry anything that the model would lose. The rest are derivable or identify nothing. `NumberFormat="strong"` would change how a number is drawn, so dropping it loses presentation in a copy of legislation.gov.uk.
-- **Sufficiency**: **Qualified no.** Premise 6 holds in one direction only. A main provision with `Concurrent="true"` whose version is missing, Welsh, or without `Concurrent` children has an empty `concurrent`. A variant has `Concurrent="true"` in the source and an empty `concurrent` on the node, so nothing on the node says it is a variant. Premise 1 holds for the observed forms. Premise 3 fails to preserve `strong` or `emphasis` if they ever occur.
+- **Sufficiency**: **Qualified no.** Premise 6 holds in one direction only. A main provision with `Concurrent="true"` whose version is missing, in a language other than English, or without `Concurrent` children has an empty `concurrent`. A variant has `Concurrent="true"` in the source and an empty `concurrent` on the node, so nothing on the node says it is a variant. Premise 1 holds for the observed forms. Premise 3 fails to preserve `strong` or `emphasis` if they ever occur.
 - **Evidence**: In the sample `Concurrent="true"` is on 32 `P1group` elements and one `Pblock`. Sixteen `P1group` elements have `AltVersionRefs`.
 - **Rating**: Weak (premise 6 is contradicted and the flag is lost).
 - **Status**: **Open.** `Concurrent` is dropped, nothing reports a `Concurrent="true"` element with no variants, and the `Provision` docstring says the flag is implied by `concurrent`.
@@ -1770,7 +1767,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds and consumers know the asymmetry. For the number the collection is complete. For the heading a consumer who reads `commentary_refs` as "all commentaries of this provision's heading" is right, and one who reads `footnote_refs` the same way is wrong, because footnotes in a heading are missing. A hand-built group whose title holds a footnote reference gives an empty `footnote_refs`.
 - **Evidence**: In the sample `footnote_refs` is set on three provisions. The `FootnoteRef` attribute does not occur.
 - **Rating**: Conditional (premise 3, and consumers knowing the asymmetry).
-- **Status**: **Part open.** The `footnote_refs` comment on `Provision` says that footnote references in headings and text are inline note references, which states the asymmetry. That comment gives the attribute's elements as `P1` and `P2` (the schema allows `P1` to `P3`), and the `commentary_refs` comment omits the direct `CommentaryRef` children.
+- **Status**: **Part open.** The `footnote_refs` comment on `Provision` says that footnote references in headings and text are inline note references, which states the asymmetry. That comment gives the attribute's elements as `P1` to `P3`, as the schema does. The `commentary_refs` comment omits the direct `CommentaryRef` children, and correcting it remains.
 
 #### P-23 Direct `CommentaryRef` children are the commentaries of the whole element
 
@@ -1867,21 +1864,21 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Rating**: Conditional (premise 3).
 - **Status**: **Open.** The rule is documented in the `parse_concurrent` docstring, but a referenced version that yields no variant is not reported to drift.
 
-#### P-29 Welsh versions are skipped by `Language`
+#### P-29 Versions in a language other than English are skipped by `Language`
 
 - **Where**: `provisions:parse_concurrent`.
 - **Purpose**: A scope decision. The index holds English text only.
-- **The rule**: A `Version` whose `Language` is `Welsh` is skipped, with no report.
-- **Basis**: C over Defined. The schema defines `Language` on `Version`, with `Welsh` in its enumeration, and the guide shows a Welsh alternative marked `Language="Welsh"` (Alternative formats and languages). The exclusion of Welsh is a decision of the project.
+- **The rule**: A `Version` whose `Language` is present and is neither `English` nor `notApplicable` is skipped, with no report. An absent `Language` keeps the version, because it means the language of the document, which is English.
+- **Basis**: C over Defined. The schema defines `Language` on `Version`, with `Welsh`, `French` and other languages in its enumeration, and the guide shows a Welsh alternative marked `Language="Welsh"` (Alternative formats and languages). The exclusion of every language but English is a decision of the project.
 - **Premises**:
-  1. A Welsh alternative always carries `Language="Welsh"` (Unverified. The guide's example also has `xml:lang="cy"` on the content, which is not checked).
-  2. Other languages need no rule, because only Welsh is out of scope (Unverified. The schema lists French, Gaelic, Latin and others, and the guide mentions bilingual English and French treaties).
-  3. A Welsh version can hold children marked `Concurrent` (Unverified, and not stated by the guide).
-- **Necessity**: **Qualified yes.** Only if premise 3 can be true. Under P-28 the Welsh skip is redundant when the Welsh version's children are not marked `Concurrent`, which is how the guide's Welsh example looks. It is a defensive rule.
-- **Sufficiency**: **Qualified yes.** Only if premises 1 and 2 hold. A Welsh version with `Concurrent` children is skipped, so the rule meets its purpose. A Welsh version without `Language` but with `xml:lang="cy"` content is not recognised. A French version with a marked child is converted and added as an English variant, which is wrong for the purpose if French is out of scope.
-- **Evidence**: No `Version` in the sample has a `Language`. Hand-built `Language="Welsh"` gives no variant and no line, and `Language="French"` gives a variant.
+  1. An alternative in another language always carries a `Language` other than English (Unverified. The guide's Welsh example also has `xml:lang="cy"` on the content, which is not checked).
+  2. A `Version` that is marked `notApplicable` holds no text in another language (Unverified. The schema does not say what it holds).
+  3. A version in another language can hold children marked `Concurrent` (Unverified, and not stated by the guide).
+- **Necessity**: **Qualified yes.** Only if premise 3 can be true. Under P-28 the language skip is redundant when the other-language version's children are not marked `Concurrent`, which is how the guide's Welsh example looks. It is a defensive rule.
+- **Sufficiency**: **Qualified yes.** Only if premises 1 and 2 hold. A version in Welsh, French or any other listed language with `Concurrent` children is skipped, so the rule meets its purpose. A version without `Language` but with `xml:lang="cy"` content is not recognised and its marked children are converted as English variants.
+- **Evidence**: No `Version` in the sample has a `Language`. Hand-built `Language="Welsh"` and `Language="French"` give no variant and no line.
 - **Rating**: Conditional (premises 1 and 2).
-- **Status**: **Part open.** The Welsh skip is kept and documented in the `parse_concurrent` docstring and `docs/clml.md`. Reporting each skipped version, and deciding whether any other language is skipped, remain.
+- **Status**: **Part open.** Skipping every language but English is documented in the `parse_concurrent` docstring and `docs/clml.md`. Reporting each skipped version remains.
 
 #### P-30 A version already being converted is not converted again
 
