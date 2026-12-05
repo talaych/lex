@@ -136,6 +136,7 @@ class Settings(BaseModel):
     qdrant_url: str = "http://localhost:6340"
     qdrant_api_key: str | None = None
     index_name: str = "lex_provisions"
+    auxiliary_index_name: str = "lex_auxiliary"  # the alias of the notes collection
     embedding_cache: str | None = None  # a directory that keeps embedded vectors by text hash
     # How readily a vision model reads a PDF in place of its text layer. The model is reached with
     # the environment of the embeddings unless it has its own; see `scraper.vision.VisionSettings`.

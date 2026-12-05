@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 from collections.abc import Iterator
 from enum import StrEnum
 from itertools import takewhile
@@ -66,6 +67,13 @@ class PublicationEntry(BaseModel):
     new: bool = False
     republished: bool = False
     timestamp: dt.datetime  # when the event happened
+
+
+# The code that starts the file name of a PDF of an associated document, and the endings of the
+# codes of explanatory notes: `uksiem` (memorandum), `ssien` and `ukpgaen` (executive note, note),
+# `ssipn` (policy note).
+_PDF_CODE = re.compile(r"/([a-z]+)_[^/]*\.pdf$", re.IGNORECASE)
+_NOTES_CODE_ENDINGS = ("em", "en", "pn")
 
 
 def publication_log_url(
@@ -198,3 +206,30 @@ def iter_publication_log(
             if len(recent) < len(entries) or not has_next:
                 break
             page += 1
+
+
+def concerns_notes(entry: PublicationEntry) -> bool:
+    """Reports whether an event of the log is about the explanatory notes of its item.
+
+    An `associated-documents` event is one if it names the XML or HTML of the notes (an address
+    under `/notes`, in English) or a PDF whose file name starts with the code of a note
+    (`uksiem`, `ssipn`, `ukpgaen`). Impact assessments, correction slips and other documents are
+    not.
+
+    Args:
+        entry: The entry.
+
+    Returns:
+        True if it is.
+    """
+    if entry.content_type is not ContentType.ASSOCIATED_DOCUMENTS or entry.language not in (
+        None,
+        "en",
+    ):
+        return False
+    if entry.format in ("xml", "html5"):
+        return "/notes" in entry.resource and "/notes/welsh" not in entry.resource
+    if entry.format == "pdf":
+        match = _PDF_CODE.search(entry.resource)
+        return bool(match) and match.group(1).lower().endswith(_NOTES_CODE_ENDINGS)
+    return False

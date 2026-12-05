@@ -54,6 +54,14 @@ class RunReport(BaseModel):
         0  # items the transcribe stage sent to the vision model, or would in a dry run
     )
     transcribed_pages: int = 0  # the pages of those items
+    notes_fetched: int = 0  # note documents the notes fetch stored, new or changed
+    notes_parsed: int = 0  # note documents the notes parse converted
+    notes_removed: int = 0  # note documents dropped because the item no longer has them
+    notes_planned: int = 0  # note documents that a dry run of a notes stage would work on
+    notes_marked: int = 0  # items whose notes the publication log named
+    notes_indexed: int = 0  # items whose notes the notes index stage wrote or deleted
+    notes_records_embedded: int = 0  # note records the notes index stage wrote with new text
+    notes_tokens_embedded: int = 0  # the tokens of those records' texts
     indexed: int = 0  # items the index stage wrote
     records_embedded: int = 0  # records the index stage wrote with new text
     tokens_embedded: int = 0  # the tokens of those records' texts
@@ -65,8 +73,10 @@ class RunReport(BaseModel):
         Returns:
             The counts by kind of change (`nothing done` if there are none), then the items
             marked, the provisions to embed, the items parsed from a PDF, the items transcribed
-            with their pages, the items indexed with the records and tokens embedded, and the
-            types not in the registry, separated by semicolons.
+            with their pages, the note documents fetched, parsed and removed (or, in a dry run, to
+            be worked on), the items indexed with the records and tokens embedded, the same for the
+            items whose notes were indexed, and the types not in the registry, separated by
+            semicolons.
         """
         counts = ", ".join(f"{kind.value} {n}" for kind, n in sorted(self.counts.items()))
         parts = [counts or "nothing done"]
@@ -80,6 +90,17 @@ class RunReport(BaseModel):
             parts.append(f"{self.transcribed} transcribed ({self.transcribed_pages} pages)")
         elif self.transcribed_pages:
             parts.append(f"{self.transcribed_pages} pages to transcribe")
+        if self.notes_marked:
+            parts.append(f"{self.notes_marked} items with notes marked")
+        for count, what in (
+            (self.notes_fetched, "fetched"),
+            (self.notes_parsed, "parsed"),
+            (self.notes_removed, "removed"),
+        ):
+            if count:
+                parts.append(f"{count} notes {what}")
+        if self.notes_planned:
+            parts.append(f"{self.notes_planned} notes to work on")
         if self.indexed:
             parts.append(
                 f"{self.indexed} indexed ({self.records_embedded} records, "
@@ -87,6 +108,16 @@ class RunReport(BaseModel):
             )
         elif self.records_embedded:
             parts.append(f"{self.records_embedded} records, {self.tokens_embedded} tokens to embed")
+        if self.notes_indexed:
+            parts.append(
+                f"{self.notes_indexed} items' notes indexed ({self.notes_records_embedded} "
+                f"records, {self.notes_tokens_embedded} tokens embedded)"
+            )
+        elif self.notes_records_embedded:
+            parts.append(
+                f"{self.notes_records_embedded} note records, "
+                f"{self.notes_tokens_embedded} tokens to embed"
+            )
         if self.unknown_types:
             parts.append(f"types not in the registry: {', '.join(self.unknown_types)}")
         return "; ".join(parts)

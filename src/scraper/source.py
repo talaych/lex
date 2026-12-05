@@ -1,5 +1,7 @@
 """What an item's stored files are: its CLML, its PDF, and the transcript of its PDF.
 
+It also gives the markers that say whether what the metadata lists of an item's notes has changed.
+
 The transcribe and parse stages both read an item's metadata from its stored CLML, and the parse
 stage reads the transcript that the transcribe stage stored. A transcript is a vision model's
 reading of every page of the item's PDF, as gzipped JSON in the raw store, with the identity of
@@ -13,10 +15,12 @@ import gzip
 from pydantic import BaseModel, ConfigDict
 
 from model.clml import Parser
-from model.legislation import LegislationMetadata, Source, SourceKind
+from model.legislation import AssociatedDocument, LegislationMetadata, Source, SourceKind
+from model.notes.select import choose_notes
 from scraper.http import SITE
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
+from utils.hashing import content_hash
 
 
 class Transcript(BaseModel):
@@ -62,3 +66,34 @@ def load_transcript(store: RawStore, transcript_hash: str) -> Transcript:
         KeyError: If the transcript is not in the store.
     """
     return Transcript.model_validate_json(gzip.decompress(store.get(transcript_hash)))
+
+
+def document_marker(document: AssociatedDocument) -> str:
+    """Returns the marker of an associated document: its address, date and size as the metadata gives them.
+
+    The form is `<address>|<date>|<size>`, with an empty field for a value the metadata omits.
+    """
+    date = "" if document.date is None else document.date.isoformat()
+    size = "" if document.size is None else str(document.size)
+    return f"{document.uri}|{date}|{size}"
+
+
+def notes_marker(metadata: LegislationMetadata) -> str:
+    """Returns the marker of the notes that an item's metadata lists.
+
+    It is a digest of the markers of the documents that `model.notes.select.choose_notes` chooses,
+    in their order, so it changes when a note is added, withdrawn or replaced by a file with
+    another date or size. It is empty if the item has no notes. It says nothing of a note that
+    changes in place, which has no date or size in the metadata (XML and HTML notes): the
+    publication log and the content hash cover those.
+
+    Args:
+        metadata: The metadata of the item.
+
+    Returns:
+        The digest, or an empty string.
+    """
+    documents = choose_notes(metadata)
+    if not documents:
+        return ""
+    return content_hash("\n".join(document_marker(d) for d in documents).encode())

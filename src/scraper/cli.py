@@ -2,8 +2,10 @@
 
     python -m scraper migrate                 create or update the state database
     python -m scraper snapshot                refresh the snapshot of the site's types
-    python -m scraper discover|fetch|transcribe|parse|index|run [options]
-    python -m scraper publish [--no-dense] [--force]    point the index alias at the collection
+    python -m scraper discover|fetch|transcribe|parse|fetch-notes|parse-notes|index|index-notes|run
+        [options]
+    python -m scraper publish [--notes] [--no-dense] [--force]
+        point the index alias at the collection
 
 The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
 `--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
@@ -12,19 +14,29 @@ PDF is read (`LEX_TRANSCRIPTION_POLICY`, `only_unusable_text` or `all_scanned`) 
 that it reads, with the endpoint and key of the embeddings (`AZURE_OPENAI_PDF_ENDPOINT` and
 `AZURE_OPENAI_PDF_API_KEY` if the model is on another resource); its `--dry-run` counts the items
 and pages that would be sent, and `--redo` transcribes again the PDFs whose transcript another
-model, effort or prompt made. `index` takes `--no-dense` (sparse vectors only) and `--dry-run`
-(count the records and tokens that would be embedded);
-`run` includes the index stage with `--index`, which also takes `--no-dense`. Settings come from
+model, effort or prompt made. `fetch-notes` fetches the explanatory notes, memoranda and policy
+notes of the items (an item's notes are pending when its metadata lists notes not yet fetched or
+the publication log named them, which `discover --mode update` reads); its `--dry-run` counts the
+note documents that the pending items list, and `--older-than DAYS` also takes the items whose
+notes were last fetched longer ago than that, a sweep that finds changes by the content hash.
+`parse-notes` converts the fetched notes, resolving their links against the item's parsed model,
+and takes `--dry-run`. `run` fetches and parses the notes after the items. `index` takes `--no-dense`
+(sparse vectors only) and `--dry-run` (count the records and tokens that would be embedded).
+`index-notes` does the same for the notes collection (`LEX_AUXILIARY_INDEX_NAME`, by default
+`lex_auxiliary`): it indexes the notes that are parsed against the item's parsed model, and deletes
+the records of an item that has no notes any more. `run` includes the index stages with `--index`,
+which also takes `--no-dense`; the notes stage goes after the provisions stage. Settings come from
 the environment (`Settings.from_env`), and dense vectors need `AZURE_OPENAI_ENDPOINT` and
 `AZURE_OPENAI_API_KEY`. Each of these commands prints the counts of its report.
 
 `publish` moves the alias that the API queries to the collection of the embedding spec, once
-nothing is pending in it.
+nothing is pending in it; with `--notes` it does so for the notes collection.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import logging
 import sys
 from collections.abc import Sequence
@@ -32,11 +44,13 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from index.embed import OpenAIEmbedder
+from index.schema import AUXILIARY, PROVISIONS
 from index.writer import Index
 from model.identity import LegislationId
 from scraper.config import Mode, Scope, Settings
 from scraper.feeds.snapshot import take_snapshot
 from scraper.http import Fetcher
+from scraper.parse import NOTES_PARSE_VERSION
 from scraper.report import ChangeKind, RunReport
 from scraper.scraper import Scraper
 from scraper.store.state import State
@@ -44,7 +58,17 @@ from scraper.vision import StorePageCache, VisionSettings, VisionTranscriber
 from utils.blobs import open_raw_store
 
 # The commands that take a scope.
-_SCOPED_COMMANDS = ("discover", "fetch", "transcribe", "parse", "index", "run")
+_SCOPED_COMMANDS = (
+    "discover",
+    "fetch",
+    "transcribe",
+    "parse",
+    "fetch-notes",
+    "parse-notes",
+    "index",
+    "index-notes",
+    "run",
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -95,14 +119,21 @@ def _migrate(settings: Settings) -> None:
         state.migrate()
 
 
-def _open_index(settings: Settings, *, dense: bool) -> Index:
-    """Connects to the index: with dense vectors if `dense`, otherwise with sparse vectors only."""
+def _open_index(settings: Settings, *, dense: bool, notes: bool = False) -> Index:
+    """Connects to the index: with dense vectors if `dense`, otherwise with sparse vectors only.
+
+    Args:
+        settings: The settings.
+        dense: Whether the collection has dense vectors.
+        notes: Whether to connect to the notes collection and not the provisions one.
+    """
     return Index.connect(
         settings.qdrant_url,
-        settings.index_name,
+        settings.auxiliary_index_name if notes else settings.index_name,
         api_key=settings.qdrant_api_key,
         embedder=OpenAIEmbedder.from_env() if dense else None,
         cache_dir=Path(settings.embedding_cache) if settings.embedding_cache else None,
+        schema=AUXILIARY if notes else PROVISIONS,
     )
 
 
@@ -129,9 +160,15 @@ def _publish(settings: Settings, args: argparse.Namespace) -> int:
     Returns:
         0 if the alias was moved, 1 if items are pending and `--force` is not given.
     """
-    index = _open_index(settings, dense=not args.no_dense)
+    index = _open_index(settings, dense=not args.no_dense, notes=args.notes)
+    scope = Scope(include_eu=True)
     with State(settings.database_dsn) as state:
-        pending = state.count_index_pending(index.collection, index.spec.id, Scope(include_eu=True))
+        if args.notes:
+            pending = state.count_notes_index_pending(
+                index.collection, index.spec.id, NOTES_PARSE_VERSION, scope
+            )
+        else:
+            pending = state.count_index_pending(index.collection, index.spec.id, scope)
     if pending and not args.force:
         print(
             f"scraper: {pending} items are not yet indexed in {index.collection}", file=sys.stderr
@@ -159,8 +196,15 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
     Returns:
         The report of the run.
     """
-    with_index = args.command == "index" or (args.command == "run" and args.index)
-    index = _open_index(settings, dense=not args.no_dense) if with_index else None
+    both = args.command == "run" and args.index
+    index = (
+        _open_index(settings, dense=not args.no_dense) if both or args.command == "index" else None
+    )
+    notes_index = (
+        _open_index(settings, dense=not args.no_dense, notes=True)
+        if both or args.command == "index-notes"
+        else None
+    )
     with ExitStack() as stack:
         state = stack.enter_context(State(settings.database_dsn))
         fetcher = stack.enter_context(Fetcher(settings))
@@ -169,7 +213,7 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
             if vision := _open_vision(settings):
                 stack.enter_context(vision)
         scraper = Scraper(
-            settings, state, open_raw_store(settings.raw_store), fetcher, index, vision
+            settings, state, open_raw_store(settings.raw_store), fetcher, index, vision, notes_index
         )
         match args.command:
             case "discover":
@@ -182,8 +226,19 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
                 )
             case "parse":
                 return scraper.parse(scope, limit=args.limit)
+            case "fetch-notes":
+                return scraper.fetch_notes(
+                    scope,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                    older_than=dt.timedelta(days=args.older_than) if args.older_than else None,
+                )
+            case "parse-notes":
+                return scraper.parse_notes(scope, limit=args.limit, dry_run=args.dry_run)
             case "index":
                 return scraper.index(scope, limit=args.limit, dry_run=args.dry_run)
+            case "index-notes":
+                return scraper.index_notes(scope, limit=args.limit, dry_run=args.dry_run)
             case "run":
                 return scraper.run(scope, args.mode, limit=args.limit)
             case _:
@@ -201,6 +256,9 @@ def _parser() -> argparse.ArgumentParser:
         "--no-dense", action="store_true", help="the collection has no dense vectors"
     )
     publish.add_argument("--force", action="store_true", help="publish although items are pending")
+    publish.add_argument(
+        "--notes", action="store_true", help="publish the notes collection, not the provisions"
+    )
     for name in _SCOPED_COMMANDS:
         help_ = "run all the stages" if name == "run" else f"run the {name} stage"
         command = commands.add_parser(name, help=help_)
@@ -216,10 +274,17 @@ def _parser() -> argparse.ArgumentParser:
             )
         if name == "fetch":
             command.add_argument("--refresh-pdf", action="store_true")
-        if name in ("index", "run"):
+        if name in ("index", "index-notes", "run"):
             command.add_argument("--no-dense", action="store_true", help="sparse vectors only")
-        if name in ("transcribe", "index"):
+        if name in ("transcribe", "fetch-notes", "parse-notes", "index", "index-notes"):
             command.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+        if name == "fetch-notes":
+            command.add_argument(
+                "--older-than",
+                type=float,
+                metavar="DAYS",
+                help="also fetch the notes that were last fetched more than DAYS days ago",
+            )
         if name == "transcribe":
             command.add_argument(
                 "--redo",

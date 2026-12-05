@@ -23,6 +23,23 @@ columns of the item, because there is one collection per embedding spec and a ne
 while the old one serves. The row holds the fingerprint and the parsed model's hash that the target
 was written for, and an item is pending for the target until both match the item's.
 
+The notes of an item (explanatory notes, memoranda and policy notes) are a separate track with
+their own columns, failure count and lease, so that a notes stage neither blocks nor is blocked by
+the item's other stages, and a failing notes fetch never demotes its legislation:
+
+    fetch notes   `notes_stale` is set, or the marker of the notes that the metadata lists
+                  (`notes_marker`) is not the one at the last notes fetch (`notes_fetched_marker`)
+    parse notes   the item has notes and a parsed model, and `notes_parsed_key` is not made of the
+                  current `notes_hash`, `model_hash` and notes parse version
+    index notes   for a target (the notes collection), the item's notes are parsed as they are now
+                  and the target does not hold the item's `notes_parsed_key` for the current
+                  embedding spec; or the item has no notes any more and the target holds some
+
+One row of `note` for each document records what was fetched and where it is stored. What a notes
+target holds of an item is one row of `notes_indexed` (`NotesIndexedRecord`). The key of a notes
+parse is made of the item's parsed model as well as the notes, so a new parse of the item is a new
+key, and the target is written again, which changes the links of the passages and no vectors.
+
 Other tables hold aliases (an id that redirects to another), discovery cursors, the snapshot of
 types, runs and the changes of each run.
 """
@@ -43,6 +60,7 @@ from pydantic import BaseModel, ConfigDict
 from model.fingerprint import Fingerprint
 from model.identity import LegislationId
 from model.legislation import SourceKind
+from model.notes.note import NoteForm, NoteKind
 from model.registry import REGISTRY
 from scraper.config import Mode, Scope
 from scraper.feeds.listing import ListingEntry
@@ -109,6 +127,44 @@ class ItemRecord(BaseModel):
     failures: int = 0
     last_error: str | None = None
 
+    # Notes. `notes_marker` is a digest of the notes that the metadata lists, or empty if it lists
+    # none, and None if not yet worked out (the fetch stage sets it from the metadata it has
+    # just parsed, and the notes fetch sets it if it is None). The notes are pending a fetch if it
+    # differs from `notes_fetched_marker`, the marker at the last notes fetch, or if `notes_stale`
+    # is set: the publication log reported an event for them, or a sweep asked for a fresh look.
+    notes_marker: str | None = None
+    notes_fetched_marker: str | None = None
+    notes_stale: bool = False
+    notes_fetched_at: dt.datetime | None = None
+    notes_hash: str | None = None  # of the content of every note document; None if there are none
+    # What the last notes parse was of: `notes_parse_key` of the notes, the parsed model and the
+    # notes parse version.
+    notes_parsed_key: str | None = None
+    notes_failures: int = 0  # kept apart from `failures`, which demotes the legislation stages
+    notes_error: str | None = None
+
+
+class NoteRecord(BaseModel):
+    """One note document of an item, as fetched and stored."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: LegislationId  # the item
+    uri: str  # the address that the metadata gives the document, which with `id` is its key
+    # `EN_XML` or `EN_HTML` as fetched, and for a PDF `PDF_RAW` until a parse reads its text layer.
+    form: NoteForm
+    kind: NoteKind
+    title: str | None = None  # of a PDF, as the metadata gives it
+    date: dt.date | None = None  # of a PDF, as the metadata gives it
+    fallback: bool = False  # a PDF of an Act's notes, used because it has no XML or HTML note
+    marker: str | None = None  # the metadata's marker of the document: address, date and size
+    hash: str  # of what was fetched, which says whether the note changed
+    urls: list[str]  # the address of each raw file, in order
+    raw_hashes: list[str]  # the raw files in the store, in the same order
+    has_text: bool = False  # false for a PDF that has no usable text layer
+    model_hash: str | None = None  # the parsed `Note`, as gzipped JSON, in the raw store
+    fetched_at: dt.datetime
+
 
 class IndexedRecord(BaseModel):
     """What one index target holds of one item."""
@@ -123,6 +179,18 @@ class IndexedRecord(BaseModel):
     indexed_at: dt.datetime
 
 
+class NotesIndexedRecord(BaseModel):
+    """What one notes index target holds of the notes of one item."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: LegislationId
+    target: str  # the collection
+    digest: str  # the item's `notes_parsed_key` that the target was written for
+    spec: str  # the embedding spec id, or empty if embedding was off
+    indexed_at: dt.datetime
+
+
 # The fields of `ItemRecord` that are columns of `item` of the same name, which `_record` copies
 # as they are. `id` is rebuilt from the type, year and number columns, and `fingerprint` is
 # stored compressed.
@@ -130,6 +198,9 @@ _COPIED_FIELDS = tuple(
     name for name in ItemRecord.model_fields if name not in ("id", "fingerprint")
 )
 
+
+# The fields of `NoteRecord` that are columns of `note` of the same name.
+_NOTE_FIELDS = tuple(name for name in NoteRecord.model_fields if name != "id")
 
 # The condition that makes an item pending for the index stage: it has a parsed model and the
 # target has no record of it with the same spec and fingerprint. Its placeholders are the target
@@ -140,6 +211,47 @@ _INDEX_PENDING = (
     " AND x.digest IS NOT DISTINCT FROM item.fingerprint_digest"
     " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
 )
+
+# The condition that makes an item's notes pending for the notes index stage: they are parsed as
+# they are now (the key of the parse is made of the current notes, model and parse version, and no
+# document lacks a model) and the target does not hold that key for the spec; or the item has no
+# notes and the target holds some, which are to be deleted. Its placeholders are the parse version,
+# the target, the spec and the target.
+_NOTES_INDEX_PENDING = (
+    "((notes_hash IS NOT NULL AND model_hash IS NOT NULL"
+    " AND notes_parsed_key = notes_hash || '+' || model_hash || '+' || %s"
+    " AND NOT EXISTS (SELECT 1 FROM note WHERE note.path = item.path AND note.model_hash IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM notes_indexed x WHERE x.path = item.path AND x.target = %s"
+    " AND x.spec = %s AND x.digest = item.notes_parsed_key))"
+    " OR (notes_hash IS NULL AND EXISTS (SELECT 1 FROM notes_indexed x"
+    " WHERE x.path = item.path AND x.target = %s)))"
+)
+
+# The condition that makes an item's notes pending a fetch: its metadata lists notes that have not
+# been fetched, lists none and notes were fetched, or something has marked them. An item whose
+# marker is not worked out yet is pending, and the stage works it out.
+_NOTES_FETCH_PENDING = (
+    "xml_hash IS NOT NULL AND (notes_stale OR coalesce(notes_marker, '?')"
+    " IS DISTINCT FROM coalesce(notes_fetched_marker, ''))"
+)
+
+
+def notes_parse_key(notes_hash: str, model_hash: str, parse_version: str) -> str:
+    """Returns what a notes parse is of: the notes, the item's parsed model and the version.
+
+    `State.claim_notes_parse` forms the same string in SQL, so the two must agree.
+
+    Args:
+        notes_hash: `ItemRecord.notes_hash`.
+        model_hash: `ItemRecord.model_hash`, the item's parsed model that the links are resolved
+            against.
+        parse_version: `scraper.parse.NOTES_PARSE_VERSION`.
+
+    Returns:
+        The three joined by `+`.
+    """
+    return f"{notes_hash}+{model_hash}+{parse_version}"
+
 
 # `State.note_listing`: creates the items, and marks existing ones as needing a fetch, taking the
 # entry's listing fields; `coalesce` keeps the stored year when the entry gives none.
@@ -606,15 +718,294 @@ class State:
                 (error, id.path),
             )
 
-    def release(self, ids: Iterable[LegislationId]) -> None:
+    def release(self, ids: Iterable[LegislationId], *, notes: bool = False) -> None:
         """Releases claimed items. Releasing an item that is not claimed is not an error.
 
         Args:
             ids: The items.
+            notes: Whether to release the lease of the notes stages, which is kept apart from the
+                lease of the others.
         """
         paths = [i.path for i in ids]
+        lease = "notes_claimed_until" if notes else "claimed_until"
         with self._pool.connection() as conn:
-            conn.execute("UPDATE item SET claimed_until = NULL WHERE path = ANY(%s)", (paths,))
+            conn.execute(f"UPDATE item SET {lease} = NULL WHERE path = ANY(%s)", (paths,))
+
+    # Notes.
+
+    def get_notes(self, id: LegislationId) -> list[NoteRecord]:
+        """Reads the note documents of an item.
+
+        Args:
+            id: A canonical id, or an alias of one.
+
+        Returns:
+            The documents, in the order of their addresses; none if the item has none.
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT i.type, i.year, i.number, n.* FROM note n JOIN item i USING (path)"
+                " WHERE n.path = %(p)s OR n.path = (SELECT canonical FROM alias WHERE alias = %(p)s)"
+                " ORDER BY n.uri",
+                {"p": id.path},
+            ).fetchall()
+        return [
+            NoteRecord(
+                id=LegislationId(type=row["type"], year=row["year"], number=row["number"]),
+                **{name: row[name] for name in _NOTE_FIELDS},
+            )
+            for row in rows
+        ]
+
+    def mark_notes_stale(self, ids: Iterable[LegislationId]) -> None:
+        """Marks the notes of items as needing a fetch, whether or not their markers have moved.
+
+        An id that is an alias marks the item it redirects to. An item that is not known is left
+        alone: `mark_stale` creates it first, and its notes are fetched after the item.
+
+        Args:
+            ids: The items, as named by the publication log.
+        """
+        paths = sorted({i.path for i in ids})
+        with self._pool.connection() as conn:
+            conn.execute(
+                "UPDATE item SET notes_stale = true WHERE path = ANY(%(p)s)"
+                " OR path IN (SELECT canonical FROM alias WHERE alias = ANY(%(p)s))",
+                {"p": paths},
+            )
+
+    def claim_notes_fetch(
+        self, scope: Scope, limit: int, *, fetched_before: dt.datetime | None = None
+    ) -> list[ItemRecord]:
+        """Claims fetched items whose notes are pending a fetch.
+
+        The items are leased, with the lease of the notes stages, until `release` or until the
+        lease runs out.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to claim.
+            fetched_before: If set, also the items that list notes and whose notes were last
+                fetched before this time, so that a slow sweep looks at every note again and the
+                content hash decides whether it changed. A fixed time, so that an item that has
+                just been fetched is not claimed again in the same pass.
+
+        Returns:
+            The claimed records, those that have failed least first and then those whose notes
+            were fetched longest ago, or never.
+        """
+        condition, params = _NOTES_FETCH_PENDING, []
+        if fetched_before is not None:
+            condition = (
+                f"({condition} OR (xml_hash IS NOT NULL AND notes_fetched_at < %s"
+                " AND coalesce(notes_marker, '') <> ''))"
+            )
+            params = [fetched_before]
+        return self._claim(
+            condition, params, "notes_fetched_at NULLS FIRST", scope, limit, notes=True
+        )
+
+    def claim_notes_parse(self, scope: Scope, parse_version: str, limit: int) -> list[ItemRecord]:
+        """Claims items whose fetched notes are pending a parse.
+
+        An item is pending if it has notes and a parsed model and its `notes_parsed_key` is not
+        the one that the notes, the model and `parse_version` now make (`notes_parse_key`), or a
+        note document has no parsed model. The items are leased, with the lease of the notes stages, until `release` or until the lease
+        runs out.
+
+        Args:
+            scope: Only items in scope.
+            parse_version: The current notes parse version.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then those whose notes
+            were fetched longest ago.
+        """
+        return self._claim(
+            "notes_hash IS NOT NULL AND model_hash IS NOT NULL AND ("
+            " notes_parsed_key IS DISTINCT FROM notes_hash || '+' || model_hash || '+' || %s"
+            " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path AND note.model_hash IS NULL))",
+            [parse_version],
+            "notes_fetched_at",
+            scope,
+            limit,
+            notes=True,
+        )
+
+    def record_notes_fetch(self, record: ItemRecord, notes: list[NoteRecord]) -> None:
+        """Stores the result of a notes fetch, and clears the item's notes failure count.
+
+        The item's notes are replaced by `notes` as a whole, so a document that is no longer
+        listed or served is dropped, and an empty list records that the item has no notes. The
+        caller keeps the parsed model of a document that did not change (`NoteRecord.model_hash`)
+        and deletes the files that the new ones replace.
+
+        Args:
+            record: The record with its notes fetch fields set: `notes_marker`,
+                `notes_fetched_marker`, `notes_fetched_at` and `notes_hash`.
+            notes: Every note document of the item after the fetch.
+
+        Raises:
+            KeyError: If the item is not known.
+        """
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "UPDATE item SET notes_marker = %(notes_marker)s,"
+                " notes_fetched_marker = %(notes_fetched_marker)s, notes_stale = false,"
+                " notes_fetched_at = %(notes_fetched_at)s, notes_hash = %(notes_hash)s,"
+                " notes_failures = 0, notes_error = NULL WHERE path = %(path)s",
+                record.model_dump(
+                    include={
+                        "notes_marker",
+                        "notes_fetched_marker",
+                        "notes_fetched_at",
+                        "notes_hash",
+                    }
+                )
+                | {"path": record.id.path},
+            )
+            if cur.rowcount == 0:
+                raise KeyError(record.id.path)
+            conn.execute("DELETE FROM note WHERE path = %s", (record.id.path,))
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"INSERT INTO note (path, {', '.join(_NOTE_FIELDS)})"
+                    f" VALUES (%(path)s, {', '.join(f'%({f})s' for f in _NOTE_FIELDS)})",
+                    [n.model_dump() | {"path": record.id.path} for n in notes],
+                )
+
+    def record_notes_parse(self, record: ItemRecord, notes: list[NoteRecord]) -> None:
+        """Stores the result of a notes parse, and clears the item's notes failure count.
+
+        Args:
+            record: The record with `notes_parsed_key` set.
+            notes: The note documents with their `form`, `kind`, `has_text` and `model_hash` set.
+
+        Raises:
+            KeyError: If the item is not known.
+        """
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "UPDATE item SET notes_parsed_key = %s, notes_parsed_at = now(),"
+                " notes_failures = 0, notes_error = NULL WHERE path = %s",
+                (record.notes_parsed_key, record.id.path),
+            )
+            if cur.rowcount == 0:
+                raise KeyError(record.id.path)
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    "UPDATE note SET form = %s, kind = %s, has_text = %s, model_hash = %s"
+                    " WHERE path = %s AND uri = %s",
+                    [
+                        (n.form, n.kind, n.has_text, n.model_hash, record.id.path, n.uri)
+                        for n in notes
+                    ],
+                )
+
+    def claim_notes_index(
+        self, target: str, spec: str, parse_version: str, scope: Scope, limit: int
+    ) -> list[ItemRecord]:
+        """Claims items whose notes a notes target does not yet hold as they are now.
+
+        An item is pending if its notes are parsed as they are now and the target has no record of
+        them for this `notes_parsed_key` and spec, or if it has no notes and the target holds some.
+        An item whose notes are waiting for a parse is not claimed. The items are leased, with the
+        lease of the notes stages, until `release` or until the lease runs out.
+
+        Args:
+            target: The notes collection.
+            spec: The current embedding spec id, or an empty string if embedding is off.
+            parse_version: The current notes parse version.
+            scope: Only items in scope.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then the least recently
+            parsed.
+        """
+        return self._claim(
+            _NOTES_INDEX_PENDING,
+            [parse_version, target, spec, target],
+            "notes_parsed_at NULLS FIRST",
+            scope,
+            limit,
+            notes=True,
+        )
+
+    def count_notes_index_pending(
+        self, target: str, spec: str, parse_version: str, scope: Scope
+    ) -> int:
+        """Counts the items that `claim_notes_index` would claim, whether or not they are leased.
+
+        Args:
+            target: The notes collection.
+            spec: The current embedding spec id.
+            parse_version: The current notes parse version.
+            scope: Only items in scope.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                f"SELECT count(*) AS n FROM item WHERE {_NOTES_INDEX_PENDING} AND {in_scope}",
+                [parse_version, target, spec, target, *scope_params],
+            ).fetchone()
+        return row["n"]
+
+    def record_notes_indexed(self, indexed: NotesIndexedRecord) -> None:
+        """Stores that a target holds an item's notes as parsed, replacing any earlier record.
+
+        The item's notes failure count is cleared.
+
+        Args:
+            indexed: What the target now holds.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO notes_indexed (path, target, digest, spec, indexed_at)"
+                " VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (path, target) DO UPDATE SET digest = EXCLUDED.digest,"
+                " spec = EXCLUDED.spec, indexed_at = EXCLUDED.indexed_at",
+                (indexed.id.path, indexed.target, indexed.digest, indexed.spec, indexed.indexed_at),
+            )
+            conn.execute(
+                "UPDATE item SET notes_failures = 0, notes_error = NULL WHERE path = %s",
+                (indexed.id.path,),
+            )
+
+    def forget_notes_indexed(self, id: LegislationId, target: str) -> None:
+        """Stores that a target holds no notes of an item, after they have been deleted from it.
+
+        The item's notes failure count is cleared.
+
+        Args:
+            id: The item.
+            target: The notes collection.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                "DELETE FROM notes_indexed WHERE path = %s AND target = %s", (id.path, target)
+            )
+            conn.execute(
+                "UPDATE item SET notes_failures = 0, notes_error = NULL WHERE path = %s",
+                (id.path,),
+            )
+
+    def record_notes_failure(self, id: LegislationId, error: str) -> None:
+        """Records that a notes stage failed on an item, leaving it pending.
+
+        Only the notes failure count goes up; the item's own `failures` are not touched.
+
+        Args:
+            id: The item.
+            error: A message.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                "UPDATE item SET notes_failures = notes_failures + 1, notes_error = %s"
+                " WHERE path = %s",
+                (error, id.path),
+            )
 
     # Cursors, snapshot, runs.
 
@@ -644,6 +1035,23 @@ class State:
                 " ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
                 (name, value),
             )
+
+    def set_cursor_if_absent(self, name: str, value: str) -> bool:
+        """Stores a discovery cursor unless it is already set.
+
+        Args:
+            name: The cursor.
+            value: The value.
+
+        Returns:
+            Whether the cursor was set by this call.
+        """
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "INSERT INTO cursor (name, value) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING",
+                (name, value),
+            )
+        return cur.rowcount == 1
 
     def save_snapshot(self, snapshot: Snapshot) -> None:
         """Stores a snapshot of the site's types, replacing the last.
@@ -719,7 +1127,9 @@ class State:
                 "UPDATE run SET finished_at = now(), counts = %s::jsonb,"
                 " provisions_to_embed = %s, parsed_from_pdf = %s, unknown_types = %s,"
                 " indexed = %s, records_embedded = %s, tokens_embedded = %s,"
-                " transcribed = %s, transcribed_pages = %s WHERE id = %s",
+                " transcribed = %s, transcribed_pages = %s, notes_fetched = %s,"
+                " notes_parsed = %s, notes_removed = %s, notes_planned = %s, notes_indexed = %s,"
+                " notes_records_embedded = %s, notes_tokens_embedded = %s WHERE id = %s",
                 (
                     json.dumps(counts),
                     report.provisions_to_embed,
@@ -730,6 +1140,13 @@ class State:
                     report.tokens_embedded,
                     report.transcribed,
                     report.transcribed_pages,
+                    report.notes_fetched,
+                    report.notes_parsed,
+                    report.notes_removed,
+                    report.notes_planned,
+                    report.notes_indexed,
+                    report.notes_records_embedded,
+                    report.notes_tokens_embedded,
                     report.run_id,
                 ),
             )
@@ -737,7 +1154,14 @@ class State:
     # Claiming.
 
     def _claim(
-        self, condition: str, params: list[Any], order: str, scope: Scope, limit: int
+        self,
+        condition: str,
+        params: list[Any],
+        order: str,
+        scope: Scope,
+        limit: int,
+        *,
+        notes: bool = False,
     ) -> list[ItemRecord]:
         """Leases up to `limit` unleased items in scope that satisfy a condition.
 
@@ -752,19 +1176,25 @@ class State:
             order: The timestamp column to order by after the failure count.
             scope: Only items in scope.
             limit: The most items to claim.
+            notes: Whether the stage is a notes stage, which takes the notes lease and orders by
+                the notes failure count, so that it neither blocks nor is blocked by the other
+                stages.
 
         Returns:
             The claimed records, in the claim order.
         """
+        lease, failures = (
+            ("notes_claimed_until", "notes_failures") if notes else ("claimed_until", "failures")
+        )
         in_scope, scope_params = _scope_sql(scope)
         with self._pool.connection() as conn:
             rows = conn.execute(
                 f"WITH picked AS (SELECT path FROM item WHERE {condition} AND {in_scope}"
-                " AND (claimed_until IS NULL OR claimed_until <= now())"
-                f" ORDER BY failures, {order}, path LIMIT %s FOR UPDATE SKIP LOCKED),"
-                " claimed AS (UPDATE item SET claimed_until = now() + %s FROM picked"
+                f" AND ({lease} IS NULL OR {lease} <= now())"
+                f" ORDER BY {failures}, {order}, path LIMIT %s FOR UPDATE SKIP LOCKED),"
+                f" claimed AS (UPDATE item SET {lease} = now() + %s FROM picked"
                 " WHERE item.path = picked.path RETURNING item.*)"
-                f" SELECT * FROM claimed ORDER BY failures, {order}, path",
+                f" SELECT * FROM claimed ORDER BY {failures}, {order}, path",
                 [*params, *scope_params, limit, self._lease],
             ).fetchall()
         return [_record(row) for row in rows]

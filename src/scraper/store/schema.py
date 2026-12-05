@@ -14,6 +14,14 @@ entry that has been released is never edited.
     snapshot  the one stored snapshot of the site's types
     run       one row per run, with its mode, scope, counts and the work the index stage did
     change    what a run did to an item
+    note      one row per note document of an item (`NoteRecord`)
+    notes_indexed  what a notes index target holds of an item's notes (`NotesIndexedRecord`): the
+                   item's `notes_parsed_key` that it was written for, and the embedding spec
+
+The notes of an item have their own state, so that a failing or slow notes fetch never touches
+the item's legislation stages: columns of `item` that start `notes_` (what the list of notes in the
+metadata is, what was fetched and when, what was parsed, a failure count, and a lease of their own),
+and the `note` table for the documents.
 
 An item's identity is kept as its parts (`type`, `year`, `number`) as well as its path, so that
 the id is rebuilt from them and not by parsing the path. `year` is the id's year, as text, and may
@@ -136,5 +144,68 @@ MIGRATIONS: tuple[str, ...] = (
     """,
     """
     ALTER TABLE item ADD COLUMN transcribed_by text;
+    """,
+    """
+    -- `notes_marker` is a digest of the notes that the metadata lists, empty if it lists none, and
+    -- null if it has not been worked out; `notes_fetched_marker` is the marker at the last fetch.
+    -- `notes_hash` names the content of all the item's note documents. `notes_parsed_key` is what
+    -- the last parse was of: the notes, the item's parsed model and the notes parse version.
+    ALTER TABLE item
+        ADD COLUMN notes_marker text,
+        ADD COLUMN notes_fetched_marker text,
+        ADD COLUMN notes_stale boolean NOT NULL DEFAULT false,
+        ADD COLUMN notes_fetched_at timestamptz,
+        ADD COLUMN notes_hash text,
+        ADD COLUMN notes_parsed_key text,
+        ADD COLUMN notes_parsed_at timestamptz,
+        ADD COLUMN notes_failures integer NOT NULL DEFAULT 0,
+        ADD COLUMN notes_error text,
+        ADD COLUMN notes_claimed_until timestamptz;
+
+    CREATE INDEX item_notes_fetch_pending ON item (notes_failures, notes_fetched_at NULLS FIRST, path)
+        WHERE xml_hash IS NOT NULL AND (
+            notes_stale OR coalesce(notes_marker, '?') IS DISTINCT FROM
+                coalesce(notes_fetched_marker, ''));
+    CREATE INDEX item_notes_parse_pending ON item (notes_failures, notes_fetched_at, path)
+        WHERE notes_hash IS NOT NULL AND model_hash IS NOT NULL;
+
+    CREATE TABLE note (
+        path text NOT NULL REFERENCES item (path) ON DELETE CASCADE,
+        uri text NOT NULL,
+        form text NOT NULL,
+        kind text NOT NULL,
+        title text,
+        date date,
+        fallback boolean NOT NULL DEFAULT false,
+        marker text,
+        hash text NOT NULL,
+        urls text[] NOT NULL,
+        raw_hashes text[] NOT NULL,
+        has_text boolean NOT NULL DEFAULT false,
+        model_hash text,
+        fetched_at timestamptz NOT NULL,
+        PRIMARY KEY (path, uri)
+    );
+
+    CREATE TABLE notes_indexed (
+        path text NOT NULL REFERENCES item (path) ON DELETE CASCADE,
+        target text NOT NULL,
+        digest text NOT NULL,
+        spec text NOT NULL,
+        indexed_at timestamptz NOT NULL,
+        PRIMARY KEY (path, target)
+    );
+
+    ALTER TABLE run
+        ADD COLUMN notes_fetched integer,
+        ADD COLUMN notes_parsed integer,
+        ADD COLUMN notes_removed integer,
+        ADD COLUMN notes_planned integer;
+    """,
+    """
+    ALTER TABLE run
+        ADD COLUMN notes_indexed integer,
+        ADD COLUMN notes_records_embedded integer,
+        ADD COLUMN notes_tokens_embedded bigint;
     """,
 )

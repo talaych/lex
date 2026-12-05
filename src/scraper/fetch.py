@@ -18,6 +18,9 @@ The XML and the PDF are stored only after both have been fetched, so a failed fe
 orphan files. `fetch_item` never deletes: the caller deletes the files that the new ones replace.
 A transcript of the PDF is dropped from the record when the PDF changes or goes, and the caller
 deletes its file too.
+
+The metadata is also read for the notes that it lists, whose marker (`source.notes_marker`) is set
+on the record. That costs no request: the notes themselves are fetched by `fetch_notes`.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
 from model.pdf.select import choose_pdf
 from scraper.http import FetchError, Fetcher
+from scraper.source import notes_marker
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
 
@@ -142,6 +146,7 @@ def fetch_item(
             "source_hash": source_hash(xml_hash, pdf_hash, transcript_hash),
             "dc_modified": metadata.modified,
             "version_label": metadata.version.label,
+            "notes_marker": notes_marker(metadata),
         }
     )
     return FetchResult(outcome=outcome, record=fetched)
@@ -235,7 +240,7 @@ def _fetch_pdf(
     )
     if stands:
         return marker, None
-    body = _get_pdf(fetcher, document)
+    body = get_pdf(fetcher, document)
     # A PDF that the site lists but does not serve has no marker, so every fetch tries it again.
     return (marker, body) if body is not None else (None, None)
 
@@ -289,7 +294,7 @@ def _pdf_marker(document: AssociatedDocument) -> str | None:
     return f"{document.uri}|{date}|{size}"
 
 
-def _get_pdf(fetcher: Fetcher, document: AssociatedDocument) -> bytes | None:
+def get_pdf(fetcher: Fetcher, document: AssociatedDocument) -> bytes | None:
     """Downloads a PDF named by the metadata, checking that it is one.
 
     Returns None, with a warning, if the site answers 404: some items list a PDF that it does not

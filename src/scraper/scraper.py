@@ -1,8 +1,10 @@
 """`Scraper`, which runs the stages.
 
 Discovery finds the items and marks those that need fetching in the state. The fetch, transcribe,
-parse and index stages each claim the items whose work is pending (`State.claim_*`) in batches, and hand
-them to a pool of `Settings.workers` threads. Fetching is limited by the HTTP client's rate, so
+parse, notes fetch, notes parse, index and notes index stages each claim the items whose work is
+pending (`State.claim_*`) in batches, and hand them to a pool of `Settings.workers` threads. The
+three notes stages work on an item's explanatory notes, with state and a lease of their own, so a
+notes failure never demotes the item's other stages. Fetching is limited by the HTTP client's rate, so
 threads serve to keep requests in flight; parsing shares the interpreter's lock, so it gains only
 where it overlaps with waiting.
 
@@ -25,18 +27,27 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
+from index.build_notes import ItemNotes, NoteFiles
+from index.records import digest
 from index.writer import Index, Plan
 from model.identity import LegislationId
 from model.legislation import SourceKind
 from scraper.config import Mode, Scope, Settings
 from scraper.feeds.listing import iter_listing
-from scraper.feeds.publication_log import Event, iter_publication_log
+from scraper.feeds.publication_log import (
+    ContentType,
+    Event,
+    concerns_notes,
+    iter_publication_log,
+)
 from scraper.feeds.snapshot import Snapshot, take_snapshot
 from scraper.fetch import Outcome, fetch_item
+from scraper.fetch_notes import fetch_notes_item
 from scraper.http import Fetcher
-from scraper.parse import PARSE_VERSION, load_model, parse_item
+from scraper.parse import NOTES_PARSE_VERSION, PARSE_VERSION, load_model, parse_item
+from scraper.parse_notes import load_note, parse_notes_item
 from scraper.report import ChangeKind, ItemChange, RunReport
-from scraper.store.state import IndexedRecord, ItemRecord, State
+from scraper.store.state import IndexedRecord, ItemRecord, NotesIndexedRecord, State
 from scraper.transcribe import transcribe_item
 from scraper.vision import VisionTranscriber
 from utils.blobs import RawStore
@@ -46,6 +57,7 @@ log = logging.getLogger(__name__)
 # Items claimed for each worker at a time.
 _BATCH_PER_WORKER = 8
 _PUBLICATION_CURSOR = "publication-log"
+_NOTES_CURSOR = "notes-log"
 
 
 class _RunContext:
@@ -59,6 +71,7 @@ class _RunContext:
         self.id = run_id
         self.unknown_types: list[str] = []
         self.marked = 0  # items that discovery marked as needing a fetch
+        self.notes_marked = 0  # items whose notes the publication log named
         self._state = state
         self._lock = threading.Lock()
         self._counts: Counter[ChangeKind] = Counter()
@@ -67,8 +80,12 @@ class _RunContext:
         self._indexed = 0
         self._records_embedded = 0
         self._tokens_embedded = 0
+        self._notes_indexed = 0
+        self._notes_records_embedded = 0
+        self._notes_tokens_embedded = 0
         self._transcribed = 0
         self._transcribed_pages = 0
+        self._notes = Counter[str]()
 
     def record(self, change: ItemChange) -> None:
         """Counts a change and stores it, unless the item was unchanged."""
@@ -88,11 +105,25 @@ class _RunContext:
             self._records_embedded += records
             self._tokens_embedded += tokens
 
+    def record_notes_indexed(self, *, items: int, records: int, tokens: int) -> None:
+        """Counts items whose notes the notes index stage has written, or planned in a dry run."""
+        with self._lock:
+            self._notes_indexed += items
+            self._notes_records_embedded += records
+            self._notes_tokens_embedded += tokens
+
     def record_transcribed(self, *, items: int, pages: int) -> None:
         """Counts items that the transcribe stage has sent to the vision model, or planned to."""
         with self._lock:
             self._transcribed += items
             self._transcribed_pages += pages
+
+    def record_notes(
+        self, *, fetched: int = 0, parsed: int = 0, removed: int = 0, planned: int = 0
+    ) -> None:
+        """Counts note documents that the notes stages have stored, parsed or dropped, or planned."""
+        with self._lock:
+            self._notes.update(fetched=fetched, parsed=parsed, removed=removed, planned=planned)
 
     def report(self) -> RunReport:
         """Returns what the run has done so far."""
@@ -108,12 +139,23 @@ class _RunContext:
                 tokens_embedded=self._tokens_embedded,
                 transcribed=self._transcribed,
                 transcribed_pages=self._transcribed_pages,
+                notes_fetched=self._notes["fetched"],
+                notes_parsed=self._notes["parsed"],
+                notes_removed=self._notes["removed"],
+                notes_planned=self._notes["planned"],
+                notes_marked=self.notes_marked,
+                notes_indexed=self._notes_indexed,
+                notes_records_embedded=self._notes_records_embedded,
+                notes_tokens_embedded=self._notes_tokens_embedded,
                 unknown_types=self.unknown_types,
             )
 
 
 class Scraper:
-    """Runs the discover, fetch, transcribe, parse and index stages.
+    """Runs the discover, fetch, transcribe, parse, notes fetch, notes parse and index stages.
+
+    There are two index stages, one for each collection: `index` for the provisions and
+    `index_notes` for the notes.
 
     Each stage method does the pending work of that stage for the items in scope and returns a
     report of what it did. Every method is safe to repeat and safe to interrupt: what it did so
@@ -127,6 +169,7 @@ class Scraper:
         fetcher: The HTTP client.
         index: The index that the index stage writes to. Without one the stage cannot run, and
             `run` leaves it out.
+        notes_index: The notes collection, which `index_notes` writes to, with the same conditions.
         vision: The model that the transcribe stage has read PDFs with. Without one, an item whose
             PDF is to be read by a model fails in that stage and stays pending.
     """
@@ -139,12 +182,14 @@ class Scraper:
         fetcher: Fetcher,
         index: Index | None = None,
         vision: VisionTranscriber | None = None,
+        notes_index: Index | None = None,
     ) -> None:
         self._settings = settings
         self._state = state
         self._raw = raw
         self._fetcher = fetcher
         self._index = index
+        self._notes_index = notes_index
         self._vision = vision
         self._active: _RunContext | None = None  # the run in progress, which a stage joins
 
@@ -159,7 +204,12 @@ class Scraper:
           `Settings.update_lookback_days`, and marks the items of the types in scope that it
           names as published. The log is ordered by time, not by year, so the scope's years are
           not used. The cursor, which is kept for each scope, moves to the time the pass began
-          when it has finished.
+          when it has finished. It also reads the log of associated documents the same way, from
+          a cursor of its own, and for each event that concerns an item's notes (published or
+          withdrawn) marks the item for a fetch and its notes for a notes fetch, whether or not
+          the metadata's list of notes has changed.
+          A listing walk sets that cursor, if there is none, to the time the walk began, so that
+          the first update pass after a bulk load reads the log from before the load.
 
         An item whose ids are given in `scope.ids` is marked without reading any feed.
 
@@ -309,6 +359,121 @@ class Scraper:
             )
         return run.report()
 
+    def fetch_notes(
+        self,
+        scope: Scope,
+        *,
+        limit: int | None = None,
+        dry_run: bool = False,
+        older_than: dt.timedelta | None = None,
+    ) -> RunReport:
+        """Fetches the explanatory notes, memoranda and policy notes of the items that need it.
+
+        An item is pending if its metadata lists notes that have not been fetched (or lists none
+        and notes were), or its notes were marked as stale by an event of the publication log. A
+        stale item has every file requested again, PDFs included, though their markers are
+        unchanged (otherwise a PDF is downloaded only when its marker moves). A note that has
+        not changed, by the hash of its content, keeps its files and its parsed
+        model, and a note that the site no longer has is dropped with its files. An item that has
+        no notes on the site has no notes, which is not a failure. A request that fails after its
+        retries fails the item's notes only: its notes failure count goes up, the item's own
+        `failures` stay as they are, and the notes stay pending.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to fetch, or None for all that are pending.
+            dry_run: Whether to decide and count only. Nothing is requested, stored or recorded;
+                the report counts the note documents that the metadata of the pending items lists.
+            older_than: If set, the items that list notes and whose notes were last fetched longer
+                ago than this are pending too, and have every file requested again, PDFs included: a slow
+                sweep that looks at every note again, so that a change the publication log did
+                not report is found by its hash.
+
+        Returns:
+            The report.
+        """
+        cutoff = _now() - older_than if older_than is not None else None
+        with self._run(None, scope) as run:
+
+            def work(record: ItemRecord) -> bool:
+                # A note that the log named, or that the sweep revisits, has every file requested
+                # again, whatever its marker, and its hash says whether it changed.
+                force = record.notes_stale or (
+                    cutoff is not None
+                    and record.notes_fetched_at is not None
+                    and record.notes_fetched_at < cutoff
+                )
+                result = fetch_notes_item(
+                    self._fetcher,
+                    self._raw,
+                    record,
+                    self._state.get_notes(record.id),
+                    dry_run=dry_run,
+                    force=force,
+                )
+                if result.error is not None:
+                    self._record_failure(run, record, result.error, notes=True)
+                    return False
+                if dry_run:
+                    run.record_notes(planned=result.planned)
+                    return False  # stays claimed until the pass ends
+                self._state.record_notes_fetch(result.record, result.notes)
+                for digest in result.superseded:
+                    self._raw.delete(digest)
+                run.record_notes(fetched=result.fetched, removed=result.removed)
+                return True
+
+            self._drain(
+                "fetch notes",
+                run,
+                lambda n: self._state.claim_notes_fetch(scope, n, fetched_before=cutoff),
+                work,
+                limit,
+                notes=True,
+            )
+        return run.report()
+
+    def parse_notes(
+        self, scope: Scope, *, limit: int | None = None, dry_run: bool = False
+    ) -> RunReport:
+        """Parses the notes of the items whose notes, parsed model or notes parse version changed.
+
+        The links of a note to provisions are resolved against the item's parsed model, so an
+        item's notes are parsed again when the item is parsed again.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to parse, or None for all that are pending.
+            dry_run: Whether to decide and count only. Nothing is parsed or recorded; the report
+                counts the note documents that would be parsed.
+
+        Returns:
+            The report.
+        """
+        with self._run(None, scope) as run:
+
+            def work(record: ItemRecord) -> bool:
+                stored = self._state.get_notes(record.id)
+                if dry_run:
+                    run.record_notes(planned=len(stored))
+                    return False  # stays claimed until the pass ends
+                result = parse_notes_item(self._raw, record, stored)
+                self._state.record_notes_parse(result.record, result.notes)
+                for digest in result.superseded:
+                    self._raw.delete(digest)
+                run.record_notes(parsed=len(result.notes))
+                return True
+
+            self._drain(
+                "parse notes",
+                run,
+                lambda n: self._state.claim_notes_parse(scope, NOTES_PARSE_VERSION, n),
+                work,
+                limit,
+                notes=True,
+            )
+        return run.report()
+
     def index(self, scope: Scope, *, limit: int | None = None, dry_run: bool = False) -> RunReport:
         """Brings the index up to date with what has been parsed.
 
@@ -392,13 +557,124 @@ class Scraper:
             )
         return run.report()
 
+    def index_notes(
+        self, scope: Scope, *, limit: int | None = None, dry_run: bool = False
+    ) -> RunReport:
+        """Brings the notes collection up to date with the parsed notes.
+
+        An item is pending if its notes are parsed as they are now and the collection has no
+        record of them for the current `notes_parsed_key` and spec, or if it no longer has notes
+        and the collection holds some. The key is made of the item's parsed model as well as its
+        notes, so a new parse of the item is pending here, and writing it changes the joins of the
+        passages to the item's provisions without embedding a text again. Each item's notes are
+        read from the raw store together with its parsed model, compared with what the collection
+        holds, and the texts that need embedding are embedded together across the batch. The
+        records of an item are written and replaced together, and an item with no notes left has
+        its records deleted. Each item that is written is recorded in the state; one that fails
+        is recorded as failed, with the notes failure count, and left pending.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to index, or None for all that are pending.
+            dry_run: Whether to compare only. Nothing is embedded, written or recorded, and the
+                report counts the records and tokens that would be embedded.
+
+        Returns:
+            The report.
+
+        Raises:
+            ValueError: If the scraper was made without a notes index.
+        """
+        index = self._notes_index
+        if index is None:
+            raise ValueError("there is no notes index to write to")
+        target, spec = index.collection, index.spec.id
+        with self._run(None, scope) as run:
+
+            def prepare(record: ItemRecord) -> Plan | None:
+                try:
+                    notes = []
+                    for note in self._state.get_notes(record.id):
+                        if note.model_hash is None:
+                            raise ValueError(f"{note.uri} has no parsed model")
+                        notes.append(
+                            NoteFiles(
+                                load_note(self._raw, note.model_hash),
+                                note.model_hash,
+                                tuple(note.raw_hashes),
+                            )
+                        )
+                    source = ItemNotes(load_model(self._raw, record), tuple(notes))
+                    return index.plan(source, digest(record.notes_parsed_key))
+                except Exception as error:
+                    self._fail(run, record, "index notes", error, notes=True)
+                    return None
+
+            def remove(record: ItemRecord) -> bool:
+                try:
+                    index.delete_item(record.id.path)
+                    self._state.forget_notes_indexed(record.id, target)
+                    run.record_notes_indexed(items=1, records=0, tokens=0)
+                    return True
+                except Exception as error:
+                    self._fail(run, record, "index notes", error, notes=True)
+                    return False
+
+            def handle(batch: list[ItemRecord], pool: ThreadPoolExecutor) -> list[bool]:
+                gone = [r for r in batch if r.notes_hash is None]
+                live = [r for r in batch if r.notes_hash is not None]
+                plans = list(pool.map(prepare, live))
+                ready = [(r, p) for r, p in zip(live, plans, strict=True) if p is not None]
+                if dry_run:
+                    for _, plan in ready:
+                        run.record_notes_indexed(
+                            items=0, records=len(plan.embed), tokens=plan.tokens
+                        )
+                    return [False] * len(batch)  # stay claimed until the pass ends
+                flags = {r.id: False for r in batch}
+                results = index.apply_plans([p for _, p in ready]) if ready else []
+                for (record, _), result in zip(ready, results, strict=True):
+                    if isinstance(result, Exception):
+                        self._fail(run, record, "index notes", result, notes=True)
+                        continue
+                    self._state.record_notes_indexed(
+                        NotesIndexedRecord(
+                            id=record.id,
+                            target=target,
+                            digest=record.notes_parsed_key or "",
+                            spec=spec,
+                            indexed_at=_now(),
+                        )
+                    )
+                    run.record_notes_indexed(items=1, records=result.embedded, tokens=result.tokens)
+                    flags[record.id] = True
+                for record in gone:
+                    flags[record.id] = remove(record)
+                return [flags[r.id] for r in batch]
+
+            self._loop(
+                "index notes",
+                run,
+                lambda n: self._state.claim_notes_index(
+                    target, spec, NOTES_PARSE_VERSION, scope, n
+                ),
+                handle,
+                limit,
+                notes=True,
+            )
+        return run.report()
+
     def run(self, scope: Scope, mode: Mode, *, limit: int | None = None) -> RunReport:
         """Runs discovery, then takes each item through fetch, transcribe and parse in turn.
 
         Each worker fetches an item and parses it at once, so there is no wait between the stages,
         except for an item with a PDF, which waits for the transcribe stage. Then the PDFs are
-        read or transcribed, and the items that are waiting for a parse are parsed. If the scraper
-        has an index, the items that are pending there are then indexed.
+        read or transcribed, and the items that are waiting for a parse are parsed. The notes
+        follow, once the items they are joined to are parsed: they are fetched, and then parsed.
+        If the scraper has an index, the items that are pending there are then indexed, and if it
+        has a notes index, the items whose notes are pending there are then indexed. The notes
+        index stage goes last, after the notes parse and the provisions index, because it reads
+        each item's `Note` models with its parsed model.
 
         Args:
             scope: The items to cover.
@@ -413,8 +689,12 @@ class Scraper:
             self.fetch(scope, limit=limit, parse=True)
             self.transcribe(scope)
             self.parse(scope)
+            self.fetch_notes(scope)
+            self.parse_notes(scope)
             if self._index is not None:
                 self.index(scope)
+            if self._notes_index is not None:
+                self.index_notes(scope)
         return run.report()
 
     @contextmanager
@@ -444,6 +724,10 @@ class Scraper:
 
     def _discover_listings(self, run: _RunContext, scope: Scope, mode: Mode) -> None:
         """Marks the items of the listing feeds of every type and year in scope."""
+        # The logs are read, by a later update pass of the same scope, from before the walk began.
+        started = _now().isoformat()
+        for name in (_PUBLICATION_CURSOR, _NOTES_CURSOR):
+            self._state.set_cursor_if_absent(f"{name}/{scope.key}", started)
         snapshot = self._snapshot()
         run.unknown_types = snapshot.unregistered()
         for code in run.unknown_types:
@@ -471,7 +755,15 @@ class Scraper:
             run.marked = sum(pool.map(walk, feeds))
 
     def _discover_updates(self, run: _RunContext, scope: Scope) -> None:
-        """Marks the items that the publication log names as published since the last pass."""
+        """Marks the items that the publication log names as published since the last pass.
+
+        The pass reads the log from its cursor less `Settings.update_lookback_days`. The cursor is
+        kept for each scope (`Scope.key`), so it covers what that scope's own passes have read. A
+        listing walk of a scope that has no cursor sets it to the time the walk began, so that the
+        first update pass of that scope after a bulk load reads the log from before the load. Only
+        an update pass of a scope that has never been walked or updated has no cursor, and then
+        reads from the lookback before its own start. A walk of another scope does not set it.
+        """
         started = _now()
         cursor = f"{_PUBLICATION_CURSOR}/{scope.key}"
         stored = self._state.get_cursor(cursor)
@@ -486,8 +778,41 @@ class Scraper:
             and scope.admits_type(entry.item.type)
         }
         self._state.mark_stale(named)
-        run.marked = len(named)
         self._state.set_cursor(cursor, started.isoformat())
+        with_notes = self._discover_note_updates(scope, started)
+        run.marked = len(named | with_notes)
+        run.notes_marked = len(with_notes)
+
+    def _discover_note_updates(self, scope: Scope, started: dt.datetime) -> set[LegislationId]:
+        """Marks the items that the log of associated documents names as having a note event.
+
+        The window and the cursor are those of the legislation log, with a cursor of their own.
+        An event that concerns notes (`concerns_notes`), whether it publishes or withdraws one,
+        marks the item as needing a fetch, so that the metadata that lists its notes is fresh, and
+        marks its notes as needing a notes fetch, which finds out by the content hash what
+        changed. A withdrawal is not acted on from the event: the notes fetch finds that the site
+        no longer serves the note and drops it. The cursor moves only when the whole window has
+        been read.
+
+        Returns:
+            The items named.
+        """
+        cursor = f"{_NOTES_CURSOR}/{scope.key}"
+        stored = self._state.get_cursor(cursor)
+        since = (dt.datetime.fromisoformat(stored) if stored else started) - dt.timedelta(
+            days=self._settings.update_lookback_days
+        )
+        named = {
+            entry.item
+            for entry in iter_publication_log(
+                self._fetcher, since, content_types=frozenset({ContentType.ASSOCIATED_DOCUMENTS})
+            )
+            if concerns_notes(entry) and scope.admits_type(entry.item.type)
+        }
+        self._state.mark_stale(named)
+        self._state.mark_notes_stale(named)
+        self._state.set_cursor(cursor, started.isoformat())
+        return named
 
     # Items.
 
@@ -542,11 +867,32 @@ class Scraper:
 
     # Workers.
 
-    def _fail(self, run: _RunContext, record: ItemRecord, stage: str, error: Exception) -> None:
+    def _fail(
+        self,
+        run: _RunContext,
+        record: ItemRecord,
+        stage: str,
+        error: Exception,
+        *,
+        notes: bool = False,
+    ) -> None:
         """Logs a failure of a stage on an item, and records it in the state and the run."""
         log.error("%s of %s failed: %s", stage, record.id.path, error, exc_info=error)
-        note = f"{type(error).__name__}: {error}"
-        self._state.record_failure(record.id, note)
+        self._record_failure(run, record, f"{type(error).__name__}: {error}", notes=notes)
+
+    def _record_failure(
+        self, run: _RunContext, record: ItemRecord, note: str, *, notes: bool = False
+    ) -> None:
+        """Records a failure in the state and the run.
+
+        A failure of a notes stage raises the item's notes failure count and not its `failures`,
+        and its note in the run's changes says that it is of the notes.
+        """
+        if notes:
+            self._state.record_notes_failure(record.id, note)
+            note = f"notes: {note}"
+        else:
+            self._state.record_failure(record.id, note)
         run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=note))
 
     def _drain(
@@ -556,19 +902,22 @@ class Scraper:
         claim: Callable[[int], list[ItemRecord]],
         work: Callable[[ItemRecord], bool | None],
         limit: int | None,
+        *,
+        notes: bool = False,
     ) -> None:
         """Claims batches of items and works on each item in the pool until none are pending.
 
         `work` returns False for an item that failed and is to stay pending. An item that fails,
         by that return or by raising, keeps its claim until the pass ends, which stops the pass
-        from claiming it again.
+        from claiming it again. `notes` says that the stage is a notes stage, whose lease and
+        failure count are the notes ones.
         """
 
         def guarded(record: ItemRecord) -> bool:
             try:
                 return work(record) is not False
             except Exception as error:
-                self._fail(run, record, stage, error)
+                self._fail(run, record, stage, error, notes=notes)
                 return False
 
         self._loop(
@@ -577,6 +926,7 @@ class Scraper:
             claim,
             lambda batch, pool: list(pool.map(guarded, batch)),
             limit,
+            notes=notes,
         )
 
     def _loop(
@@ -586,13 +936,16 @@ class Scraper:
         claim: Callable[[int], list[ItemRecord]],
         handle: Callable[[list[ItemRecord], ThreadPoolExecutor], list[bool]],
         limit: int | None,
+        *,
+        notes: bool = False,
     ) -> None:
         """Claims batches of items and hands each to `handle` until none are pending.
 
         `handle` returns a flag for each item of the batch, False for an item that is to stay
         pending. Such an item keeps its claim until the pass ends, which stops the pass from
         claiming it again, and `handle` records why it failed. The pass ends when nothing is
-        left to claim or `limit` items have been claimed.
+        left to claim or `limit` items have been claimed. `notes` says that the claims are of a
+        notes stage, so that they are released from the notes lease.
         """
         workers = self._settings.workers
         started = time.monotonic()
@@ -608,7 +961,7 @@ class Scraper:
                     finished = []
                     for record, ok in zip(batch, handle(batch, pool), strict=True):
                         (finished if ok else held).append(record.id)
-                    self._state.release(finished)
+                    self._state.release(finished, notes=notes)
                     done += len(batch)
                     log.info(
                         "%s: %d items (%.1f/s), %d failed",
@@ -618,7 +971,7 @@ class Scraper:
                         len(held),
                     )
         finally:
-            self._state.release(held)
+            self._state.release(held, notes=notes)
 
 
 def _now() -> dt.datetime:
