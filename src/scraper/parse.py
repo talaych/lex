@@ -36,7 +36,7 @@ from scraper.store.state import ItemRecord
 # entirely changed.
 PARSE_VERSION = "3"
 
-_PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_OCR)
+_PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_VISION)
 
 
 class ParseResult(BaseModel):

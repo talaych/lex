@@ -27,15 +27,37 @@ class SourceKind(StrEnum):
     """The kind of source that the body of a document was built from."""
 
     CLML = "clml"
-    PDF_TEXT = "pdf_text"  # a PDF with a machine-readable text layer
-    PDF_OCR = "pdf_ocr"  # a PDF read by optical character recognition
+    PDF_TEXT = "pdf_text"  # the text layer of a PDF, read directly
+    PDF_VISION = "pdf_vision"  # a transcription of the PDF's page images by a vision model
+
+    @property
+    def rank(self) -> int:
+        """Returns how far the kind is to be trusted: CLML above a transcription above a layer."""
+        return _RANK[self]
+
+    def supersedes(self, other: SourceKind) -> bool:
+        """Reports whether a body from this kind replaces one from `other`.
+
+        A kind replaces a lower-ranked one, and itself, but never a higher-ranked one, so a
+        body from a vision model is not replaced by one built from the text layer.
+
+        Args:
+            other: The kind of the body that is already held.
+
+        Returns:
+            True if this kind may replace `other`.
+        """
+        return self.rank >= other.rank
+
+
+_RANK = {SourceKind.PDF_TEXT: 0, SourceKind.PDF_VISION: 1, SourceKind.CLML: 2}
 
 
 class Source(BaseModel):
     """Where a document's body came from.
 
     It records enough to tell whether the source has changed (`content_hash`) and how far the
-    body can be trusted (`kind`, `confidence`).
+    body can be trusted (`kind`, `ocr_layer`, `transcriber`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -45,7 +67,12 @@ class Source(BaseModel):
     retrieved_at: dt.datetime | None = None
     content_hash: str | None = None  # of the raw source bytes
     schema_version: str | None = None  # CLML `SchemaVersion`
-    confidence: float | None = None  # OCR: mean recognition confidence, 0..1
+    # `PDF_TEXT` only: whether the text layer is character recognition laid over page images, as
+    # in a scanned print, and so liable to recognition errors. False for a PDF made from a word
+    # processor or typesetter.
+    ocr_layer: bool | None = None
+    # `PDF_VISION` only: the identifier of the model that transcribed the pages.
+    transcriber: str | None = None
 
 
 class DocumentStatus(StrEnum):
@@ -255,7 +282,7 @@ class CommentaryType(StrEnum):
     """The type of a commentary, as in the CLML `Commentary/@Type` attribute."""
 
     F = "F"  # amendment, with authority to change the text
-    I = "I"  # coming into force  # noqa: E741
+    I = "I"  # coming into force
     C = "C"  # change in application without a change to the text
     M = "M"  # year and number of an Act or instrument mentioned in the text
     E = "E"  # geographical extent

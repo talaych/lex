@@ -122,6 +122,10 @@ class Provision(BaseModel):
     kind: ProvisionKind  # curated mapping from `tag`
     level: int | None = None  # 1..7 for numbered provisions, parsed from `tag`
 
+    # Computed for a body built from a PDF: the 1-based page of the PDF where the provision
+    # starts. None for a body built from CLML.
+    page: int | None = None
+
     # Attribute `id`, e.g. "section-19-2". Repeated across concurrent variants.
     id: str | None = None
     # Attribute `IdURI` (the stable `/id/` URI). Computed from `id` when the element has none.

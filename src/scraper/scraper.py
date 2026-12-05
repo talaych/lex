@@ -68,7 +68,7 @@ class _RunContext:
             self._counts[change.kind] += 1
             if change.delta is not None:
                 self._to_embed += len(change.delta.to_embed)
-            if change.source_after in (SourceKind.PDF_TEXT, SourceKind.PDF_OCR):
+            if change.source_after in (SourceKind.PDF_TEXT, SourceKind.PDF_VISION):
                 self._from_pdf += 1
         if change.kind is not ChangeKind.UNCHANGED:
             self._state.record_change(self.id, change)

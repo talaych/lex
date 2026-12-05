@@ -2,7 +2,7 @@
 
 ## Parsing logic
 
-This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`.
+This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come last in their own section. They are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
 
 It is written for maintainers who must decide whether a rule is safe to change or remove. Each entry says what the rule is for, what it assumes, why it is or is not needed, whether it gives the right result for every input it may meet, and what remains to be done about it.
 
@@ -3134,3 +3134,120 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Evidence**: In the data `xml:lang` is on `Abbreviation`, `Span`, `Acronym` and six `ExplanatoryNotes`, `xml:space` on one `Substitution`, and `AltVersionRefs` on `Formula`, `Span`, `P1`, `P1group`, `Schedule`, `ExplanatoryNotes` and `Body`. A schema sweep added each attribute and child that the schema allows to an element of each name found in the data. Of 3,589 additions, 24 are reported, and each is an artefact of the sweep: an `AppendText` with no quotation before it, an `id` on a wrapper that has no paragraph to take it, a second `Key` or `ListItem` in a key list item, and elements of another namespace whose names the schema shares. A second sweep added each attribute that the schema defines, with a value, to the same elements, and looked for the value in the model or a report. The only attributes that were neither kept nor reported are those accepted and not kept on purpose (P-11, M-04, T-13), `xml:lang` on the root (M-04), `AltVersionRefs` on `Schedules` (P-08) and the attributes of a `Version` (M-12).
 - **Rating**: Conditional (premise 2).
 - **Status**: **Closed.** Keep. The rating is Conditional because premise 2 is Unverified.
+
+### PDF fallback
+
+The conversion of a PDF into the body of an item (`src/model/pdf`), used when CLML holds metadata only. The metadata always comes from CLML. Everything here infers structure from layout, so each rule is a heuristic (basis D) unless it says otherwise. The sample was 46 PDFs of PDF-only items from the larger CLML sample (15 with no text layer, 31 with one) and, for ground truth, three items that have both a CLML body and a print PDF: the P1 numbers of the CLML are the reference. Ratings are against that sample.
+
+#### F-01 Route: text layer or vision model
+
+- **Where**: `route:choose_route`, `route:PdfPolicy`.
+- **Purpose**: Decide how a PDF is read, with how readily a vision model is used set by a policy.
+- **The rule**: The first 3 pages are probed. Fewer than 100 characters means vision. If less than half of the non-trivial words of the CLML title are on the first two pages, vision. Under `LIBERAL`, any probed page that is scanned (F-02) also means vision. Otherwise the text layer is read. `STRICT` is the same without the scan test.
+- **Basis**: C for the policy, D for the thresholds.
+- **Premises**: The title of the item is printed on its first pages (Observed: the share was 0.79 to 1.00 on every PDF with a text layer, and 0.00 on the 15 with none).
+- **Evidence**: Over the sample, `STRICT` sends 15 PDFs to the model and `LIBERAL` 39. The title test says nothing about recognition noise: the 1764 `apgb` PDFs score 0.79 and 0.91 with long-s errors in the body ("fhail" for "shall").
+- **Rating**: Conditional (title premise).
+- **Status**: **Open.** Noise is not measured, and a document whose later pages are scans is not detected.
+
+#### F-02 A scanned page
+
+- **Where**: `extract:_read_page`, `extract:SCAN_COVERAGE`.
+- **Purpose**: Tell a page whose text is a recognition layer over a picture, and so liable to errors, from a typeset one. It sets `Source.ocr_layer` and, under `LIBERAL`, the route.
+- **The rule**: A page is scanned if the areas of its images add up to at least 70% of the page.
+- **Basis**: D. The images stand in for what is wanted, which is whether the text is recognised.
+- **Premises**:
+  1. A page that is a picture carries recognised text (Unverified).
+  2. Images that tile a page add up (Observed: the 1988 and 1989 EU PDFs store each page as four strips of 17% to 28%, together 99% to 101%).
+- **Evidence**: Typeset PDFs (2013 to 2023 `ukmo`, `ssi`, `wsi`, `ukmd`) have no images. Every PDF with a recognition layer has its pages covered. A typeset page with a full-page background image would be read as scanned, and overlapping images are counted twice.
+- **Rating**: Conditional (premise 1).
+- **Status**: **Open.** A test on the text itself (invisible text) is not investigated.
+
+#### F-03 Which source is kept
+
+- **Where**: `legislation:SourceKind.rank`, `legislation:SourceKind.supersedes`.
+- **Purpose**: Make a change of policy upgrade results without a later change back undoing them.
+- **The rule**: CLML ranks above a vision transcription, which ranks above a text layer. A body replaces one of equal or lower rank, and never a higher one.
+- **Basis**: C.
+- **Rating**: Sound.
+- **Status**: **Part open.** The rule is kept. The scraper does not use it yet.
+
+#### F-04 Lines from characters
+
+- **Where**: `extract:read_pages`, `extract:_rows`, `extract:_segments`, `extract:_right_edge`.
+- **Purpose**: Lines with positions, in which margin notes, columns and table cells stay apart from running text.
+- **The rule**: pdfminer's layout analysis is not used. Characters whose centres are within 0.4 em of a baseline form a row, kept in the PDF's drawing order. A row is cut into segments at a gap of 1.25 em or more, at a step back of more than 1 em, and at the right edge of a justified page (the commonest right edge of rows of 30 or more characters, if at least 4 rows and 20% of them end there). A gap above 0.15 em is a space.
+- **Basis**: D.
+- **Premises**:
+  1. Drawing order is reading order in a recognition layer (Observed: sorting a row by x moved a hanging label `(4)` into the middle of its line in `nisi/1987/2203`).
+  2. Gaps inside a line are below 0.75 em and gaps between columns above 1.5 em (Observed in eight PDFs from 1929 to 2021, except that tabular pages have many wide gaps).
+- **Evidence**: In a 1931 Act a margin note starts 0.6 em from the body's right edge, so only the right-edge cut separates it. pdfminer's own analysis split the words of a 1989 EU instrument into separate lines.
+- **Rating**: Conditional.
+- **Status**: **Open.** The constants are tuned on a small sample. Two-column pages (EU Official Journal before 1990) come out interleaved.
+
+#### F-05 Page furniture and footnotes
+
+- **Where**: `layout:_strip_furniture`, `layout:_take_footnotes`.
+- **Purpose**: Keep running headers, footers, page numbers and footnotes out of the text of provisions.
+- **The rule**: In the top 12% and bottom 10% of a page, a segment is dropped if it is a page number (up to five digits or roman letters) or if its letters match a segment in the same zone of a page within 4 pages by a ratio of 0.8. On a typeset page, lines in the lower 40% set below 0.85 of the body font size, from one that starts `(a)` on, are footnotes. Footnotes are kept, as `Legislation.footnotes`.
+- **Basis**: D.
+- **Premises**:
+  1. Furniture repeats within 4 pages (Observed: odd and even pages alternate).
+  2. A footnote is set smaller than the body (Observed: 8 pt against 10.6 pt in typeset SIs). This does not hold for a scan, whose font size is constant.
+- **Evidence**: A running header on the first page of a 1931 Act stays when recognition errors differ between pages (`1 Oo J.` for `1931.`). Footnotes at the foot of scanned pages stay in the body text.
+- **Rating**: Weak for scans, Conditional for typeset PDFs.
+- **Status**: **Open.**
+
+#### F-06 Margin notes
+
+- **Where**: `layout:_split_margins`, `layout:_column`, `layout:_note_blocks`.
+- **Purpose**: Take the notes in the margin out of the text, and use them as the titles of the sections they stand beside.
+- **The rule**: The body column is read from lines of one segment of 40 or more characters: its left edge is the commonest left edge, its right edge the 85th percentile. A segment wholly outside it by 3 points and shorter than 40 characters is a margin note. Consecutive lines are one note. It becomes a heading chunk before the first paragraph that starts within 8 points of its top, and a heading before a level-1 provision is that provision's title (F-09).
+- **Basis**: D.
+- **Premises**: A margin note is the heading of the section beside it (Observed: 1931 Acts, 1929 regulations).
+- **Evidence**: Titles attach correctly in `ukpga/Geo5/21-22/35`. In `ukpga/1963/46` the notes sit inside the column, are interleaved into the text, and the first section's number was lost.
+- **Rating**: Weak where notes lie inside the column.
+- **Status**: **Open.**
+
+#### F-07 Paragraphs and tables
+
+- **Where**: `layout:_gather`, `layout:_table_rows`, `layout:_continues`.
+- **Purpose**: Paragraph breaks, and tables that are not read as running text.
+- **The rule**: A paragraph starts at a line that begins with a label (F-08), after a table, or after a line that ends 1.5 em or more short of the right edge when the next line is indented by 0.5 em or set off by 1.3 line pitches. The first paragraph of a page continues the last of the one before unless it is indented, starts with a label, or the last ends in `.`, `;` or `:`. A line of several segments is a table row if a line within 4 lines has segments at the same x positions in two columns (to within a bin of 3 points); other lines of several segments are joined as text. A table is one chunk, rows joined by newlines and cells by ` | `, and the model holds one paragraph for each row. A later line indented beyond the first column is a wrapped cell.
+- **Basis**: D.
+- **Evidence**: A schedule table whose first column is a number is read as numbered provisions (`ssi/2021/487`). On a scan a margin note can make two neighbouring lines look like columns.
+- **Rating**: Weak for tables.
+- **Status**: **Open.**
+
+#### F-08 Numbering labels
+
+- **Where**: `labels:read_label`, `structure:_Reader._accept`.
+- **Purpose**: Find where numbered provisions start, and their depth, without a false start at a wrapped line such as `(3) of that Act`.
+- **The rule**: A line that starts `1.`, `1.—(1)`, `(1)`, `(a)`, `(i)`, `(A)` or `Article 1` is a candidate at levels 1 to 5. It is accepted only if it continues the numbering of its level: at level 1 a number above the last, up to 4 above, or the same number with a letter (`3A`); at level 2 the next number; at level 3 the next letter; `(i)` is a roman numeral at level 4 unless it follows `(h)`; at level 5 the next capital. Numbering starts again in each schedule. A candidate that is not accepted continues the text before it.
+- **Basis**: D.
+- **Premises**:
+  1. Numbers run in order (Observed in the sample).
+  2. A recognition error loses at most a few numbers in a row (Unverified).
+- **Evidence**: Against the P1 numbers in CLML: `ukla/1996/5` 4 of 4; `nisi/1987/2203`, a 56-page scan, recall 0.87 and precision 0.81, the misses being numbers garbled by recognition (`§.`, `$.`, `1,—`); `ukpga/1963/46` 8 of 9 (CLML holds only the sections still in force, so its precision means nothing). Typeset `ssi`, `ukmo` and `wsi` PDFs are correct. In an EU article the paragraph numbers `1.`, `2.` are rejected as repeats of the article number and stay in the text. A lost number merges that provision into the one before.
+- **Rating**: Conditional (premise 2).
+- **Status**: **Open.**
+
+#### F-09 Headings, parts, schedules and the prelims
+
+- **Where**: `structure:_Reader`, `structure:_container`, `structure:_without_arrangement`.
+- **Purpose**: Titles, the container elements, and the title page.
+- **The rule**: A chunk under 90 characters with no closing punctuation, or a margin note, that comes before a level-1 provision is its title. After `Article N`, a part, chapter or schedule with no title, the next such chunk is the title. `PART`, `CHAPTER` and `SCHEDULE` open an element only when they are the whole of a short chunk with no run of three lower-case words, and letters spaced out by the printer (`S C H E D U L E S`) are closed up first. A contents list that follows `ARRANGEMENT OF` is dropped up to the words that open the text (`An Act`, `Be it`, `Whereas`, `At the Court`) or a schedule heading, and is kept if neither comes. Chunks before the first provision are the prelims. With no provisions at all, the leading short chunks are the prelims and the rest the body. A heading is not told from a cross-heading, so there are no `Pblock` provisions.
+- **Basis**: D.
+- **Evidence**: Section titles are right in typeset SIs and in `nisr/1977/368`. A schedule heading garbled by recognition (`.FIRST·SCHEDULE`) is not found, so its text stays in the body.
+- **Rating**: Weak for headings in scans.
+- **Status**: **Open.**
+
+#### F-10 The form of a transcript
+
+- **Where**: `transcript:TRANSCRIPTION_PROMPT`, `transcript:chunks_from_transcript`.
+- **Purpose**: A vision model's transcript that the rules above read in the same way as a typeset PDF's text.
+- **The rule**: Blocks are separated by a blank line. `[Margin note: …]` is a heading, `[Footnote: …]` a footnote, a block whose every line has ` | ` a table, and any other block text with its lines joined. A page that starts in lower case continues the last paragraph before it unless that ends in `.`, `;` or `:`. `Provision.page` is the page of the transcript block that opens the provision.
+- **Basis**: C.
+- **Premises**: A model follows the form (Unverified: no model has been run on it).
+- **Rating**: Conditional (premise).
+- **Status**: **Open.** The prompt is untested against a model.
