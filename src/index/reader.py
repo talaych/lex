@@ -1,12 +1,12 @@
-"""The reader: hybrid search over a collection (provisions or explanatory notes), and lookups.
+"""The reader: hybrid search over a collection of provisions or notes, and lookups.
 
 `Searcher` queries the alias that `Index.publish` sets, and reads the spec from the collection
 that the alias points to, so a query is always embedded the way the records were. It is
 asynchronous, for a server. The dense query vector is made with the embedder, off the event loop,
 and kept for repeated queries.
 
-A search is a sparse query, and a dense one when the spec has a dense model, joined by rank fusion
-(`dbsf` or `rrf`) inside Qdrant. `lookup` reads records by their fields, in document order.
+A search is a sparse query, and a dense one when the spec has a dense model, combined by rank
+fusion (`dbsf` or `rrf`) inside Qdrant. `lookup` reads records by their fields, in document order.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from index.writer import DENSE, SPARSE
 Fusion = Literal["dbsf", "rrf"]
 Mode = Literal["hybrid", "sparse"]
 
+# The Qdrant fusion for each `Fusion` name.
 _FUSION = {"dbsf": models.Fusion.DBSF, "rrf": models.Fusion.RRF}
 
 
@@ -50,9 +51,9 @@ class Filters(BaseModel):
     parts: list[str] | None = None  # `body`, `schedule`, ...
     uri: str | None = None  # the provision's own URI
     ancestor: str | None = None  # provisions below this container's URI
-    # The auxiliary collection (explanatory notes). A passage joins the provision records that the
-    # first three name, and `joins` is any of them: pass a provision's `uri` and its `ancestors` to
-    # find the passages that explain it.
+    # The auxiliary collection (explanatory notes). A passage is linked to the provision records
+    # that the three `refs_` fields name, and `joins` matches any of the three: pass a provision's
+    # `uri` and its `ancestors` to find the passages that explain it.
     notes: list[str] | None = None  # by note identity
     note_kinds: list[str] | None = None  # `explanatory_note`, `explanatory_memorandum`, ...
     forms: list[str] | None = None  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`
@@ -60,7 +61,7 @@ class Filters(BaseModel):
     refs_title: list[str] | None = None  # passages whose heading names one of these record roots
     refs_inline: list[str] | None = None  # passages whose text cites one of these record roots
     refs_container: list[str] | None = None  # passages whose heading names one of these containers
-    joins: list[str] | None = None  # passages joined to any of these by any of the three
+    joins: list[str] | None = None  # passages linked to any of these by any of the three
 
     def to_qdrant(self) -> models.Filter | None:
         """Returns the Qdrant filter, or None if no condition is set."""
@@ -202,8 +203,8 @@ class Searcher:
             filters: Conditions on the records.
             limit: The most records to return.
             offset: How many of the best records to skip.
-            fusion: How the dense and sparse ranks are joined: `dbsf` or `rrf`.
-            mode: `hybrid` joins the dense and sparse ranks; `sparse` uses the keyword rank only,
+            fusion: How the dense and sparse ranks are combined: `dbsf` or `rrf`.
+            mode: `hybrid` combines the dense and sparse ranks; `sparse` uses the keyword rank only,
                 which suits an exact phrase or a citation. A collection with no dense vectors is
                 always sparse.
             candidates: How many records each of the two queries gives to the fusion. The default
@@ -245,8 +246,8 @@ class Searcher:
             per_group: The most records to return in a group.
             limit: The most groups to return.
             offset: How many of the best groups to skip.
-            fusion: How the dense and sparse ranks are joined: `dbsf` or `rrf`.
-            mode: `hybrid` joins the dense and sparse ranks; `sparse` uses the keyword rank only,
+            fusion: How the dense and sparse ranks are combined: `dbsf` or `rrf`.
+            mode: `hybrid` combines the dense and sparse ranks; `sparse` uses the keyword rank only,
                 which suits an exact phrase or a citation. A collection with no dense vectors is
                 always sparse.
             candidates: How many records each of the two queries gives to the fusion. The default

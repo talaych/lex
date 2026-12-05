@@ -46,6 +46,8 @@ from model.render.text import inline_text
 from model.render.text import header as provision_header
 from model.render.text import heading as container_heading
 
+# The kinds of provision that are containers, the kinds that are units of a record, and the kinds
+# that have no record. See the module docstring.
 CONTAINERS = frozenset(
     {
         ProvisionKind.BODY,
@@ -83,13 +85,15 @@ _PARTS = {
     ProvisionKind.EXPLANATORY_NOTE: "explanatory_note",
     ProvisionKind.EARLIER_ORDERS: "earlier_orders",
 }
+
+# The order of the regions in the `extent` payload field.
 _REGION_ORDER = (Region.ENGLAND, Region.WALES, Region.SCOTLAND, Region.NORTHERN_IRELAND)
 
-# A container's heading is not in the breadcrumb of the units below a heading group: the group's
-# title is the title of the provision that it holds.
+# The headings of these containers are not added to the breadcrumb of the units below them. A
+# heading group's title is the title of the provision that it holds.
 _NO_CRUMB = frozenset({ProvisionKind.GROUP, ProvisionKind.BODY})
-# These containers are not an ancestor worth naming: the body is all of the text, and a group has
-# no address.
+# These containers are not listed in the `ancestors` of the records below them: the body holds all
+# of the text, and a group has no address.
 NO_ANCESTOR = frozenset({ProvisionKind.GROUP, ProvisionKind.BODY})
 
 

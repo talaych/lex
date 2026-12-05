@@ -1,38 +1,26 @@
-"""Records from the explanatory notes of an item: a record for each, and its passage records.
+"""Records from the explanatory notes of an item: note records and passage records.
 
-The explanatory notes of an item (notes, memoranda, policy notes) are indexed together, beside the
-item's parsed `Legislation`, which the links of their passages are resolved against. An
-explanatory note gives:
+The explanatory notes of an item (notes, memoranda, policy notes) are indexed together, beside
+the item's parsed `Legislation`, which the links of their passages are resolved against. Every
+record has the item's document fields and its path as `item`, so that the records of an item are
+written and replaced together.
 
-* a **note record** (`kind` = `note`) with its title, kind and form and the hashes that a reader
-  needs to fetch the stored note and the file it was made from. A note with no text (a PDF with
-  no usable text layer) has this record only.
-* a **passage record** (`kind` = `passage`) for each passage of the note
-  (`model.explanatory_notes.passages`), or for each chunk of one that is over the limit of the
-  embedding model's input, which is cut with `chunking`. Its text is the breadcrumb (the title of
-  the item, the kind of note, the headings above the passage), the passage's own heading and its
-  text.
+* A note record (`kind` is `note`) has the title, kind and form of the note, and the hashes for
+  fetching the stored note and its files. A PDF with no usable text layer has this record only.
+* A passage record (`kind` is `passage`) is made for each passage of the note
+  (`model.explanatory_notes.passages`), or for each chunk (`chunking`) of a long one. Its text is
+  the breadcrumb (item title, kind of note, headings above), the passage's heading and its text.
 
-Every record carries the item's document fields, as the provisions' do, and its path as `item`,
-so that all the records of an item are written and replaced together.
+The links from a passage to the item's provisions are payload keys, made from the note's
+`ProvisionRef`s and the item's `Rooting`. They name the roots of provision records:
+`refs_title` for the records that the heading names, `refs_inline` for those that the text cites
+(and the containers it cites), and `refs_container` for the parts, chapters and schedules that the
+heading names. `join` is the strongest link: `explicit`, `heading` or `item`, where `item` means
+that no provision was found. `ref_unresolved` lists the cited URIs that the item does not have.
 
-The links of a passage to the item's provisions are keys in the payload, made here from the
-note's `ProvisionRef`s and the item's `Rooting` so that they are in the terms of the provision
-records:
-
-* `refs_title`: the roots of the records that the heading of the passage names.
-* `refs_inline`: the same for the links found in the text of the passage, and the containers that
-  the text cites.
-* `refs_container`: the parts, chapters and schedules that the heading names, which are the
-  `ancestors` of the records below them.
-* `join`: how the passage is joined, the strongest of `explicit`, `heading` and `item`. `item`
-  means that no provision of the item was found for it.
-* `ref_unresolved`: the cited URIs for which the item has no provision, which are kept so that
-  a reader can say that a provision was cited and not found.
-
-A range (`Sections 70 to 74`) is every record between its two ends. The keys are computed from
-the parsed note and the parsed item and are not part of the text, so a change to the item that
-moves a root changes the payload of its passages and embeds nothing.
+A range such as `Sections 70 to 74` is every record between its two ends. The keys come from the
+parsed note and item, not from the text, so a change that moves a root changes the payload of its
+passages and embeds nothing.
 """
 
 from __future__ import annotations
@@ -58,10 +46,11 @@ from model.fingerprint import fingerprint
 from model.legislation import Legislation
 from model.render.text import heading as node_heading
 
-# The kinds of record in the auxiliary collection.
-NOTE = "note"
-PASSAGE = "passage"
+# The kinds of record in the auxiliary collection: the `kind` payload field.
+_NOTE = "note"
+_PASSAGE = "passage"
 
+# The record fields of the auxiliary collection, which `index.schema.AUXILIARY` uses.
 EXPLANATORY_NOTE_RECORD_FIELDS: tuple[Field, ...] = (
     Field("kind", Indexed.KEYWORD),  # `note` or `passage`
     Field("note", Indexed.KEYWORD),  # the identity of the note: its address on the site
@@ -89,6 +78,7 @@ EXPLANATORY_NOTE_RECORD_FIELDS: tuple[Field, ...] = (
     Field("text", None),  # the text of the passage, for display
 )
 
+# The name of each kind of note, used in the breadcrumb of its records.
 _LABELS = {
     ExplanatoryNoteKind.EXPLANATORY_NOTE: "Explanatory Notes",
     ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM: "Explanatory Memorandum",
@@ -96,7 +86,7 @@ _LABELS = {
     ExplanatoryNoteKind.EXECUTIVE_NOTE: "Executive Note",
 }
 
-# How firmly a passage is joined, strongest last.
+# How firmly a link ties a passage to the item's provisions: a higher number is a stronger link.
 _STRENGTH = {JoinKind.ITEM: 0, JoinKind.HEADING: 1, JoinKind.EXPLICIT: 2}
 
 
@@ -111,14 +101,14 @@ class ExplanatoryNoteFiles:
 
 @dataclass(frozen=True)
 class ItemExplanatoryNotes:
-    """What is indexed for an item: its parsed model, and the explanatory notes joined to it."""
+    """What is indexed for an item: its parsed model, and the explanatory notes linked to it."""
 
     legislation: Legislation
     explanatory_notes: tuple[ExplanatoryNoteFiles, ...]
 
     @property
     def token(self) -> str:
-        """The digest that names this version: the files of the notes and the item's fingerprint."""
+        """The digest that names this version: the notes' files and the item's fingerprint."""
         return digest(
             [[n.model, *n.raw] for n in self.explanatory_notes]
             + [fingerprint(self.legislation).digest]
@@ -171,12 +161,12 @@ class _Builder:
         self.label = _LABELS[self.explanatory_note.kind]
 
     def note_record(self) -> Record:
-        """Makes the note record: the title of the item and of the note."""
+        """Makes the note record. Its text is the title of the item and the title of the note."""
         explanatory_note = self.explanatory_note
         name = explanatory_note.title or self.label
         text = "\n".join(dict.fromkeys([self.title, name]))
         payload: dict[str, Any] = {
-            "kind": NOTE,
+            "kind": _NOTE,
             "note": explanatory_note.id,
             "note_kind": explanatory_note.kind.value,
             "form": explanatory_note.source.form.value,
@@ -191,8 +181,8 @@ class _Builder:
         if explanatory_note.source.ocr_layer is not None:
             payload["note_ocr_layer"] = explanatory_note.source.ocr_layer
         return Record(
-            id=point_id(self.item, f"{NOTE}:{explanatory_note.id}", 0),
-            kind=NOTE,
+            id=point_id(self.item, f"{_NOTE}:{explanatory_note.id}", 0),
+            kind=_NOTE,
             text=text,
             text_hash=text_digest(text),
             payload=payload,
@@ -221,9 +211,9 @@ class _Builder:
             records.append(
                 Record(
                     id=point_id(
-                        self.item, f"{PASSAGE}:{self.explanatory_note.id}:{passage.key}", number
+                        self.item, f"{_PASSAGE}:{self.explanatory_note.id}:{passage.key}", number
                     ),
-                    kind=PASSAGE,
+                    kind=_PASSAGE,
                     text=full,
                     text_hash=text_digest(full),
                     payload={**shared, "chunk": number, "text": body},
@@ -235,7 +225,7 @@ class _Builder:
         """Returns the payload fields that every chunk of a passage has."""
         explanatory_note, node = self.explanatory_note, passage.provision
         fields: dict[str, Any] = {
-            "kind": PASSAGE,
+            "kind": _PASSAGE,
             "note": explanatory_note.id,
             "note_kind": explanatory_note.kind.value,
             "form": explanatory_note.source.form.value,
@@ -254,8 +244,8 @@ class _Builder:
 
 
 def _joins(refs: list[ProvisionRef], rooting: Rooting) -> dict[str, Any]:
-    """Returns the join fields of a passage from its links and the roots of the item's records."""
-    title: dict[str, None] = {}  # used as ordered sets
+    """Returns the link fields of a passage, from its links and the item's record roots."""
+    title: dict[str, None] = {}  # dicts used as ordered sets
     inline: dict[str, None] = {}
     container: dict[str, None] = {}
     unresolved: dict[str, None] = {}

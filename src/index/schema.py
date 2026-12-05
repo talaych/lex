@@ -1,16 +1,16 @@
 """The schema of a collection: what its records are made of and how they are built.
 
-An `Index` (`writer.py`) writes one kind of collection, and a `Schema` is what makes the kind: the
-name of its alias, its payload fields, the version of its text builder, and the functions that
-turn what is indexed into records. The provisions collection is `PROVISIONS` and the explanatory
-notes collection is `AUXILIARY`. Each uses the same writer, so they get the same point ids, hashes,
+An `Index` (`writer.py`) writes one kind of collection, and a `Schema` defines that kind: the name
+of its alias, its payload fields, the version of its text builder, and the functions that turn
+the source into records. The provisions collection is `PROVISIONS` and the explanatory notes
+collection is `AUXILIARY`. Both use the same writer, so they get the same point ids, hashes,
 comparison, embedding and alias handling.
 
-What is indexed, the source, is opaque to the writer: the builder takes it and the writer only
-sees the `Built` that comes back. The records of an item are all written, and the
-points of the item that carry another token are all deleted, so an item is the unit of
-replacement. The point ids come from the builder, so they must be made from the item path and a
-key, as `records.point_id` does, for a record to replace the one it is written again as.
+The writer does not look inside the source. It passes the source to the builder and uses the
+`Built` that comes back. All the records of an item are written, and then the item's points that
+have another token are deleted, so an item is replaced as a whole. The builder makes point ids
+from the item path and a key, as `records.point_id` does, so that a record written again replaces
+the point it had before.
 """
 
 from __future__ import annotations
@@ -40,14 +40,14 @@ from model.fingerprint import fingerprint
 class Schema:
     """The definition of a collection that an `Index` writes."""
 
-    name: str  # the alias, which the collection is named for: `<name>__<spec id>`
-    text_version: int  # of the text builder, which is part of the spec of the collection
-    # The payload fields of every record of an item, as `Field`s that say how each is read. One of
-    # them must be `item`, the path of the item, which is indexed: the writer finds the points of
+    name: str  # the alias; the collection is named `<name>__<spec id>`
+    text_version: int  # of the text builder, which is part of the collection's spec
+    # The payload fields that every record of an item has, as `Field`s that say how each is read.
+    # One of them must be the indexed `item`, the path of the item: the writer finds the points of
     # an item by it.
     document_fields: tuple[Field, ...]
-    record_fields: tuple[Field, ...]  # the fields that belong to a record, which the builder sets
-    # Makes the records of one thing that is indexed: (source, tokeniser, max tokens, model hash).
+    record_fields: tuple[Field, ...]  # the fields of one record, which the builder sets
+    # Makes the records of one source: (source, tokeniser, max tokens, model hash).
     build: Callable[[Any, Tokeniser, int, str | None], Built]
     path: Callable[[Any], str]  # the path of the item that a source is of
     token: Callable[[Any], str]  # the digest that names the version of a source
@@ -69,9 +69,9 @@ PROVISIONS = Schema(
     token=lambda legislation: fingerprint(legislation).digest,
 )
 
-# The auxiliary collection: the explanatory notes of an item, joined to its parsed model. The
-# source is an `ItemExplanatoryNotes`, and without a token from the caller its token is made from
-# the stored notes and the item's fingerprint.
+# The auxiliary collection: the explanatory notes of an item, linked to its parsed model. The
+# source is an `ItemExplanatoryNotes`, and its token is made from the stored notes and the item's
+# fingerprint.
 AUXILIARY = Schema(
     name="lex_auxiliary",
     text_version=AUX_TEXT_VERSION,

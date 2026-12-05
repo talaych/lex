@@ -1,7 +1,7 @@
 """Counting tokens, so that a record fits the input of the embedding model.
 
-A `Tokeniser` is the tokeniser of an embedding model. The embedder carries the one of its model,
-and the record builder counts with it to decide where a record is split.
+A `Tokeniser` is the tokeniser of an embedding model. An embedder has the tokeniser of its model,
+and the record builder counts with it to find where a record is split.
 """
 
 from __future__ import annotations

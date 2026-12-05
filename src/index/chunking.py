@@ -17,6 +17,10 @@ from model.render.text import header as provision_header
 # Tokens kept free in a record beyond the count of its lines, for the line breaks between them.
 _MARGIN = 16
 
+# The share of its token limit that a line is cut to when it is cut by characters. The characters
+# per token of the line is only an estimate, so the cut leaves some room.
+_CUT_SHARE = 0.9
+
 
 def budget(tokeniser: Tokeniser, max_tokens: int, *prefix: str) -> int:
     """Returns the tokens that the body of a record may have, given the lines that precede it.
@@ -136,7 +140,7 @@ def words(line: str, limit: int, tokeniser: Tokeniser) -> list[str]:
     if tokens + 1 <= limit:
         return [line]
     # Cut by characters, from how many characters a token is on this line, with room to spare.
-    reach = max(int(limit * len(line) / tokens * 0.9), 1)
+    reach = max(int(limit * len(line) / tokens * _CUT_SHARE), 1)
     fragments: list[str] = []
     current: list[str] = []
     used = 0

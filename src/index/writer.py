@@ -5,21 +5,20 @@
 and the alias moves when it is complete.
 
 `Index.apply` brings the records of one item up to date with a new version of it. It compares the
-records that the model gives with the points that the collection holds for the item, by point id
-and by the three hashes that every point carries, and so it needs no record of what was written
-before, and writing the same version twice changes nothing:
+records that the builder gives with the points that the collection holds for the item, by point id
+and by the three hashes that every point has. It needs no record of what was written before, and
+writing the same version twice changes nothing:
 
 1. A record that is new, or whose text hash differs, is embedded and upserted.
-2. A record whose text is unchanged but whose record fields differ has those fields set, and one
-   whose document fields differ has them set for all such records in one operation. No vector is
-   computed.
+2. A record whose text is unchanged but whose record fields differ has those fields set. One whose
+   document fields differ has them set, for all such records in one operation. No vector is made.
 3. The points of the item whose token is not the new one are deleted. This is done last, after
    every current point has the new token, so a failure part-way leaves the old records in place
    and the item can be applied again.
 
-The token is the digest of the item's fingerprint. The kind of collection is a `Schema`
-(`schema.py`): the provisions collection by default, and `Index` takes what its builder reads, a
-`Legislation` for that one, as an opaque source.
+The token names a version of the item: for a `Legislation`, the digest of its fingerprint. The
+kind of collection is a `Schema` (`schema.py`). `Index` passes the source to the schema's builder
+and does not look inside it.
 """
 
 from __future__ import annotations
@@ -42,12 +41,15 @@ from index.tokens import Tokeniser, tokeniser
 
 logger = logging.getLogger(__name__)
 
+# The names of the dense and sparse vectors of a point. The reader queries them by these names.
 DENSE = "dense"
 SPARSE = "sparse"
 
+# How many points go in one upsert, and how many are read in one page of a scroll.
 _UPSERT_BATCH = 64
 _SCROLL_PAGE = 1000
 
+# The Qdrant payload index that each `Indexed` kind makes.
 _INDEX_TYPES: dict[Indexed, Any] = {
     Indexed.KEYWORD: models.PayloadSchemaType.KEYWORD,
     Indexed.TENANT: models.KeywordIndexParams(type=models.KeywordIndexType.KEYWORD, is_tenant=True),

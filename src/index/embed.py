@@ -1,6 +1,6 @@
 """Dense embeddings: the `Embedder` interface, the OpenAI implementation, and a cache.
 
-An embedder carries what the record builder needs to size records for its model: the tokeniser
+An embedder has what the record builder needs to size records for its model: the tokeniser
 that the model uses and the most tokens that it accepts in one input.
 
 `OpenAIEmbedder` calls the embeddings endpoint of OpenAI or of an Azure OpenAI deployment, in
@@ -30,7 +30,12 @@ logger = logging.getLogger(__name__)
 # and enforces it over short windows, so a request must be well inside a window's share.
 _BATCH_TEXTS = 64
 _BATCH_TOKENS = 20_000
+
+# How many times a request is tried before the embedding fails.
 _RETRIES = 6
+
+# The share of `tokens_per_minute` that requests are spaced to use, which leaves some room.
+_PACE_SHARE = 0.9
 
 # The tokeniser and input limit of the OpenAI embedding models.
 _OPENAI_TOKENISER = "cl100k_base"
@@ -81,9 +86,7 @@ class OpenAIEmbedder:
     ) -> None:
         self.model = model
         self._concurrency = concurrency
-        self._rate = (
-            0.9 * tokens_per_minute / 60 if tokens_per_minute else None
-        )  # a second, with room
+        self._rate = _PACE_SHARE * tokens_per_minute / 60 if tokens_per_minute else None
         self._next = 0.0  # when the next request may start, on the monotonic clock
         self._pace_lock = threading.Lock()
         self.dimensions = dimensions
