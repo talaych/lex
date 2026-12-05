@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from model.content import Paragraph, Text
 from model.legislation import Footnote
+from model.identity import LegislationId, provision_uri
 from model.pdf.chunks import Chunk, join_lines
+from model.pdf.ids import provision_id, provision_word
 from model.pdf.labels import (
     Label,
     leading_int,
@@ -103,8 +106,28 @@ class _Node:
     page: int | None = None
     content: list[_Node | Paragraph] = field(default_factory=list)
 
-    def freeze(self) -> Provision:
-        """Converts the node and its descendants into a `Provision`."""
+    def freeze(self, ids: _Ids, scope: _Scope) -> Provision:
+        """Converts the node and its descendants into a `Provision`, with ids.
+
+        Args:
+            ids: What ids are made from.
+            scope: What holds the node.
+        """
+        is_schedule = self.kind is ProvisionKind.SCHEDULE
+        holder = scope.parent if self.level and self.level > 1 else scope.container
+        id_ = provision_id(
+            self.kind,
+            self.tag,
+            self.number,
+            holder,
+            word=ids.word,
+            in_schedule=scope.in_schedule or is_schedule,
+        )
+        inner = scope
+        if is_schedule or self.kind is ProvisionKind.PART:
+            inner = _Scope(id_, None, scope.in_schedule or is_schedule)
+        elif self.kind is ProvisionKind.PROVISION:
+            inner = _Scope(scope.container, id_, scope.in_schedule)
         return Provision(
             tag=self.tag,
             kind=self.kind,
@@ -112,8 +135,25 @@ class _Node:
             number=self.number,
             title=[Text(text=self.title)] if self.title else [],
             page=self.page,
-            content=[c.freeze() if isinstance(c, _Node) else c for c in self.content],
+            id=id_,
+            uri=provision_uri(ids.work, id_) if ids.work and id_ else None,
+            content=[c.freeze(ids, inner) if isinstance(c, _Node) else c for c in self.content],
         )
+
+
+class _Ids(NamedTuple):
+    """What the ids of an item are made from."""
+
+    work: LegislationId | None  # the item, for the URIs; None gives no URIs
+    word: str  # what its first-level provisions are called
+
+
+class _Scope(NamedTuple):
+    """What holds a node, as far as ids go."""
+
+    container: str | None  # the id of the part or schedule that it is in
+    parent: str | None  # the id of the provision that it is in
+    in_schedule: bool
 
 
 def build_provisions(
@@ -122,6 +162,8 @@ def build_provisions(
     number: str | None = None,
     *,
     unnumbered: bool = False,
+    work: LegislationId | None = None,
+    title: str = "",
 ) -> Structure:
     """Infers the provisions of a document from its chunks.
 
@@ -133,10 +175,14 @@ def build_provisions(
         unnumbered: Whether a margin note followed by text with no number opens a section with no
             number. It is for a transcript, in which a model decides what a margin note is: the
             notes that a layout finds can be citations as well as titles.
+        work: The item, which the URIs of the provisions are made from. Without it they have none.
+        title: The title of the item, which says what its first-level provisions are called.
 
     Returns:
         The top-level provisions in document order (prelims, body, schedules) and the footnotes,
         numbered as the document numbers them and keyed by an id made from page and position.
+        Numbered provisions, parts, chapters and schedules have the id that CLML would give them
+        (`model.pdf.ids`).
     """
     footnotes = {
         f"footnote-{c.page}-{i}": _footnote(f"footnote-{c.page}-{i}", c)
@@ -147,7 +193,8 @@ def build_provisions(
     )
     for chunk in _without_arrangement([c for c in chunks if c.kind != "footnote"]):
         reader.read(chunk)
-    return Structure(provisions=reader.finish(), footnotes=footnotes)
+    ids = _Ids(work, provision_word(category, title))
+    return Structure(provisions=reader.finish(ids), footnotes=footnotes)
 
 
 def _is_article_style(chunks: list[Chunk]) -> bool:
@@ -263,13 +310,16 @@ class _Reader:
         self.awaiting: _Node | None = None  # an element waiting for its title
         self.tail: _Node | None = None  # the node whose text a rejected label continues
 
-    def finish(self) -> list[Provision]:
-        """Flushes what is pending and returns the top-level provisions."""
+    def finish(self, ids: _Ids) -> list[Provision]:
+        """Flushes what is pending and returns the top-level provisions, with ids."""
         self._flush()
         if self.body is None and len(self.prelims.content) > 1:
             self._split_title_block()
+        scope = _Scope(None, None, False)
         return [
-            node.freeze() for node in self.top if node.content or node.kind != ProvisionKind.PRELIMS
+            node.freeze(ids, scope)
+            for node in self.top
+            if node.content or node.kind != ProvisionKind.PRELIMS
         ]
 
     def read(self, chunk: Chunk) -> None:

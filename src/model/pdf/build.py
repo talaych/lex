@@ -59,7 +59,12 @@ def _assemble(
 ) -> Legislation:
     """Attaches the provisions inferred from the chunks to the metadata."""
     structure = build_provisions(
-        chunks, metadata.classification.category, metadata.number, unnumbered=unnumbered
+        chunks,
+        metadata.classification.category,
+        metadata.number,
+        unnumbered=unnumbered,
+        work=metadata.id,
+        title=metadata.title,
     )
     return Legislation(
         **{
