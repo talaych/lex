@@ -54,13 +54,18 @@ serialise differently from one request to the next.
     http.py            the rate-limited HTTP client for legislation.gov.uk, and the download of the
                        PDFs that an item's metadata lists
     feeds/             the Atom feeds: listings, the publication log, the type facets
-    legislation/       the stages of an item's legislation text (`fetch`, `transcribe`, `parse`),
-                       and the vision model client (`vision`)
-    explanatory_notes/ the stages of an item's explanatory notes (`fetch`, `parse`)
+    runner.py          `Runner`, the machinery that runs a stage (the run, the pool of worker
+                       threads, the failure records), which the stages derive from
+    legislation/       the stages of an item's legislation text: the work on one item (`fetch`,
+                       `transcribe`, `parse`), the vision model client (`vision`), and
+                       `LegislationStages`, which runs them (`stages`)
+    explanatory_notes/ the stages of an item's explanatory notes: the work on one item (`fetch`,
+                       `parse`), and `ExplanatoryNoteStages`, which runs them (`stages`)
     source.py          an item's stored files: its CLML metadata, its transcript and its parsed
                        model, and the markers of its explanatory notes
     report.py          what a run did to each item, and the counts for the run
     store/             the state database (the raw store is `utils.blobs`)
-    scraper.py         `Scraper`, which runs the stages
+    scraper.py         `Scraper`, which derives from both areas' stages, and adds discovery and
+                       `run`
     cli.py             the command line
 """

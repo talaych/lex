@@ -3352,7 +3352,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-06 Explanatory notes failures are their own, and what makes a fetch pending
 
-- **Where**: `scraper:Scraper.fetch_explanatory_notes`, `explanatory_notes.fetch:fetch_explanatory_notes_item`.
+- **Where**: `explanatory_notes.stages:ExplanatoryNoteStages.fetch_explanatory_notes`, `explanatory_notes.fetch:fetch_explanatory_notes_item`.
 - **Purpose**: A fault in the notes of an item must not demote the item's legislation.
 - **The rule**: The fetch, parse and index stages of notes have their own state and lease. A fetch that fails after its retries, or an answer that cannot be used, raises the item's notes failure count and leaves the notes pending. The item's own `failures` do not change. The raw files of an item are stored only once every request has succeeded. An item is pending if its metadata lists notes that have not been fetched, or lists none and some were, or its notes were marked stale. A stale item has every file requested again, a PDF included. `--older-than DAYS` also takes the items whose notes were last fetched longer ago than that, with every file requested again and the hash deciding.
 - **Basis**: C.
@@ -3362,7 +3362,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-07 The update poll for explanatory notes
 
-- **Where**: `scraper:Scraper._discover_explanatory_note_updates`, `publication_log:concerns_explanatory_notes`.
+- **Where**: `explanatory_notes.stages:ExplanatoryNoteStages._discover_explanatory_note_updates`, `publication_log:concerns_explanatory_notes`.
 - **Purpose**: Find the notes that changed since the last pass without a request for each item.
 - **The rule**: `discover --mode update` reads the `associated-documents` publication log from a cursor of its own, with the window of the legislation log. An entry is about notes if it is in English (or has no language) and is the XML or HTML5 of an address under `/notes` that is not `/notes/welsh`, or a PDF whose file name starts with a note code ending `em`, `en` or `pn`. The server's `format` and `republished` filters are not used: the whole stream of the content type is read, and these entries are chosen in code. The item of each such entry, whether the event is a publication or a withdrawal, is marked for a fetch, so that its metadata is fresh, and for a forced notes fetch, which finds what changed by the hash. A withdrawal is not acted on from the event: the fetch finds that the site no longer serves the note and drops it. The cursor moves only after the whole window has been read.
 - **Basis**: C.
