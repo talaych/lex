@@ -1,14 +1,16 @@
-"""Explanatory notes: an item's explanatory notes, and their passages, text and files.
+"""Reading the explanatory notes of an item: their passages, text and files.
 
-The explanatory notes collection holds a record for each note and for each passage of one
-(`index.build_explanatory_notes`). The note record holds the hash of the stored parsed note and of
-the files it was made from, which are in the same blob store as the parsed items. The list of an
-item's notes and the search are answered from the records alone. The passages that explain a
-provision are found by the join keys that the passage records hold, and read in Markdown or HTML
-from the stored note, which a few loads keep in memory. A passage's plain text is in its records.
+The explanatory notes collection has a record for each note and for each passage of one
+(`index.build_explanatory_notes`). A note record holds the hashes of the stored parsed note and of
+the files it was read from. Both are in the same blob store as the parsed items.
 
-A collection that does not exist yet is `ExplanatoryNotesUnavailable`, which the application
-answers with a 503 while every other endpoint works.
+The list of an item's notes, and the search, are answered from the records alone. The passages
+that explain a provision are found with the keys that the passage records hold for the provisions
+they link to (`Keys`). The plain text of a passage is in its records. Markdown and HTML are
+rendered from the stored note, and a few loaded notes are kept in memory.
+
+If the collection does not exist yet, the code raises `ExplanatoryNotesUnavailable`. The
+application answers that with a 503, and every other endpoint keeps working.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from api.documents import ModelCache, Original
 from api.outline import Format, site_url
 from index.reader import Filters, Hit, Searcher
 from index.rooting import Rooting
-from model.explanatory_notes.explanatory_note import ExplanatoryNote
+from model.explanatory_notes.explanatory_note import ExplanatoryNote, JoinKind
 from model.explanatory_notes.passages import Passage, passages
 from model.legislation import Legislation
 from model.render.html import to_html
@@ -38,7 +40,11 @@ from model.render.markdown import to_markdown
 from model.render.text import inline_text, to_text
 from utils.blobs import RawStore
 
-_JOINED = ["explicit", "heading"]
+# The values of the `join` field of a passage record that link the passage to a provision. The
+# third value, `JoinKind.ITEM`, links it to the item as a whole.
+_JOINED = (JoinKind.EXPLICIT.value, JoinKind.HEADING.value)
+
+# The characters of a name that are replaced in the filename of a served file.
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -80,7 +86,7 @@ def ref(payload: dict, title: str | None = None) -> schemas.ExplanatoryNoteRef:
 
 @dataclass(frozen=True)
 class Keys:
-    """What the passages on a provision are joined by: the provision, and the containers above."""
+    """The keys that link passages to a provision: its own, and those of the containers above it."""
 
     own: tuple[str, ...]  # the root of the record that holds the provision, or the container
     above: tuple[str, ...]  # the containers that hold it, which are the `ancestors` of its records
@@ -91,11 +97,12 @@ class Keys:
         return [*dict.fromkeys([*self.own, *self.above])]
 
     def match(self, payload: dict) -> str | None:
-        """Returns how a passage record is joined to the provision, or None if it is not.
+        """Returns how a passage record is linked to the provision, or None if it is not.
 
         `title`: the heading of the passage names the provision. `container`: it names a part,
         chapter or schedule that holds the provision. `mention`: the text of the passage cites
-        either. A heading is `refs_title` for a record and `refs_container` for a container.
+        either. A heading is in `refs_title` if it names a record and in `refs_container` if it
+        names a container.
         """
         title, inline = payload.get("refs_title", []), payload.get("refs_inline", [])
         container = payload.get("refs_container", [])
@@ -109,11 +116,11 @@ class Keys:
 
 
 async def keys_of(provisions: Searcher, legislation: Legislation, uri: str) -> Keys:
-    """Finds the keys that join passages to a provision, as the provision records have them.
+    """Finds the keys that link passages to a provision, as the provision records have them.
 
     The root of the record that holds the provision, and the `ancestors` of that record, are read
-    from the provisions collection. A container that is not a record's root takes the ancestors
-    that come before it in those of the first record below it.
+    from the provisions collection. A container that is not the root of a record takes the
+    ancestors that come before it in those of the first record below it.
     """
     item = legislation.id.path
     targets = Rooting.of(legislation).locate(uri)
@@ -173,7 +180,11 @@ def explains(payload: dict) -> list[str]:
 
 
 class ExplanatoryNotes:
-    """Reads explanatory notes: their records from the index, and their stored models and files."""
+    """Reads explanatory notes: their records from the index, and their stored models and files.
+
+    Every method that reads the collection raises `ExplanatoryNotesUnavailable` if it does not
+    exist. Parsed notes are loaded from the blob store through a `ModelCache`.
+    """
 
     def __init__(
         self,
@@ -221,9 +232,9 @@ class ExplanatoryNotes:
         return (await self.records([note])).get(note)
 
     async def passages(self, item: str, joins: list[str]) -> list[Hit]:
-        """Returns the passage records of an item joined to any of these keys.
+        """Returns the passage records of an item that are linked to any of these keys.
 
-        They are in the order of their notes, and of their positions in them.
+        They are in the order of their notes, and then of their positions in the notes.
         """
         if not joins:
             return []
@@ -245,7 +256,7 @@ class ExplanatoryNotes:
         base = Filters(kinds=["passage"], notes=[note]).to_qdrant()
         assert base is not None
         first = [*base.must, models.FieldCondition(key="chunk", match=models.MatchValue(value=0))]
-        joined = models.FieldCondition(key="join", match=models.MatchAny(any=_JOINED))
+        joined = models.FieldCondition(key="join", match=models.MatchAny(any=list(_JOINED)))
         with _available(self._name):
             total, with_joins = await asyncio.gather(
                 self._client.count(self._name, count_filter=models.Filter(must=first)),
@@ -309,10 +320,9 @@ class ExplanatoryNotes:
         return render(explanatory_note)
 
     async def original(self, record: Hit) -> Original | None:
-        """Returns the file that a note was read from, or None if it is not one file to serve.
+        """Returns the file that a note was read from, or None if there is no one file to serve.
 
-        An HTML note is several pages and is not served: the pages are not ours to send as a
-        page of this site. Other notes are one XML or PDF file.
+        An HTML note is several pages, which are not served. Other notes are one XML or PDF file.
 
         Raises:
             LookupError: If the store does not hold the file.
@@ -349,7 +359,7 @@ def _date(value: str | None) -> dt.date | None:
 
 
 def hint(records: list[Hit], mentioned: int) -> str | None:
-    """Says what the item has, for a provision that no passage is joined to.
+    """Says what the item has, for a provision that no passage is linked to.
 
     Args:
         records: The note records of the item.
@@ -365,8 +375,8 @@ def hint(records: list[Hit], mentioned: int) -> str | None:
     with_text = sum(1 for r in records if r.payload.get("has_text"))
     return (
         f"The item has {len(records)} note{'s' if len(records) != 1 else ''}"
-        f" ({with_text} with text) and none of their passages is joined to this provision."
-        " Notes describe the item as enacted, and a passage is joined only by the provisions"
+        f" ({with_text} with text) and none of their passages is linked to this provision."
+        " Notes describe the item as enacted, and a passage is linked only to the provisions"
         " that it cites or names. `GET /legislation/notes` lists them."
     )
 

@@ -150,7 +150,7 @@ def _routes(app: FastAPI) -> None:
     async def health(searcher: _SEARCHER, explanatory_notes: _EXPLANATORY_NOTES) -> dict[str, str]:
         """Checks that the index can be read, and says which embedding it holds.
 
-        `notes` says whether the notes collection exists, which the rest does not depend on.
+        `notes` says whether the notes collection exists. The other endpoints do not need it.
         """
         try:
             spec = await searcher.spec()
@@ -208,11 +208,11 @@ def _routes(app: FastAPI) -> None:
         """Finds the passages of explanatory notes, memoranda and policy notes.
 
         Use this to find what a note says about something, in the notes' own words. A result is
-        a passage (the text under one heading), with the note, the item, and the provisions that
-        its heading names, or a note found by its title, such as a PDF that has no text. It
-        searches the notes only: for the provisions themselves use `/provisions/search`. Notes
-        describe an Act as enacted. The filters narrow by item (type, year, legislature), and by
-        kind and form of note.
+        either a passage (the text under one heading) or a note found by its title, such as a PDF
+        that has no text. A passage comes with its note, its item and the provisions that its
+        heading names. It searches the notes only: for the provisions themselves use
+        `/provisions/search`. Notes describe an Act as enacted. The filters narrow by item (type,
+        year, legislature), and by kind and form of note.
         """
         return await search_explanatory_notes(explanatory_notes, request)
 
@@ -324,7 +324,7 @@ def _routes(app: FastAPI) -> None:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
         An item has none, one or several. Each says what it was read from, whether it has text,
-        how many of its passages are joined to a provision of the item, and where to read it.
+        how many of its passages are linked to a provision of the item, and where to read it.
         """
         path = _path(item)
         records = await explanatory_notes.of_item(path)
@@ -359,9 +359,9 @@ def _routes(app: FastAPI) -> None:
         heading names it (`title`), or names the part, chapter or schedule that holds it
         (`container`); with `mentions` the passages whose text cites it are included too
         (`mention`). Passages are grouped by note. Notes describe the Act as enacted, and a
-        passage is joined only where the note cites or names the provision, so an empty result
-        is not evidence that the provision is unexplained: the response says if the item has
-        notes that did not join to it.
+        passage is linked to a provision only where the note cites or names it. An empty result
+        is therefore not evidence that the provision is unexplained: the response says if the item
+        has notes that are not linked to it.
         """
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")

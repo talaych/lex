@@ -288,7 +288,7 @@ class ExplanatoryNoteInfo(ExplanatoryNoteRef):
     )
     passages: int | None = Field(None, description="How many passages it has.")
     joined: int | None = Field(
-        None, description="How many of its passages are joined to a provision of the item."
+        None, description="How many of its passages are linked to a provision of the item."
     )
     text_url: str | None = Field(None, description="Where to read the whole text, if it has text.")
     original_url: str | None = None
@@ -315,7 +315,7 @@ class ExplanatoryNotePassage(BaseModel):
     join: str | None = Field(
         None,
         description=(
-            "How it is joined to the item: `explicit` (the note cites a provision), `heading`"
+            "How it is linked to the item: `explicit` (the note cites a provision), `heading`"
             " (its heading names one) or `item` (the item as a whole)."
         ),
     )
@@ -350,7 +350,7 @@ class ProvisionExplanatoryNotes(BaseModel):
     mentioned: int = Field(
         0, description="How many passages that only mention it are left out: see `mentions`."
     )
-    hint: str | None = Field(None, description="Says if the item has notes that are not joined.")
+    hint: str | None = Field(None, description="Says if the item has notes that are not linked.")
 
 
 class PassageRead(ExplanatoryNotePassage):

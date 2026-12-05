@@ -9,6 +9,8 @@ from api.explanatory_notes import ExplanatoryNotes, explains, link, ref
 from api.outline import site_url
 from index.reader import Filters, Hit, Searcher
 
+# A search result holds at most this many characters of text, and lists at most this many of the
+# URIs that a passage explains (`ExplanatoryNoteHit.explains`).
 _TEXT_LIMIT = 2000
 _EXPLAINS_LIMIT = 20
 
@@ -173,8 +175,8 @@ async def search_explanatory_notes(
 ) -> list[schemas.ExplanatoryNoteHit]:
     """Finds passages of explanatory notes, and explanatory notes by their title.
 
-    Passages carry no `has_text`, so that filter chooses the kind of record: the passages of notes
-    that have text, or the records of notes that have none.
+    Passage records have no `has_text` field, so that filter chooses the kind of record to search:
+    the passages of notes that have text, or the records of notes that have none.
     """
     filters = request.filters
     kinds, more = ["passage", "note"], {}

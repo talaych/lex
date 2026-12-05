@@ -21,6 +21,7 @@ from model.render.text import heading, inline_text, to_text
 
 _SITE = "http://www.legislation.gov.uk/"
 
+# The formats in which text is returned: plain text, Markdown, or an HTML fragment.
 Format = Literal["text", "markdown", "html"]
 
 # Kinds that group provisions and appear in the structure whatever their level.
