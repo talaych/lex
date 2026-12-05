@@ -2,7 +2,7 @@
 
 ## Parsing logic
 
-This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come last in their own section. They are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
+This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come in their own section. The explanatory notes, memoranda and policy notes of an item (`src/model/notes`, with the stages of `src/scraper` and `src/index` that fetch, parse and join them) make theirs in the same way again. Their entries, prefix `N`, come last in a section of their own. Both sets are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
 
 It is written for maintainers who must decide whether a rule is safe to change or remove. Each entry says what the rule is for, what it assumes, why it is or is not needed, whether it gives the right result for every input it may meet, and what remains to be done about it.
 
@@ -53,7 +53,7 @@ Each entry ends with a status that says how much of the advice on the rule is do
 
 Two terms recur. **Drift** is a line reported to the `Drift` collector while conversion carries on. **Silent** means that no drift line is produced.
 
-References to code have the form `module:function`, where the module is a file in `src/model` or `src/model/clml`. An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content and `D` for the model and its identity types.
+References to code have the form `module:function`, where the module is a file in `src/model` or `src/model/clml`. The `N` entries name files in `src/model/notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_notes`, `parse_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for notes.
 
 ## Summary
 
@@ -1170,7 +1170,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `metadata:_ASSOCIATED_KINDS`, `metadata:MetadataParser.parse_associated`, `metadata:MetadataParser._parse_note`.
 - **Purpose**: List the PDFs and other documents that go with an item, with the kind of each.
-- **The rule**: Each known list name maps to one kind. Inside `Notes`, `Alternatives` become `EXPLANATORY_NOTE` documents of the item and `CorrectionSlips` become `CORRECTION_SLIP` documents attached to the explanatory note. Each `Note` becomes one `EXPLANATORY_NOTE` document whose `uri` is its `DocumentURI`, or its `IdURI` when there is none. A `Note` with neither is reported and skipped. Attributes of a `Note` other than those two, children of a `Note`, and children of `Notes` other than `Note`, `Alternatives` and `CorrectionSlips` are reported.
+- **The rule**: Each known list name maps to one kind. Inside `Notes`, `Alternatives` become `EXPLANATORY_NOTE` documents of the item and `CorrectionSlips` become `CORRECTION_SLIP` documents attached to the explanatory note. Each `Note` becomes one `EXPLANATORY_NOTE` document whose `uri` is its `DocumentURI`, or its `IdURI` when there is none. `AssociatedDocument.has_xml` tells the two apart afterwards, from the absence of the `/id/` segment that only an `IdURI` has (N-02). A `Note` with neither is reported and skipped. Attributes of a `Note` other than those two, children of a `Note`, and children of `Notes` other than `Note`, `Alternatives` and `CorrectionSlips` are reported.
 - **Basis**: A for the table, B for the treatment of `Note`, C for taking the `IdURI` when there is no `DocumentURI`.
 - **Premises**:
   1. `Notes/Alternatives` are renditions of the explanatory material and `Notes/CorrectionSlips` apply to it (Defined by the guide).
@@ -3290,3 +3290,193 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 - **Evidence**: In the transcripts of a 56-page Order and a 28-page Act (`ukpga/1998/42`), every provision with a number has an id except the `SCHEDULES` heading that precedes the schedules, and no id repeats. In the transcript of a 574-page Act, seven part and chapter ids repeat, because a contents page that was transcribed in spite of the prompt (F-09) left stray parts; the repeats get a suffix in the fingerprint key.
 - **Rating**: Conditional (premise).
 - **Status**: **Open.** The word for secondary legislation is a guess from the title: a rule in an Order, or a paragraph in a scheme, is `article`/`regulation` here.
+
+### Notes
+
+The explanatory notes of an Act or Measure, the explanatory memoranda of statutory instruments and Orders, and the policy and executive notes of Scottish instruments (`src/model/notes`). They are not CLML, and the rules below choose which documents are notes, fetch and read them, and join their text to the provisions of the item. A note describes the item as enacted: a provision inserted later has no note, and the note of an amending Act does not link to the provisions it amends in other Acts. Every join is best effort and is kept with how it was made. Nothing is guessed: a link that the item cannot confirm is kept with `resolved` empty. Figures are measured on samples. The XML sample is 58 notes (46 of them with a parsed item in the local corpus, and the title and inline link figures are on 26 of those), the HTML sample 9 Acts and the PDF sample 172 files. The local corpus of 39,397 items is complete for the types of the devolved legislatures and Northern Ireland, and a sample of the rest. Entries have the form of the PDF fallback.
+
+#### N-01 Which documents of an item are its notes
+
+- **Where**: `select:choose_notes`.
+- **Purpose**: Decide from the CLML metadata alone, with no request, which of an item's associated documents are notes.
+- **The rule**: A document is a note if it is of kind `EXPLANATORY_NOTE`, attached to the item (a correction slip to a note is not), and either the notes resource (`ukm:Note`) or a `.pdf`. A document that holds Welsh text is left out: one that is listed as `Mixed`, or whose file name ends `_cy` or `_mi` (with an optional `_001`). The parser has already left out the `Welsh` ones (M-33). A repeated address is chosen once. Impact assessments, correction slips, other documents, tables of origins and destinations and transposition notes are not notes here.
+- **Basis**: C for the scope, D for the file-name codes.
+- **Evidence**: Over the 39,397 items, 1,924 have a chosen note (all of them list a notes resource). 100 bilingual, `_mi` or `_cy` PDFs are left out, and each has an `_en` PDF beside it.
+- **Rating**: Conditional (a language code in a file name stands for the language).
+- **Status**: **Open.** A bilingual PDF with no English twin is left out all the same, so its item has no note of that kind. None is in the sample.
+
+#### N-02 Routes to a note's text
+
+- **Where**: `select:routes`, `select:is_fallback`, `legislation:AssociatedDocument.has_xml`.
+- **Purpose**: Say how to try to get each chosen document, in order.
+- **The rule**: A PDF has the one route, the PDF. A notes resource has the XML route if the metadata gives it a `DocumentURI`, then the HTML route if the item is of a primary type. `has_xml` is derived from the address of the resource: a `DocumentURI` has no `/id/` segment, and an `IdURI` has. A resource that has no route is a stub that points to a PDF. A PDF is a fallback, used only if the resource gave nothing, when the item also lists a resource that has a route. It is the note itself when the resource has none, as for a statutory instrument. A route that finds nothing is not an error, and the next is tried.
+- **Basis**: B for `DocumentURI`, C for the order.
+- **Premises**:
+  1. A `Note` with a `DocumentURI` has an XML note with text (Observed: all 58 documents fetched for such notes had `ExplanatoryNotes/Body`).
+  2. A `Note` with only an `IdURI` has no XML note (Observed: all 8 negatives were a 404 (2) or a 200 `EN` with no `ExplanatoryNotes` (6)).
+  3. Only primary types have HTML notes (Observed for UK Acts; other types were not exhaustively probed).
+- **Evidence**: Of the 1,924 items, 744 have the XML route (644 of them also the HTML probe, 100 Northern Ireland Orders only the XML), 50 the HTML route only (44 UK Acts, 6 Northern Ireland Acts) and 1,130 no route (stubs). The chosen PDFs are 1,136 that are the note itself and 729 fallbacks of an Act's notes.
+- **Rating**: Conditional (premises 1 to 3).
+- **Status**: **Open.** The HTML route costs one request for a primary item that lists a resource with no `DocumentURI` and has no HTML notes. A listed notes resource says nothing of the form of the notes: a UK Act that is announced can have its notes only as a PDF.
+
+#### N-03 The kind of a note
+
+- **Where**: `select:note_kind`, `xml:_kind`.
+- **Purpose**: Name what the document is, for display and for the breadcrumb of its passages.
+- **The rule**: For a PDF, the code that starts the file name (`uksiem` and `nisrem` memorandum, `ssien` executive note, `ssipn` and `ssirpn` policy note), else the title (`memorandum`, `policy note`, `executive note`), else the category of the item's type (a memorandum for secondary, a note for any other). An XML note is a memorandum if its own category is secondary, or with no category if its title says memorandum. An HTML note is an explanatory note.
+- **Basis**: D.
+- **Evidence**: Over the chosen documents, 1,385 explanatory notes, 1,482 memoranda, 676 executive notes and 246 policy notes.
+- **Rating**: Conditional.
+- **Status**: **Closed.** The kind is a label and does not change how a note is read.
+
+#### N-04 What is a note on the site, and what is not
+
+- **Where**: `fetch_notes:_get_xml`, `fetch_notes:_get_html`, `fetch_notes:_find`, `xml:has_body`.
+- **Purpose**: Fetch real notes, and treat the answers of the site that look like notes and are not as "no notes".
+- **The rule**: The XML route is `{path}/notes/data.xml`. It is a note only if the root is `EN` and `ExplanatoryNotes/Body` exists. A 200 `EN` that has only metadata (a stub) and a 404 are misses. Any other status, or a content type that is not XML, is a failure. The HTML route starts at `{path}/notes/division/1/index.htm`. A 404, or a first page with no `article`, is a miss. The other divisions are the `../{k}/index.htm` links of the table of contents of that page that stay in the same note on the same site (at most 500), fetched in order. A division that is not 200 fails the item. A PDF that the site lists and does not serve is left out with a warning. The Welsh XML variant (`notes/welsh`) is never requested. An item whose documents all miss has no notes, which is a result.
+- **Basis**: B.
+- **Premises**: The status of a request does not say whether there is a note (Observed: stubs are 200 and 2.4 to 3.6 KB, a transient 500 has an HTML body, and the section route of an HTML note is also a stub).
+- **Evidence**: Division discovery over the 9 HTML Acts found 8 to 29 pages for each. In the notes sample, 2 of the 8 negatives answered 404 and 6 answered with a stub.
+- **Rating**: Conditional.
+- **Status**: **Closed.** An Act whose HTML notes are published months after Royal Assent has no notes until then, and is found again by N-06.
+
+#### N-05 Change detection by content
+
+- **Where**: `fetch_notes:fetch_notes_item`, `html:article_hash`, `source:notes_marker`, `source:document_marker`.
+- **Purpose**: Know whether a note changed without trusting the headers of a response.
+- **The rule**: The hash of a note document is the hash of the bytes of its XML or PDF. For HTML notes it is the hash of the text of the `article` of each page, with whitespace folded, so that a change to the furniture of the page or a markup change that leaves the words alone does not change it. `ETag`, `Last-Modified` and `dc:modified` are not read. A note whose hash is unchanged keeps its stored files and its parsed model. A note that the site no longer serves is dropped with its files. A PDF whose marker (address, date and size in the metadata) is unchanged is not requested again unless the fetch is forced, and is requested again always if the metadata gives it neither a date nor a size.
+- **Basis**: C.
+- **Evidence**: Every HTML page of every Act, 2015 to 2026, had the same `Last-Modified` (the time of the deployment of the site), so the headers cannot say that content changed. `dc:modified` of an XML note is a processing date: for `ukpga/2005/19` it is 2018-08-28 where the PDF's date is 2008-03-03. 163 of 235 `uksiem` entries, 418 of 676 `ssien`, 133 of 346 `aspen` and 57 of 196 `niaen` carry no `Size`.
+- **Rating**: Conditional (the text of the article holds everything that is the note).
+- **Status**: **Open.** The text of an image is not in the hash, so a replaced image alone is not seen.
+
+#### N-06 Notes failures are their own, and what makes a fetch pending
+
+- **Where**: `scraper:Scraper.fetch_notes`, `fetch_notes:fetch_notes_item`.
+- **Purpose**: A fault in the notes of an item must not demote the item's legislation.
+- **The rule**: The fetch, parse and index stages of notes have their own state and lease. A fetch that fails after its retries, or an answer that cannot be used, raises the item's notes failure count and leaves the notes pending. The item's own `failures` do not change. The raw files of an item are stored only once every request has succeeded. An item is pending if its metadata lists notes that have not been fetched, or lists none and some were, or its notes were marked stale. A stale item has every file requested again, a PDF included. `--older-than DAYS` also takes the items whose notes were last fetched longer ago than that, with every file requested again and the hash deciding.
+- **Basis**: C.
+- **Evidence**: By construction; no count.
+- **Rating**: Conditional.
+- **Status**: **Closed.**
+
+#### N-07 The update poll for notes
+
+- **Where**: `scraper:Scraper._discover_note_updates`, `publication_log:concerns_notes`.
+- **Purpose**: Find the notes that changed since the last pass without a request for each item.
+- **The rule**: `discover --mode update` reads the `associated-documents` publication log from a cursor of its own, with the window of the legislation log. An entry is about notes if it is in English (or has no language) and is the XML or HTML5 of an address under `/notes` that is not `/notes/welsh`, or a PDF whose file name starts with a note code ending `em`, `en` or `pn`. The server's `format` and `republished` filters are not used: the whole stream of the content type is read, and these entries are chosen in code. The item of each such entry, whether the event is a publication or a withdrawal, is marked for a fetch, so that its metadata is fresh, and for a forced notes fetch, which finds what changed by the hash. A withdrawal is not acted on from the event: the fetch finds that the site no longer serves the note and drops it. The cursor moves only after the whole window has been read.
+- **Basis**: C.
+- **Evidence**: The log starts on 5 July 2023. When counted, it held 175 `xml` events (Northern Ireland and Scottish Acts only, an Act published two or three times in one day), 86 `html5` events (UK Acts, one for each Act, at `notes/division/1/index.htm`; the 20 of the first page were all new and none republished, and none was withdrawn) and 10,017 `pdf` events, which are of every kind of associated document. XML notes of UK Acts, Welsh notes and everything before July 2023 are not in it.
+- **Rating**: Conditional.
+- **Status**: **Open.** A note changed before July 2023, or a UK Act's XML note changed at any time, is not seen by the log. Only the `--older-than` sweep finds it, and a `republished` event on a note that was published before 2023 cannot be recovered. A note that appears months after Royal Assent (the HTML notes of the Employment Rights Act 2025 appeared on 2026-04-28) is found when its event is read, or by the sweep.
+
+#### N-08 The notes parse stage
+
+- **Where**: `parse_notes:parse_notes_item`, `parse_notes:_convert`, `parse:NOTES_PARSE_VERSION`.
+- **Purpose**: Convert the stored files offline, and again when only the join target changes.
+- **The rule**: Each note document is converted by the converter of its form with the set `known` of the URIs of the item's provisions from its parsed model (without variants). The model is stored as gzipped JSON in the raw store. A parse is of a key: the content hash of the notes (with each note's address, kind, fallback status, title and date), the hash of the item's model and `NOTES_PARSE_VERSION`. A change to any of them is a pending parse, and nothing else is. A parse never deletes the models it replaces. A PDF with no usable text is a note with `has_text` false and is not a failure. A converter error is a failure of the item's notes.
+- **Basis**: C.
+- **Evidence**: By construction; no count.
+- **Rating**: Conditional (the item is parsed before its notes).
+- **Status**: **Closed.**
+
+#### N-09 The tree of an XML note
+
+- **Where**: `xml:_Reader`, `xml:parse_xml`.
+- **Purpose**: Hold an `en.xsd` note with the structure of its units of commentary, reusing what converts CLML.
+- **The rule**: The blocks and inline runs are those of `model.clml`. A `Division` (and its `SubDivision`s), `CommentaryGroup`, `CommentaryDivision`, `CommentarySubDivision`, `CommentaryPart`, `CommentaryChapter`, `CommentarySchedule` and `Annex` are container nodes. A `CommentaryP1` is a node of kind `PROVISION`, which is a passage (N-13). A `NumberedPara` is a `PARAGRAPH` of level 1 with its `Pnumber`. A `Para` with no number is not a node: its blocks are the content of its unit. Paragraphs before the first unit of the `Body` are in a node of kind `BODY` with no title. A node's `uri` is its `IdURI`, else its `DocumentURI` in `/id/` form. The title of the note is its `dc:title` and its date the `dc:modified` (N-05). The `ENprelims` are not read, since the title and number of the item are in the item's metadata. Footnotes and resources are read as for CLML. A document that is not an `EN` is refused, and so is one with no `ExplanatoryNotes/Body`.
+- **Basis**: C.
+- **Evidence**: The 58 notes of the sample hold 4,920 passages and 11,679 numbered paragraphs. `<Note>`, a footnote-style marker (`<Note><Superior>.</Superior></Note>`) inside `Text`, `td`, `th` and `Number`, is not in the schema of the inline parser. It is reported to drift once for each document, and the content survives as a fallback run. In `ukpga/2005/19` all 293 `CommentaryP1` are inside the `Division` "Territorial Extent".
+- **Rating**: Conditional.
+- **Status**: **Open.** The tree follows the source: commentary that the source nests under an unrelated division has that division in its breadcrumb. Paragraph numbers run across the whole note, so a numbered `uri` is stable, but a unit's own address (`.../notes/division/5/3/1/1`) is positional in the source.
+
+#### N-10 Links from an XML note to provisions
+
+- **Where**: `xml:_Reader._refs`, `xml:_Reader._ref`, `xml:_repaired`.
+- **Purpose**: Join each passage to the provisions it is about from the citations the note itself makes.
+- **The rule**: Links are the `CitationSubRef` elements. Those in the title of a unit, and in the further `Title`s of a unit that covers several provisions, come first, with role `TITLE`. Those in its text follow, without repeats, with role `INLINE`. A reference `UpTo` another is a range, kept with `end`. A link is resolved only if its URI is one of `known`. One repair is made from the structure of the note: a `paragraph/N` with no schedule takes the schedule of the enclosing `CommentarySchedule` (named by the first link of its title), and a `chapter/N` with no part takes the part of the enclosing `CommentaryPart`. The repaired URI is used only if the item has it. The words of a heading are never read for a link. A passage with no link is joined to the item as a whole. The raw links are always kept, so a better repair is a payload-only index.
+- **Basis**: B for the repair, C for the rest.
+- **Premises**: Every `CitationSubRef` points into the note's own Act (Observed: all 12,357 in 57 documents).
+- **Evidence**: On the 26 notes with a local parent, title links are 97.8% exact, 0.2% repaired, 1.1% under a provision the item holds a URI for only above the one cited, and 0.9% unresolved. Inline links are 80.7% exact, 4.5% repaired, 9.8% above and 5.1% unresolved. The repair resolved 218 links across the 46 notes with a parsed item. What stays unresolved is of four kinds: sub-provisions that the item holds no URI for (these are joined by walking up, N-19), some 2006/46 links that lack `section/`, bare `paragraph/N` or `chapter/N` with no enclosing context, and provisions of an Act that this one amends, which the note attributes to itself.
+- **Rating**: Conditional.
+- **Status**: **Open.** Titles with no link are not recovered from their text. In the sample the titles of Northern Ireland Orders' memoranda are plain text (`Part II: ...`) with no link except on schedules, of which 1 of 5 resolved against the parent (it names the first schedule `schedule/n1`), and a few units have a title and no markup (11 of 828 in `ukpga/2006/46`). These were counted on the source documents, not on the output of the converter.
+
+#### N-11 A note in Welsh is refused
+
+- **Where**: `xml:_welsh`, `fetch_notes:_find`.
+- **Purpose**: Keep to the English text, and never merge two notes that share an identity.
+- **The rule**: The English route never returns Welsh. The Welsh variant is at `notes/welsh/data.xml` and has the `IdURI` of the English note, so a note is never keyed by its `IdURI` alone. The route is never requested, and a note whose `xml:lang` or `dc:language` is `cy` is refused. Welsh and bilingual PDFs are N-01.
+- **Basis**: C.
+- **Evidence**: For `anaw/2019/1` the Welsh variant is 200, `xml:lang="cy"`, with the same `IdURI` as the English. `?language=cy` is ignored.
+- **Rating**: Sound.
+- **Status**: **Closed.**
+
+#### N-12 The tree of an HTML note
+
+- **Where**: `html:_Converter`, `html:parse_html`, `html:division_urls`.
+- **Purpose**: Read the static pages of the notes of a recent Act, which carry no ids and no links to provisions.
+- **The rule**: Only the first `article` of a page is read. The page is parsed with a parser that loads nothing, and a link is kept as text and never followed. The `h2` of class `title` is the division (a `DIVISION` node with the address `<note>/division/<k>`). An `h2` or `h3` that names a Part, Chapter or Schedule is a container of that kind (a Chapter in its Part, a Part of a Schedule in the Schedule), and any other `h2` or `h3` is a cross-heading. An `h4`, and an `h2` or `h3` that names a section or a schedule paragraph, is a unit of commentary (a `PROVISION`, a passage). An `ol` is numbered paragraphs from its `start`, which can carry a full stop, and numbers run on from one `ol` to the next. A number typed in a `p` or in `span.number` is read too. A footnote reference is a reference to the page's `div.footnotes`. An `h5` and any heading that begins `New` name provisions inserted into another enactment: they are kept as a bold line of the commentary and never joined. An `img` that is not the site's new-window icon is an image resource.
+- **Basis**: B.
+- **Evidence**: 9 Acts, 435 passages, 1,995 numbered paragraphs. 41 `h5` or `New` headings never produce a link. Divisions per Act: 8 to 29.
+- **Rating**: Conditional.
+- **Status**: **Open.** A division that is one scanned page image (as in `ukpga/2016/4` Annex A) is kept as an image node with no text, and is reported. In-text references to provisions are plain text in the pages, and are not read. The address of a headed unit is positional, so is that of any unit with no number, and the key of a passage under them changes if headings before it are added or removed. The oldest page style (`ukpga/2015/18`) differs from the others and is read through the same rules with drift.
+
+#### N-13 Passages and their keys
+
+- **Where**: `passages:passages`, `passages:_passages`, `passages:_unique`.
+- **Purpose**: Choose the unit that is searched and embedded as one record, and give it a key that `Note.refs` uses.
+- **The rule**: A node of kind `PROVISION` is a passage. A container with text of its own and no units below it is one. A container with text before or between its units has that text as a passage of its own. Numbered paragraphs are not passages, and stay in the one that holds them. A passage is a unit of commentary in XML, a group under one heading in HTML and a section in a PDF. The key is the `uri` of the node when it has one. A node with no `uri` is keyed `<key of the node above>#<n>`, n counted from 1 among its siblings. A key that repeats gets `~2`, `~3` and so on. The breadcrumb is the headings from the top of the note, each as `number: title`.
+- **Basis**: C.
+- **Evidence**: See N-09, N-12 and N-15 for counts by form.
+- **Rating**: Conditional (a unit of commentary is what a reader looks up).
+- **Status**: **Open.** A numbered key stays when the note is republished with other passages around it, and a positional key does not.
+
+#### N-14 Joining an HTML note to provisions by heading
+
+- **Where**: `html:heading_refs`, `html:HeadingContext`, `html:_Converter._enclosing_refs`.
+- **Purpose**: Join a passage to the provisions its heading names, though the pages carry no links.
+- **The rule**: The heading, as a whole, must be a label of one of these shapes, then a colon or a spaced dash and a title, or nothing: `Section N`, `Sections N to M`, `Sections N-M`, `Sections N, M and K`, `Section N and Schedule M`, `Schedule N`, `Part N`, `Chapter N`, `Paragraph N`, `Paragraphs N to M`. A number is digits with up to three capital letters. Each group is a link of kind `HEADING`, to `section/N`, `schedule/N`, `part/N`, `part/P/chapter/N`, `schedule/S/part/N` inside a Schedule or `schedule/S/paragraph/N`. The Part and Schedule come from the headings before it, and the context is reset by each division, by a section heading and by a Part of the Act. A `Paragraph` heading with no Schedule in its context, or whose provision the item does not have, joins the item as a whole. Any other heading (no number, a Roman numeral, `Clause`, `Article`, `Regulation`, an amended Act's name) takes the links of the nearest open Part, Chapter or Schedule heading that joined, with that heading as `raw`, and joins the item as a whole if there is none. Every passage under a heading takes its links. A link resolves only if its URI is one of `known`.
+- **Basis**: D.
+- **Evidence**: Over the 9 Acts, 398 joined headings all resolved to a provision of the item. 308 of 308 section headings had a title that matched the Act's section title (difflib ratio at least 0.6). Section headings covered 189 of the 199 sections of the Acts whose commentary was fully fetched. 51 topic passages took the link of a Part or Schedule heading, and 31 stayed on the item: 18 under a division heading, 6 with no heading above, and 7 under `Paragraph 28B` to `28H`, provisions inserted into another Act.
+- **Rating**: Conditional (the commentary is written in the numbering of the Act).
+- **Status**: **Open.** Final provisions that sit under a topic heading are not joined by their own number. Bill clause numbers survive in the prose and in the annex of the progress of the Bill, and are not read. Schedule paragraphs named only in prose are not joined.
+
+#### N-15 Reading the text layer of a PDF note
+
+- **Where**: `pdf:parse_pdf`, `pdf:_decode_glyphs`, `pdf:_strip_furniture`, `pdf:_contents_pages`, `pdf:_find_headings`.
+- **Purpose**: Read memoranda, executive and policy notes and the PDF of an Act's notes, whose paragraphs are numbered `4.1` or `18.` and grouped by a heading, not by provisions.
+- **The rule**: The first `PROBE_PAGES` pages decide, as `route:choose_route` does under `ALL_SCANNED` (F-01): one that includes a scan is not read, whatever recognition layer the scan carries, and one with fewer than `MIN_CHARS` characters has no text layer. Either is a note of form `PDF_RAW` that holds the hash and no text. The check against the item's title is left out. A scanned page after the probe pages, and a page with no text, are left out with a warning. Segments are put in order from the left, which brings a hanging number (`4.1`) back to its text. Page numbers and running headers are removed by their repetition (F-05). Rotated cover pages and the pages of a table of contents are dropped. The `(cid:N)` references of a font with no character map are decoded for six codes that mean a space, an underscore or a bullet, and others are left as they are. Rows become paragraphs that start at a number that continues the numbering, list items, tables and footnotes. A heading is a short block that has no final stop and has a signal: it is larger or smaller than the text, in capitals, centred, numbered `1.` or in title case, and set off by space. A heading with no heading below it is a section (a passage). A numbered paragraph holds the blocks that follow it. A PDF with no heading is one section, or sections of 5 pages if it is long.
+- **Basis**: D.
+- **Evidence**: Of 172 sample PDFs, 167 were text and 5 raw: 4 EU correction slips and `nisrod_20260204`, all scans with a recognition layer. All 141 in-scope notes were clean. The decoding of `(cid:N)` took the `asc` notes from 0 or 1 recognised numbered paragraphs to 309, 407 and 106.
+- **Rating**: Conditional (a heading is told by its style and a short title).
+- **Status**: **Open.** Pages after the probe pages that are images, such as annexes of a policy note, are lost and counted in a warning. A glyph that is not in the short list stays in the text.
+
+#### N-16 Joining a PDF note
+
+- **Where**: `pdf:_refs`, `pdf:_heading_refs`.
+- **Purpose**: Join the notes of instruments to the item, and the PDF of an Act's notes to its sections.
+- **The rule**: A passage of a memorandum, executive note or policy note is joined to the item as a whole. The PDF of an Act's notes is used only when the Act has no XML or HTML note (N-02), and is joined by its headings (`join_headings`): `Section 5: Title`, `Sections 5 to 7`, `Section 5 and Schedule 2`, `Part 1 of Schedule 4`, `Part 2`, `Chapter 1` or `Schedule 3` give a link of kind `HEADING`, resolved if the item has the provision. Any other passage is joined to the item.
+- **Basis**: D.
+- **Evidence**: Heading links resolved for 281 of 281, 865 of 865, 231 of 231 and 49 of 49 headings on four Acts, and for 327 of 335, 172 of 198 and 377 of 398 on three. A memorandum or policy note describes the instrument as a whole: in 14 sampled memoranda and notes, explicit references that resolved to the instrument's own provisions were found in two long memoranda only.
+- **Rating**: Conditional.
+- **Status**: **Open.** The causes of the unresolved headings of the three Acts were not classified. The part-of-Act context is kept only for a `Chapter` heading after a `Part`. A passage of a statutory instrument's memorandum is never joined to a regulation.
+
+#### N-17 The records of the notes index
+
+- **Where**: `build_notes:build_note_records`, `build_notes:_joins`.
+- **Purpose**: Make a note record and its passage records in the terms of the provision records, so that the notes of a provision are found by a filter.
+- **The rule**: A note has a `note` record (kind `note`: title, kind, form, the hashes of its parsed model and raw files, their addresses) and, if it has text, a `passage` record for each chunk of each passage (`chunking` cuts one that is over the limit). A note with no text has the note record only. The text of a passage is the breadcrumb (item title, kind of note, headings above), its heading and its text. The `refs_title` and `refs_inline` keys are the URIs of the roots of the records that its heading names and its text cites, and `refs_container` holds the containers that its heading names. A container that its text cites is in `refs_inline`. `join` is the strongest of `explicit`, `heading` and `item` among the links that found a provision. A link to the item as a whole is not a key. A range is every record between its two ends. A cited URI the item has no provision for is in `ref_unresolved`. The keys are computed against the stored note and the item's parsed model, and are not in the text, so a change to either moves the payload and embeds nothing.
+- **Basis**: C.
+- **Evidence**: By construction; `index.md` has the fields.
+- **Rating**: Conditional.
+- **Status**: **Closed.**
+
+#### N-18 Rooting: provisions that no record holds
+
+- **Where**: `rooting:Rooting`, `rooting:Rooting.locate`.
+- **Purpose**: A note cites provisions that are not the root of a record (a subsection, a paragraph of a subsection). Join them to the record that holds them.
+- **The rule**: A `Rooting` is made by the walk that makes the provision records. `owner` maps every provision in a record to the record's root, so `section/5/2/a` maps to the record rooted at `section/5`. `containers` holds the parts, chapters and schedules that are in the `ancestors` of records. A cited URI that the item does not hold is tried again without its last segment, until one is held or the address leaves the item, so `section/5/2/a/ii` joins to the nearest provision that has a URI.
+- **Basis**: C.
+- **Evidence**: See N-10: on the local sample 1.1% of title links and 9.8% of inline links are of a sub-provision whose own URI the item does not hold, and are joined by the walk.
+- **Rating**: Conditional (a provision belongs to the record of its nearest ancestor that has a URI).
+- **Status**: **Open.** The walk can join a link to a provision that is not the one cited, which is why the raw URI is kept in the note. A range whose end is not after its start joins only to its two ends.

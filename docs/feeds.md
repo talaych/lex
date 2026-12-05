@@ -25,7 +25,7 @@ What the listings show about types, from `/all/data.feed`, the per-type feeds an
 ### Publication log
 `/update/data.feed` records every publication, republication and withdrawal of a resource on the site, which is what Lex's update scraper reads. It can be filtered by date, content type, document type, year, number, format, language and more.
 
-An entry names the exact resource published (including which version, e.g. a revised point in time), its format, and whether it is new or a republication. Content types are `legislation`, `associated-documents`, `changes` and `draft`. Pages hold 20 entries.
+An entry names the exact resource published (including which version, e.g. a revised point in time), its format, and whether it is new or a republication. Content types are `legislation`, `associated-documents`, `changes` and `draft`. Pages hold 20 entries. The `associated-documents` part, which Lex reads for explanatory notes, is described under Related documents.
 
 Known quirk: the `next` link on the first page is malformed. Page numbers should be built rather than followed.
 
@@ -52,13 +52,36 @@ Associated documents are separate from the legislation's own XML. Kinds include:
 * UK Impact Assessments (`ukia`), which are items in their own right and can be attached to more than one piece of legislation.
 * Scottish policy notes and impact assessments, correction slips, tables of origins, and miscellaneous 'other documents'.
 
-Formats differ by kind:
-* Explanatory notes for Acts are available as XML (UK Acts to about 2015, and NI and Scottish Acts), as HTML pages (UK Acts from about 2016), and as PDF. In the XML form, each paragraph cites the provisions it explains, so notes can be tied to sections. The HTML form has only section headings.
-* Explanatory memoranda and impact assessments are PDF only.
+A legislation item's metadata lists its associated documents (`ukm:Notes`, `ukm:ImpactAssessments`, `ukm:CorrectionSlips`), so these links come with the item's own metadata. `/ukia/data.feed` lists impact assessments with their parents.
 
-A legislation item's metadata lists its associated documents (`ukm:Notes`, `ukm:ImpactAssessments`, `ukm:CorrectionSlips`), so these links come with the item's own metadata. `/ukia/data.feed` lists impact assessments with their parents. The publication log only starts on 5 July 2023, so it is useful for updates but cannot list associated documents that already exist.
+Formats differ by kind. Impact assessments, correction slips and most other documents are PDFs (a few are videos). Explanatory notes take three forms, described next.
 
-A `/notes/data.xml` request often returns a successful response containing only metadata, so check for content rather than the status code.
+#### Explanatory notes
+The notes of an item can be XML (`en.xsd`), static HTML or PDF, and the metadata does not say which. Every announced note has the same `ukm:Notes` entry, and `ukm:Notes/ukm:Alternatives` lists its PDF (see `clml.md`).
+
+* **XML**: UK Acts from 1999 to about mid-2015, and the Acts of the Scottish, Welsh and Northern Ireland legislatures to date (the log shows XML notes of 2026 Acts), and Northern Ireland Orders in Council 2002 to 2009 (explanatory memoranda). In probes of UK Acts, those of 1995 to 1998 had no notes route, and 29 of 32 of 1999 to 2014 were XML. Each paragraph of an XML note cites the provisions it explains.
+* **HTML**: UK Acts from about 2016: every Act of 2016 or later that had a notes route was HTML, and none had XML. The boundary in 2015 is mixed: Acts 1 to 30 (before the dissolution) are XML except 18 and 19, which are HTML, and Acts 32 onward are HTML. The pages have headings and no links to provisions. No HTML notes were found for a type other than `ukpga`, though not every type was probed.
+* **PDF**: the only form of the explanatory memoranda of UK statutory instruments (`uksiem`, also on `nisi`) and Northern Ireland ones (`nisrem`), and of the Scottish executive notes (`ssien`, 2005 to 2011) and policy notes (`ssipn`, from 2013, with `ssirpn` for a revised one). An item can have more than one (`_001`; "Revised ... Explanatory Memorandum"). The PDFs of Acts' notes (`ukpgaen`, `aspen`, `niaen`, `anawen`, `ascen`, `mwaen`, from 2005 for UK Acts) repeat the XML or HTML notes. Welsh Acts and Measures list an `_en` and a bilingual `_mi` PDF. Welsh statutory instruments list no memorandum. Most are typeset with a text layer. In a sample of 172 PDFs of notes and neighbouring documents, 5 were scans with a recognition layer: 4 EU correction slips and one other document (`nisrod_20260204`).
+* **None**: the Finance and Appropriation Acts and some others have no notes at all, and an announced note can be only a PDF (`ukpga/2022/42`).
+
+Routes, for an item `/{type}/{year}/{number}`:
+* `/notes/data.xml` is the whole XML note, English, in one request (the largest seen is 1.9 MB). There are also `/notes/contents/data.xml`, `/notes/division/{d}/data.xml` and, for one section, `/section/{s}/notes/data.xml`.
+* `/notes/division/{k}/index.htm` is one page of an HTML note. `/notes/contents` redirects to division 1. The left-hand table of contents of every page links to every division as `../{k}/index.htm`, so division 1 lists them all. Divisions are a flat sequence (8 to 29 in 9 Acts), and one past the end is a 404. There is no single-document route (`data.htm` and `data.pdf` are 404) and no per-section one.
+* A PDF is named by the item's metadata, not by a pattern that holds in general (`/pdfs/ukpgaen_{year}{number:04}_en.pdf`, `/pdfs/uksiem_{year}{number:04}_en.pdf`).
+
+The status of a request does not say whether there is a note. `/notes/data.xml` of an item whose notes are only a PDF answers 200 with an `EN` that holds only metadata (2 to 4 KB), a stub, and so do `/memorandum/data.xml` of an instrument and the section route of an HTML note. `/notes/data.xml` of an item with HTML notes, or with none, is a 404. Check for `ExplanatoryNotes/Body`, not the status. The `DocumentURI` of the `Note` in the item's metadata predicts it (see `clml.md`).
+
+The Welsh XML note is at `/notes/welsh/data.xml`. It has the same `IdURI` as the English one, and `?language=cy` is ignored, so a note is not identified by `IdURI` alone.
+
+The headers of a note say nothing of its content. `Last-Modified` and `ETag` of the HTML pages are the time of the site's deployment (every page of every Act, 2015 to 2026, showed one time). `dc:modified` of an XML note is a processing date, not the date of the PDF. The `Date` in the `meta` of an HTML page is its publication date, which can be months after Royal Assent (the PDF is available at Royal Assent). The text is what changes, so change is detected by a hash of the content.
+
+#### Publication log of associated documents
+`/update/associated-documents/data.feed` is the part of the publication log for associated documents. It starts on 5 July 2023 (its earliest entry is an explanatory memorandum of `uksi/2023/751`), so it is for updates: it cannot list the documents that already existed, and an event before that date is not recoverable, including whether a note was republished. It takes filters, among them `event`, `format` (`xml`, `pdf` or `html5`) and `republished`, and Lex reads the whole stream and chooses the note events itself. An entry's `Item_Published` is the resource, and `dc:identifier` is its item. Counts of events, not of documents, when last made: 10,278 published (10,017 PDF, 175 XML, 86 HTML5) and 322 withdrawn.
+
+What it carries for notes:
+* `xml`: the notes of Scottish and Northern Ireland Acts (`.../notes/data.xml`), often published two or three times in a day. It does not carry the XML notes of UK Acts or Welsh ones.
+* `html5`: the notes of UK Acts, one event for each Act, at `.../notes/division/1/index.htm`. In the first page of 20, all were new, none was republished, and there was no withdrawal of HTML notes.
+* `pdf`: explanatory memoranda and policy notes of instruments, with the PDFs of every other kind of associated document. An impact assessment has two entries, one for each side of its association.
 
 ### Other formats and responses
 Legislation is available as CLML XML (`data.xml`), Akoma Ntoso (`data.akn`), HTML (`data.htm`, `data.xht`, `data.html`), RDF and PDF. Redirects are normal, e.g. `ukpga/1931/4` redirects to `ukpga/Geo5/22-23/4`, so the canonical identity comes from the final URL.
