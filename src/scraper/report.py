@@ -50,6 +50,9 @@ class RunReport(BaseModel):
     marked: int = 0  # items that discovery marked as needing a fetch
     provisions_to_embed: int = 0  # the sum of `Delta.to_embed` over the run's changes
     parsed_from_pdf: int = 0  # items parsed with a PDF as their source
+    indexed: int = 0  # items the index stage wrote
+    records_embedded: int = 0  # records the index stage wrote with new text
+    tokens_embedded: int = 0  # the tokens of those records' texts
     unknown_types: list[str] = Field(default_factory=list)  # listed types not in the registry
 
     def summary(self) -> str:
@@ -57,8 +60,9 @@ class RunReport(BaseModel):
 
         Returns:
             The counts by kind of change (`nothing done` if there are none), then the items
-            marked, the provisions to embed, the items parsed from a PDF and the types not in the
-            registry, separated by semicolons.
+            marked, the provisions to embed, the items parsed from a PDF, the items indexed with
+            the records and tokens embedded, and the types not in the registry, separated by
+            semicolons.
         """
         counts = ", ".join(f"{kind.value} {n}" for kind, n in sorted(self.counts.items()))
         parts = [counts or "nothing done"]
@@ -68,6 +72,13 @@ class RunReport(BaseModel):
             parts.append(f"{self.provisions_to_embed} provisions to embed")
         if self.parsed_from_pdf:
             parts.append(f"{self.parsed_from_pdf} parsed from a PDF")
+        if self.indexed:
+            parts.append(
+                f"{self.indexed} indexed ({self.records_embedded} records, "
+                f"{self.tokens_embedded} tokens embedded)"
+            )
+        elif self.records_embedded:
+            parts.append(f"{self.records_embedded} records, {self.tokens_embedded} tokens to embed")
         if self.unknown_types:
             parts.append(f"types not in the registry: {', '.join(self.unknown_types)}")
         return "; ".join(parts)

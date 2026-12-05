@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
+from index.writer import Index, Plan
 from model.identity import LegislationId
 from model.legislation import SourceKind
 from scraper.config import Mode, Scope, Settings
@@ -33,9 +34,9 @@ from scraper.feeds.publication_log import Event, iter_publication_log
 from scraper.feeds.snapshot import Snapshot, take_snapshot
 from scraper.fetch import Outcome, fetch_item
 from scraper.http import Fetcher
-from scraper.parse import PARSE_VERSION, parse_item
+from scraper.parse import PARSE_VERSION, load_model, parse_item
 from scraper.report import ChangeKind, ItemChange, RunReport
-from scraper.store.state import ItemRecord, State
+from scraper.store.state import IndexedRecord, ItemRecord, State
 from utils.blobs import RawStore
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,9 @@ class _RunContext:
         self._counts: Counter[ChangeKind] = Counter()
         self._to_embed = 0
         self._from_pdf = 0
+        self._indexed = 0
+        self._records_embedded = 0
+        self._tokens_embedded = 0
 
     def record(self, change: ItemChange) -> None:
         """Counts a change and stores it, unless the item was unchanged."""
@@ -73,6 +77,13 @@ class _RunContext:
         if change.kind is not ChangeKind.UNCHANGED:
             self._state.record_change(self.id, change)
 
+    def record_indexed(self, *, items: int, records: int, tokens: int) -> None:
+        """Counts items that the index stage has written, or planned in a dry run."""
+        with self._lock:
+            self._indexed += items
+            self._records_embedded += records
+            self._tokens_embedded += tokens
+
     def report(self) -> RunReport:
         """Returns what the run has done so far."""
         with self._lock:
@@ -82,6 +93,9 @@ class _RunContext:
                 marked=self.marked,
                 provisions_to_embed=self._to_embed,
                 parsed_from_pdf=self._from_pdf,
+                indexed=self._indexed,
+                records_embedded=self._records_embedded,
+                tokens_embedded=self._tokens_embedded,
                 unknown_types=self.unknown_types,
             )
 
@@ -99,6 +113,8 @@ class Scraper:
         state: The state database.
         raw: The raw store.
         fetcher: The HTTP client.
+        index: The index that the index stage writes to. Without one the stage cannot run, and
+            `run` leaves it out.
     """
 
     def __init__(
@@ -107,11 +123,13 @@ class Scraper:
         state: State,
         raw: RawStore,
         fetcher: Fetcher,
+        index: Index | None = None,
     ) -> None:
         self._settings = settings
         self._state = state
         self._raw = raw
         self._fetcher = fetcher
+        self._index = index
         self._active: _RunContext | None = None  # the run in progress, which a stage joins
 
     def discover(self, scope: Scope, mode: Mode) -> RunReport:
@@ -214,31 +232,95 @@ class Scraper:
             )
         return run.report()
 
-    def index(self, scope: Scope, *, limit: int | None = None) -> RunReport:
+    def index(self, scope: Scope, *, limit: int | None = None, dry_run: bool = False) -> RunReport:
         """Brings the index up to date with what has been parsed.
 
-        Each pending item's parsed model is read from the raw store, compared with the
-        fingerprint that the target last indexed, and handed to the index package, which embeds
-        what needs it. That package is not yet part of the scraper.
+        An item is pending if the index's collection has no record of it with the current
+        fingerprint and spec. Each batch of pending items is read from the raw store and compared
+        with what the collection holds, and then the texts that need embedding are embedded
+        together across the batch, so that the embedding requests are full however small the
+        items are. Each item that is written is recorded in the state; one that fails is recorded
+        as failed and left pending.
 
         Args:
             scope: Only items in scope.
             limit: The most items to index, or None for all that are pending.
+            dry_run: Whether to compare only. Nothing is embedded, written or recorded, and the
+                report counts the records and tokens that would be embedded.
 
         Returns:
             The report.
 
         Raises:
-            NotImplementedError: Always, until the index package exists.
+            ValueError: If the scraper was made without an index.
         """
-        raise NotImplementedError("the index package is not yet part of the scraper")
+        index = self._index
+        if index is None:
+            raise ValueError("there is no index to write to")
+        target, spec = index.collection, index.spec.id
+        with self._run(None, scope) as run:
+
+            def prepare(record: ItemRecord) -> Plan | None:
+                try:
+                    token = record.fingerprint.digest if record.fingerprint else None
+                    return index.plan(load_model(self._raw, record), token, record.model_hash)
+                except Exception as error:
+                    self._fail(run, record, "index", error)
+                    return None
+
+            def handle(batch: list[ItemRecord], pool: ThreadPoolExecutor) -> list[bool]:
+                plans = list(pool.map(prepare, batch))
+                ready = [(r, p) for r, p in zip(batch, plans, strict=True) if p is not None]
+                if dry_run:
+                    for _, plan in ready:
+                        run.record_indexed(items=0, records=len(plan.embed), tokens=plan.tokens)
+                    return [False] * len(batch)  # stay claimed until the pass ends
+                results = dict(
+                    zip(
+                        (r.id for r, _ in ready),
+                        index.apply_plans([p for _, p in ready]),
+                        strict=True,
+                    )
+                )
+                flags = []
+                for record, plan in zip(batch, plans, strict=True):
+                    result = results.get(record.id)
+                    if result is None:
+                        flags.append(False)  # its failure was recorded by `prepare`
+                    elif isinstance(result, Exception):
+                        self._fail(run, record, "index", result)
+                        flags.append(False)
+                    else:
+                        assert record.fingerprint is not None
+                        self._state.record_indexed(
+                            IndexedRecord(
+                                id=record.id,
+                                target=target,
+                                fingerprint=record.fingerprint,
+                                model_hash=record.model_hash,
+                                spec=spec,
+                                indexed_at=_now(),
+                            )
+                        )
+                        run.record_indexed(items=1, records=result.embedded, tokens=result.tokens)
+                        flags.append(True)
+                return flags
+
+            self._loop(
+                "index",
+                run,
+                lambda n: self._state.claim_index(target, spec, scope, n),
+                handle,
+                limit,
+            )
+        return run.report()
 
     def run(self, scope: Scope, mode: Mode, *, limit: int | None = None) -> RunReport:
         """Runs discovery, then takes each item through fetch and parse in turn.
 
         Each worker fetches an item and parses it at once, so there is no wait between the stages.
-        Items that were fetched earlier and are waiting for a parse are then parsed. The index
-        stage is not part of the run until the index package exists.
+        Items that were fetched earlier and are waiting for a parse are then parsed. If the
+        scraper has an index, the items that are pending there are then indexed.
 
         Args:
             scope: The items to cover.
@@ -252,6 +334,8 @@ class Scraper:
             self.discover(scope, mode)
             self.fetch(scope, limit=limit, parse=True)
             self.parse(scope)
+            if self._index is not None:
+                self.index(scope)
         return run.report()
 
     @contextmanager
@@ -378,6 +462,13 @@ class Scraper:
 
     # Workers.
 
+    def _fail(self, run: _RunContext, record: ItemRecord, stage: str, error: Exception) -> None:
+        """Logs a failure of a stage on an item, and records it in the state and the run."""
+        log.error("%s of %s failed: %s", stage, record.id.path, error, exc_info=error)
+        note = f"{type(error).__name__}: {error}"
+        self._state.record_failure(record.id, note)
+        run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=note))
+
     def _drain(
         self,
         stage: str,
@@ -386,7 +477,7 @@ class Scraper:
         work: Callable[[ItemRecord], bool | None],
         limit: int | None,
     ) -> None:
-        """Claims batches of items and works on them until none are pending or `limit` is met.
+        """Claims batches of items and works on each item in the pool until none are pending.
 
         `work` returns False for an item that failed and is to stay pending. An item that fails,
         by that return or by raising, keeps its claim until the pass ends, which stops the pass
@@ -397,12 +488,32 @@ class Scraper:
             try:
                 return work(record) is not False
             except Exception as error:
-                log.exception("%s of %s failed", stage, record.id.path)
-                note = f"{type(error).__name__}: {error}"
-                self._state.record_failure(record.id, note)
-                run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=note))
+                self._fail(run, record, stage, error)
                 return False
 
+        self._loop(
+            stage,
+            run,
+            claim,
+            lambda batch, pool: list(pool.map(guarded, batch)),
+            limit,
+        )
+
+    def _loop(
+        self,
+        stage: str,
+        run: _RunContext,
+        claim: Callable[[int], list[ItemRecord]],
+        handle: Callable[[list[ItemRecord], ThreadPoolExecutor], list[bool]],
+        limit: int | None,
+    ) -> None:
+        """Claims batches of items and hands each to `handle` until none are pending.
+
+        `handle` returns a flag for each item of the batch, False for an item that is to stay
+        pending. Such an item keeps its claim until the pass ends, which stops the pass from
+        claiming it again, and `handle` records why it failed. The pass ends when nothing is
+        left to claim or `limit` items have been claimed.
+        """
         workers = self._settings.workers
         started = time.monotonic()
         done = 0
@@ -415,7 +526,7 @@ class Scraper:
                     if not batch:
                         break
                     finished = []
-                    for record, ok in zip(batch, pool.map(guarded, batch), strict=True):
+                    for record, ok in zip(batch, handle(batch, pool), strict=True):
                         (finished if ok else held).append(record.id)
                     self._state.release(finished)
                     done += len(batch)

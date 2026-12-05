@@ -20,7 +20,8 @@ pending and nothing else to repair.
 
 What an index target holds of an item is one row per item and target (`IndexedRecord`), not
 columns of the item, because there is one collection per embedding spec and a new one is filled
-while the old one serves.
+while the old one serves. The row holds the fingerprint and the parsed model's hash that the target
+was written for, and an item is pending for the target until both match the item's.
 
 Other tables hold aliases (an id that redirects to another), discovery cursors, the snapshot of
 types, runs and the changes of each run.
@@ -108,6 +109,7 @@ class IndexedRecord(BaseModel):
     id: LegislationId
     target: str  # the collection
     fingerprint: Fingerprint  # of the item as it was indexed
+    model_hash: str | None = None  # of the parsed model that the document record points to
     spec: str  # the embedding spec id, or empty if embedding was off
     indexed_at: dt.datetime
 
@@ -119,6 +121,16 @@ _COPIED_FIELDS = tuple(
     name for name in ItemRecord.model_fields if name not in ("id", "fingerprint")
 )
 
+
+# The condition that makes an item pending for the index stage: it has a parsed model and the
+# target has no record of it with the same spec and fingerprint. Its placeholders are the target
+# and the spec.
+_INDEX_PENDING = (
+    "model_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM indexed x"
+    " WHERE x.path = item.path AND x.target = %s AND x.spec = %s"
+    " AND x.digest IS NOT DISTINCT FROM item.fingerprint_digest"
+    " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
+)
 
 # `State.note_listing`: creates the items, and marks existing ones as needing a fetch, taking the
 # entry's listing fields; `coalesce` keeps the stored year when the entry gives none.
@@ -338,15 +350,26 @@ class State:
             The claimed records, those that have failed least first and then the least
             recently parsed.
         """
-        return self._claim(
-            "model_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM indexed x"
-            " WHERE x.path = item.path AND x.target = %s AND x.spec = %s"
-            " AND x.digest IS NOT DISTINCT FROM item.fingerprint_digest)",
-            [target, spec],
-            "parsed_at",
-            scope,
-            limit,
-        )
+        return self._claim(_INDEX_PENDING, [target, spec], "parsed_at", scope, limit)
+
+    def count_index_pending(self, target: str, spec: str, scope: Scope) -> int:
+        """Counts the parsed items that a target does not yet hold as they are now.
+
+        Args:
+            target: The collection.
+            spec: The current embedding spec id.
+            scope: Only items in scope.
+
+        Returns:
+            The number of items `claim_index` would claim, whether or not they are leased.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                f"SELECT count(*) AS n FROM item WHERE {_INDEX_PENDING} AND {in_scope}",
+                [target, spec, *scope_params],
+            ).fetchone()
+        return row["n"]
 
     def get_indexed(self, id: LegislationId, target: str) -> IndexedRecord | None:
         """Reads what a target holds of an item.
@@ -360,7 +383,8 @@ class State:
         """
         with self._pool.connection() as conn:
             row = conn.execute(
-                "SELECT i.type, i.year, i.number, x.target, x.fingerprint, x.spec, x.indexed_at"
+                "SELECT i.type, i.year, i.number, x.target, x.fingerprint, x.model_hash, x.spec,"
+                " x.indexed_at"
                 " FROM indexed x JOIN item i USING (path) WHERE x.path = %s AND x.target = %s",
                 (id.path, target),
             ).fetchone()
@@ -370,6 +394,7 @@ class State:
             id=LegislationId(type=row["type"], year=row["year"], number=row["number"]),
             target=row["target"],
             fingerprint=Fingerprint.loads(row["fingerprint"]),
+            model_hash=row["model_hash"],
             spec=row["spec"],
             indexed_at=row["indexed_at"],
         )
@@ -464,16 +489,17 @@ class State:
         """
         with self._pool.connection() as conn:
             conn.execute(
-                "INSERT INTO indexed (path, target, fingerprint, digest, spec, indexed_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s)"
+                "INSERT INTO indexed (path, target, fingerprint, digest, model_hash, spec,"
+                " indexed_at) VALUES (%s, %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (path, target) DO UPDATE SET fingerprint = EXCLUDED.fingerprint,"
-                " digest = EXCLUDED.digest, spec = EXCLUDED.spec,"
-                " indexed_at = EXCLUDED.indexed_at",
+                " digest = EXCLUDED.digest, model_hash = EXCLUDED.model_hash,"
+                " spec = EXCLUDED.spec, indexed_at = EXCLUDED.indexed_at",
                 (
                     indexed.id.path,
                     indexed.target,
                     indexed.fingerprint.dumps(),
                     indexed.fingerprint.digest,
+                    indexed.model_hash,
                     indexed.spec,
                     indexed.indexed_at,
                 ),
@@ -611,12 +637,16 @@ class State:
         with self._pool.connection() as conn:
             conn.execute(
                 "UPDATE run SET finished_at = now(), counts = %s::jsonb,"
-                " provisions_to_embed = %s, parsed_from_pdf = %s, unknown_types = %s WHERE id = %s",
+                " provisions_to_embed = %s, parsed_from_pdf = %s, unknown_types = %s,"
+                " indexed = %s, records_embedded = %s, tokens_embedded = %s WHERE id = %s",
                 (
                     json.dumps(counts),
                     report.provisions_to_embed,
                     report.parsed_from_pdf,
                     report.unknown_types,
+                    report.indexed,
+                    report.records_embedded,
+                    report.tokens_embedded,
                     report.run_id,
                 ),
             )

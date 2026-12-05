@@ -130,6 +130,12 @@ class Settings(BaseModel):
     update_lookback_days: int = 7  # the floor under the publication-log cursor
     database_dsn: str  # the Postgres connection string
     raw_store: str  # a directory, or an `az://account/container` address
+    # The index stage writes to this Qdrant server, to the alias `index_name`. Dense vectors need
+    # `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` in the environment.
+    qdrant_url: str = "http://localhost:6340"
+    qdrant_api_key: str | None = None
+    index_name: str = "lex_provisions"
+    embedding_cache: str | None = None  # a directory that keeps embedded vectors by text hash
 
     @classmethod
     def from_env(cls) -> Settings:

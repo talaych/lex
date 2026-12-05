@@ -1,7 +1,8 @@
 """Maintainer-facing scraper that copies legislation.gov.uk and builds the index from it.
 
 The package is for those who maintain the index and is not part of the user-facing API. It
-depends on `model` and `utils`, and `api` never imports it.
+depends on `model`, `index` and `utils`, and `api` never imports it. It does not know how the index is
+stored: it hands parsed models to `index.Index`.
 
 Work flows through four stages. Bulk scraping and update scraping differ only in the first; the
 rest is shared:
@@ -9,7 +10,8 @@ rest is shared:
     discover   find the items to process and what is known about them from the feeds
     fetch      download each item's raw source (CLML, or its PDF if it has no CLML text)
     parse      convert the raw source into the model and compare it with what was parsed before
-    index      apply the differences to the search index, embedding what needs it
+    index      write the items whose parsed model the index does not hold as it is now, embedding
+               the texts that need it, in batches across items
 
 Each stage reads and writes durable state, so a stage can run on its own, be interrupted and
 resumed, and be repeated without effect. `Scraper.run` discovers first; then each worker thread
@@ -41,6 +43,4 @@ serialise differently from one request to the next.
     store/             the state database (the raw store is `utils.blobs`)
     scraper.py         `Scraper`, which runs the stages
     cli.py             the command line
-
-`Scraper.index` raises `NotImplementedError` until the index package exists.
 """

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 from model.clml import Parser
 from model.fingerprint import Fingerprint, diff, fingerprint
-from model.legislation import Source, SourceKind
+from model.legislation import Legislation, Source, SourceKind
 from scraper.http import SITE
 from scraper.report import ChangeKind, ItemChange
 from scraper.store.state import ItemRecord
@@ -94,6 +94,25 @@ def parse_item(store: RawStore, record: ItemRecord) -> ParseResult:
         change=_classify(record, new, parsed_source),
         superseded=record.model_hash if record.model_hash != model_hash else None,
     )
+
+
+def load_model(store: RawStore, record: ItemRecord) -> Legislation:
+    """Reads the parsed model that an item's last parse stored.
+
+    Args:
+        store: The raw store.
+        record: The item's record, whose `model_hash` names the model.
+
+    Returns:
+        The model.
+
+    Raises:
+        ValueError: If the item has not been parsed.
+        KeyError: If the model is not in the store.
+    """
+    if record.model_hash is None:
+        raise ValueError("the item has no parsed model")
+    return Legislation.model_validate_json(gzip.decompress(store.get(record.model_hash)))
 
 
 def _classify(record: ItemRecord, new: Fingerprint, source_after: SourceKind) -> ItemChange:

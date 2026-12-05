@@ -3,11 +3,18 @@
     python -m scraper migrate                 create or update the state database
     python -m scraper snapshot                refresh the snapshot of the site's types
     python -m scraper discover|fetch|parse|index|run [options]
+    python -m scraper publish [--no-dense] [--force]    point the index alias at the collection
 
 The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
 `--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
-(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. Settings come from the
-environment (`Settings.from_env`). Each of these commands prints the counts of its report.
+(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. `index` takes `--no-dense`
+(sparse vectors only) and `--dry-run` (count the records and tokens that would be embedded);
+`run` includes the index stage with `--index`, which also takes `--no-dense`. Settings come from
+the environment (`Settings.from_env`), and dense vectors need `AZURE_OPENAI_ENDPOINT` and
+`AZURE_OPENAI_API_KEY`. Each of these commands prints the counts of its report.
+
+`publish` moves the alias that the API queries to the collection of the embedding spec, once
+nothing is pending in it.
 """
 
 from __future__ import annotations
@@ -16,7 +23,10 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
+from index.embed import OpenAIEmbedder
+from index.writer import Index
 from model.identity import LegislationId
 from scraper.config import Mode, Scope, Settings
 from scraper.feeds.snapshot import take_snapshot
@@ -36,8 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments, without the program name. Defaults to `sys.argv[1:]`.
 
     Returns:
-        The exit status: 0 on success, 1 if any item failed, 2 for a usage error or a stage that
-        is not implemented yet.
+        The exit status: 0 on success, 1 if any item failed, 2 for a usage error.
     """
     parser = _parser()
     try:
@@ -61,9 +70,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "snapshot":
         _snapshot(settings)
         return 0
+    if args.command == "publish":
+        return _publish(settings, args)
     try:
         report = _execute(args, settings, scope)
-    except (ValueError, NotImplementedError) as error:  # a bad scope; `Scraper.index` for now
+    except ValueError as error:  # a bad scope
         print(f"scraper: {error}", file=sys.stderr)
         return 2
     print(f"run {report.run_id}: {report.summary()}")
@@ -74,6 +85,36 @@ def _migrate(settings: Settings) -> None:
     """Creates the state database's schema, or brings it up to date."""
     with State(settings.database_dsn) as state:
         state.migrate()
+
+
+def _open_index(settings: Settings, *, dense: bool) -> Index:
+    """Connects to the index: with dense vectors if `dense`, otherwise with sparse vectors only."""
+    return Index.connect(
+        settings.qdrant_url,
+        settings.index_name,
+        api_key=settings.qdrant_api_key,
+        embedder=OpenAIEmbedder.from_env() if dense else None,
+        cache_dir=Path(settings.embedding_cache) if settings.embedding_cache else None,
+    )
+
+
+def _publish(settings: Settings, args: argparse.Namespace) -> int:
+    """Points the alias at the collection of the current spec, if nothing is pending in it.
+
+    Returns:
+        0 if the alias was moved, 1 if items are pending and `--force` is not given.
+    """
+    index = _open_index(settings, dense=not args.no_dense)
+    with State(settings.database_dsn) as state:
+        pending = state.count_index_pending(index.collection, index.spec.id, Scope(include_eu=True))
+    if pending and not args.force:
+        print(
+            f"scraper: {pending} items are not yet indexed in {index.collection}", file=sys.stderr
+        )
+        return 1
+    index.publish()
+    print(f"{index.name} now points to {index.collection}")
+    return 0
 
 
 def _snapshot(settings: Settings) -> None:
@@ -93,8 +134,10 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
     Returns:
         The report of the run.
     """
+    with_index = args.command == "index" or (args.command == "run" and args.index)
+    index = _open_index(settings, dense=not args.no_dense) if with_index else None
     with State(settings.database_dsn) as state, Fetcher(settings) as fetcher:
-        scraper = Scraper(settings, state, open_raw_store(settings.raw_store), fetcher)
+        scraper = Scraper(settings, state, open_raw_store(settings.raw_store), fetcher, index)
         match args.command:
             case "discover":
                 return scraper.discover(scope, args.mode)
@@ -103,7 +146,7 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
             case "parse":
                 return scraper.parse(scope, limit=args.limit)
             case "index":
-                return scraper.index(scope, limit=args.limit)
+                return scraper.index(scope, limit=args.limit, dry_run=args.dry_run)
             case "run":
                 return scraper.run(scope, args.mode, limit=args.limit)
             case _:
@@ -116,6 +159,11 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="create or update the state database")
     commands.add_parser("snapshot", help="refresh the snapshot of the site's types")
+    publish = commands.add_parser("publish", help="point the index alias at the collection")
+    publish.add_argument(
+        "--no-dense", action="store_true", help="the collection has no dense vectors"
+    )
+    publish.add_argument("--force", action="store_true", help="publish although items are pending")
     for name in _SCOPED_COMMANDS:
         help_ = "run all the stages" if name == "run" else f"run the {name} stage"
         command = commands.add_parser(name, help=help_)
@@ -131,6 +179,12 @@ def _parser() -> argparse.ArgumentParser:
             )
         if name == "fetch":
             command.add_argument("--refresh-pdf", action="store_true")
+        if name in ("index", "run"):
+            command.add_argument("--no-dense", action="store_true", help="sparse vectors only")
+        if name == "index":
+            command.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+        if name == "run":
+            command.add_argument("--index", action="store_true", help="include the index stage")
     return parser
 
 

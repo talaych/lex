@@ -12,7 +12,7 @@ entry that has been released is never edited.
     indexed   what an index target holds of an item (`IndexedRecord`)
     cursor    named discovery cursors
     snapshot  the one stored snapshot of the site's types
-    run       one row per run, with its mode, scope and counts
+    run       one row per run, with its mode, scope, counts and the work the index stage did
     change    what a run did to an item
 
 An item's identity is kept as its parts (`type`, `year`, `number`) as well as its path, so that
@@ -113,5 +113,14 @@ MIGRATIONS: tuple[str, ...] = (
         note text
     );
     CREATE INDEX change_run ON change (run_id);
+    """,
+    """
+    ALTER TABLE run
+        ADD COLUMN indexed integer,
+        ADD COLUMN records_embedded integer,
+        ADD COLUMN tokens_embedded bigint;
+    """,
+    """
+    ALTER TABLE indexed ADD COLUMN model_hash text;
     """,
 )
