@@ -12,7 +12,7 @@ from datetime import date
 from enum import StrEnum
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, PlainSerializer, Tag
 
 from model import content
 from model.content import Block, Inline
@@ -191,8 +191,8 @@ class Provision(BaseModel):
     # as written. None means the attribute is absent and [] that it is empty.
     alt_dates: list[str] | None = None
     valid_dates: list[str] | None = None
-    # Attribute `Status`, split on whitespace.
-    status: frozenset[Status] = frozenset()
+    # Attribute `Status`, split on whitespace; written to JSON in sorted order.
+    status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = frozenset()
     # Attributes `ConfersPower` and `BlanketAmendment`; absent means false.
     confers_power: bool = False
     blanket_amendment: bool = False

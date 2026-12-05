@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import re
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PlainSerializer
 
 
 class Region(StrEnum):
@@ -71,7 +72,11 @@ class Extent(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    regions: frozenset[Region]
+    # Written to JSON in the order of `_ORDER`, so that the same extent always gives the same text.
+    regions: Annotated[
+        frozenset[Region],
+        PlainSerializer(lambda regions: [r for r in _ORDER if r in regions], when_used="json"),
+    ]
     raw: str | None = None
 
     @classmethod

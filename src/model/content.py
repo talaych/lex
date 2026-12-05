@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from model.extent import Extent
 
@@ -344,7 +344,8 @@ class Table(_TablePart):
     territorial_application: Extent | None = None  # `TerritorialApplication`
     start: dt.date | None = None  # `RestrictStartDate`
     end: dt.date | None = None  # `RestrictEndDate`
-    status: frozenset[str] = frozenset()  # `Status`, as the values of `model.provision.Status`
+    # `Status`, as the values of `model.provision.Status`; written to JSON in sorted order.
+    status: Annotated[frozenset[str], PlainSerializer(sorted, when_used="json")] = frozenset()
 
 
 class Figure(_Node):

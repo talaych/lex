@@ -12,8 +12,9 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Iterator
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from model.content import Block, Citation, Resource
 from model.effects import Effect
@@ -501,8 +502,9 @@ class LegislationMetadata(BaseModel):
     dates: Dates = Field(default_factory=Dates)
     extent: Extent | None = None  # the document's overall extent
     # CLML root `Status`: why the document as a whole is not in force, e.g. repealed. Empty when
-    # the root states none. It is not the `DocumentStatus` of the classification.
-    status: frozenset[Status] = frozenset()
+    # the root states none. It is not the `DocumentStatus` of the classification. Written to JSON
+    # in sorted order.
+    status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = frozenset()
     territorial_application: Extent | None = None  # the territories it applies in, if stated
     modified: dt.date | None = None  # when legislation.gov.uk last changed the record
     related: list[Related] = Field(default_factory=list)
