@@ -1,0 +1,343 @@
+"""The stages of an item's legislation in the state database.
+
+It has the claims of the fetch, transcribe, parse and index stages, and what each stage records:
+
+    fetch       `stale` is set: the item is new, discovery marked it, or its last fetch failed
+    transcribe  the item has a PDF that the stage has not decided how to read as it is now
+    parse       `source_hash` differs from `parsed_hash`, or `parsed_with` is not the current parse
+                version
+    index       for a target (an index collection), the item's `fingerprint` differs from the one
+                stored for that target, or the target's stored embedding spec differs from the
+                current one
+
+What an index target holds of an item is one row per item and target (`IndexedRecord`), not
+columns of the item, because there is one collection per embedding spec and a new one is filled
+while the old one serves. The row holds the fingerprint and the parsed model's hash that the target
+was written for, and an item is pending for the target until both match the item's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from model.fingerprint import Fingerprint
+from model.identity import LegislationId
+from scraper.config import Scope
+from scraper.store.base import StateBase, _scope_sql
+from scraper.store.records import IndexedRecord, ItemRecord
+
+# The condition that makes an item pending for the index stage: it has a parsed model and the
+# target has no record of it with the same spec and fingerprint. Its placeholders are the target
+# and the spec.
+_INDEX_PENDING = (
+    "model_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM indexed x"
+    " WHERE x.path = item.path AND x.target = %s AND x.spec = %s"
+    " AND x.digest IS NOT DISTINCT FROM item.fingerprint_digest"
+    " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
+)
+
+
+class LegislationState(StateBase):
+    """The stages of an item's legislation, as the state database records them."""
+
+    def claim_fetch(self, scope: Scope, limit: int) -> list[ItemRecord]:
+        """Claims items whose fetch is pending.
+
+        The items are leased until `release`, or until the lease runs out.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then the oldest
+            discovered.
+        """
+        return self._claim("stale", [], "discovered_at", scope, limit)
+
+    def claim_parse(self, scope: Scope, parse_version: str, limit: int) -> list[ItemRecord]:
+        """Claims fetched items whose parse is pending.
+
+        An item is pending if its `source_hash` is not the one that was parsed, or it was parsed
+        with another version. An item with a PDF waits until the transcribe stage has decided how
+        the PDF is read. The items are leased until `release`, or until the lease runs out.
+
+        Args:
+            scope: Only items in scope.
+            parse_version: The current parse version.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then the oldest fetched.
+        """
+        return self._claim(
+            "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
+            " AND (parsed_hash IS DISTINCT FROM source_hash OR parsed_with IS DISTINCT FROM %s)",
+            [parse_version],
+            "fetched_at",
+            scope,
+            limit,
+        )
+
+    def claim_transcribe(
+        self, scope: Scope, policy: str, limit: int, *, redo_for: str | None = None
+    ) -> list[ItemRecord]:
+        """Claims fetched items with a PDF that the transcribe stage has not yet seen as it is now.
+
+        An item is pending if its PDF is not the one that the stage last decided on, or that was
+        decided under another policy. The items are leased until `release`, or until the lease
+        runs out.
+
+        Args:
+            scope: Only items in scope.
+            policy: The current `TranscriptionPolicy`, by value.
+            limit: The most items to claim.
+            redo_for: A transcriber identity. If it is set, the items claimed are instead those
+                that have a transcript that another identity made.
+
+        Returns:
+            The claimed records, those that have failed least first and then the oldest fetched.
+        """
+        if redo_for is not None:
+            return self._claim(
+                "pdf_hash IS NOT NULL AND transcript_hash IS NOT NULL"
+                " AND transcribed_by IS DISTINCT FROM %s",
+                [redo_for],
+                "fetched_at",
+                scope,
+                limit,
+            )
+        return self._claim(
+            "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
+            " OR transcribed_with IS DISTINCT FROM %s)",
+            [policy],
+            "fetched_at",
+            scope,
+            limit,
+        )
+
+    def claim_index(self, target: str, spec: str, scope: Scope, limit: int) -> list[ItemRecord]:
+        """Claims parsed items that a target does not yet hold as they are now.
+
+        An item is pending if it has a parsed model and the target has no record of it, or the
+        record's fingerprint or spec differs. The items are leased until `release`, or until the
+        lease runs out.
+
+        Args:
+            target: The collection.
+            spec: The current embedding spec id, or an empty string if embedding is off.
+            scope: Only items in scope.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then the least
+            recently parsed.
+        """
+        return self._claim(_INDEX_PENDING, [target, spec], "parsed_at", scope, limit)
+
+    def count_index_pending(self, target: str, spec: str, scope: Scope) -> int:
+        """Counts the parsed items that a target does not yet hold as they are now.
+
+        Args:
+            target: The collection.
+            spec: The current embedding spec id.
+            scope: Only items in scope.
+
+        Returns:
+            The number of items `claim_index` would claim, whether or not they are leased.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                f"SELECT count(*) AS n FROM item WHERE {_INDEX_PENDING} AND {in_scope}",
+                [target, spec, *scope_params],
+            ).fetchone()
+        return row["n"]
+
+    def get_indexed(self, id: LegislationId, target: str) -> IndexedRecord | None:
+        """Reads what a target holds of an item.
+
+        Args:
+            id: The item.
+            target: The collection.
+
+        Returns:
+            The record, or None if the target holds nothing of the item.
+        """
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                "SELECT i.type, i.year, i.number, x.target, x.fingerprint, x.model_hash, x.spec,"
+                " x.indexed_at"
+                " FROM indexed x JOIN item i USING (path) WHERE x.path = %s AND x.target = %s",
+                (id.path, target),
+            ).fetchone()
+        if row is None:
+            return None
+        return IndexedRecord(
+            id=LegislationId(type=row["type"], year=row["year"], number=row["number"]),
+            target=row["target"],
+            fingerprint=Fingerprint.loads(row["fingerprint"]),
+            model_hash=row["model_hash"],
+            spec=row["spec"],
+            indexed_at=row["indexed_at"],
+        )
+
+    def record_fetch(self, record: ItemRecord, *, aliases: Iterable[LegislationId] = ()) -> None:
+        """Stores the result of a fetch, and the ids that redirect to the item.
+
+        The item is created if it is not known, which is the case when the fetch followed a
+        redirect to an id that discovery had not seen. The record's fetch fields (`stale`,
+        `fetched_at`, the hashes, `transcript_hash`, `pdf_marker`, `dc_modified`, `version_label`, `failures` and
+        `last_error`) are stored as they are, so the caller says whether the fetch succeeded or
+        the item is gone; the other fields of a known item are left alone. Each alias is recorded
+        as pointing at the item, and any item that was held under the alias's own id is removed,
+        with what an index target holds of it, since it is the same item. An alias equal to the
+        item's id is ignored.
+
+        Args:
+            record: The record with its fetch fields set.
+            aliases: Other ids that redirected to this item.
+        """
+        params = record.model_dump(exclude={"id", "fingerprint"}) | {
+            "path": record.id.path,
+            "type": record.id.type,
+            "year": record.id.year,
+            "number": record.id.number,
+        }
+        others = sorted({a.path: a for a in aliases if a.path != record.id.path})
+        with self._pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO item (path, type, year, number, listing_year, discovered_at,"
+                " listing_updated, version_hint)"
+                " VALUES (%(path)s, %(type)s, %(year)s, %(number)s, %(listing_year)s,"
+                " %(discovered_at)s, %(listing_updated)s, %(version_hint)s)"
+                " ON CONFLICT (path) DO NOTHING",
+                params,
+            )
+            conn.execute(
+                "UPDATE item SET stale = %(stale)s, fetched_at = %(fetched_at)s,"
+                " xml_hash = %(xml_hash)s, pdf_hash = %(pdf_hash)s,"
+                " transcript_hash = %(transcript_hash)s,"
+                " source_hash = %(source_hash)s, pdf_marker = %(pdf_marker)s,"
+                " dc_modified = %(dc_modified)s, version_label = %(version_label)s,"
+                " failures = %(failures)s, last_error = %(last_error)s"
+                " WHERE path = %(path)s",
+                params,
+            )
+            conn.execute("DELETE FROM alias WHERE alias = %s", (record.id.path,))
+            if others:
+                conn.execute("DELETE FROM item WHERE path = ANY(%s)", (others,))
+                conn.execute(
+                    "INSERT INTO alias (alias, canonical)"
+                    " SELECT a, %s FROM unnest(%s::text[]) AS e(a)"
+                    " ON CONFLICT (alias) DO UPDATE SET canonical = EXCLUDED.canonical",
+                    (record.id.path, others),
+                )
+
+    def record_transcribe(self, record: ItemRecord) -> None:
+        """Stores the result of the transcribe stage, and clears the item's failure count.
+
+        Args:
+            record: The record with its transcription fields set: `transcript_hash`,
+                `transcribed_hash`, `transcribed_with`, `transcribed_by` and the `source_hash`
+                that follows from them.
+
+        Raises:
+            KeyError: If the item is not known.
+        """
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "UPDATE item SET transcript_hash = %(transcript_hash)s,"
+                " transcribed_hash = %(transcribed_hash)s,"
+                " transcribed_with = %(transcribed_with)s, transcribed_by = %(transcribed_by)s,"
+                " source_hash = %(source_hash)s,"
+                " failures = 0, last_error = NULL WHERE path = %(path)s",
+                record.model_dump(
+                    include={
+                        "transcript_hash",
+                        "transcribed_hash",
+                        "transcribed_with",
+                        "transcribed_by",
+                        "source_hash",
+                    }
+                )
+                | {"path": record.id.path},
+            )
+        if cur.rowcount == 0:
+            raise KeyError(record.id.path)
+
+    def record_parse(self, record: ItemRecord) -> None:
+        """Stores the result of a parse, and clears the item's failure count.
+
+        Args:
+            record: The record with its parse fields set: `parsed_hash`, `parsed_with`,
+                `parsed_source`, `model_hash` and `fingerprint`.
+
+        Raises:
+            KeyError: If the item is not known.
+        """
+        fingerprint = record.fingerprint
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "UPDATE item SET parsed_hash = %(parsed_hash)s, parsed_with = %(parsed_with)s,"
+                " parsed_source = %(parsed_source)s, model_hash = %(model_hash)s,"
+                " fingerprint = %(fingerprint)s, fingerprint_digest = %(digest)s,"
+                " parsed_at = now(), failures = 0, last_error = NULL WHERE path = %(path)s",
+                record.model_dump(
+                    include={"parsed_hash", "parsed_with", "parsed_source", "model_hash"}
+                )
+                | {
+                    "path": record.id.path,
+                    "fingerprint": fingerprint.dumps() if fingerprint else None,
+                    "digest": fingerprint.digest if fingerprint else None,
+                },
+            )
+        if cur.rowcount == 0:
+            raise KeyError(record.id.path)
+
+    def record_indexed(self, indexed: IndexedRecord) -> None:
+        """Stores that a target holds an item as fingerprinted, replacing any earlier record.
+
+        The item's failure count is cleared.
+
+        Args:
+            indexed: What the target now holds.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO indexed (path, target, fingerprint, digest, model_hash, spec,"
+                " indexed_at) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                " ON CONFLICT (path, target) DO UPDATE SET fingerprint = EXCLUDED.fingerprint,"
+                " digest = EXCLUDED.digest, model_hash = EXCLUDED.model_hash,"
+                " spec = EXCLUDED.spec, indexed_at = EXCLUDED.indexed_at",
+                (
+                    indexed.id.path,
+                    indexed.target,
+                    indexed.fingerprint.dumps(),
+                    indexed.fingerprint.digest,
+                    indexed.model_hash,
+                    indexed.spec,
+                    indexed.indexed_at,
+                ),
+            )
+            conn.execute(
+                "UPDATE item SET failures = 0, last_error = NULL WHERE path = %s",
+                (indexed.id.path,),
+            )
+
+    def record_failure(self, id: LegislationId, error: str) -> None:
+        """Records that a stage failed on an item, leaving it pending.
+
+        The failure count goes up and the message is kept. Nothing else changes: a failed fetch
+        leaves the item marked as needing a fetch, and a failed parse or index leaves the stored
+        hashes and fingerprints as they were.
+
+        Args:
+            id: The item.
+            error: A message.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                "UPDATE item SET failures = failures + 1, last_error = %s WHERE path = %s",
+                (error, id.path),
+            )

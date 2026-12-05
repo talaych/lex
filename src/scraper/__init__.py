@@ -64,7 +64,8 @@ serialise differently from one request to the next.
     source.py          an item's stored files: its CLML metadata, its transcript and its parsed
                        model, and the markers of its explanatory notes
     report.py          what a run did to each item, and the counts for the run
-    store/             the state database (the raw store is `utils.blobs`)
+    store/             the state database (`State`, made of the parts for each area, and its
+                       records and schema); the raw store is `utils.blobs`
     scraper.py         `Scraper`, which derives from both areas' stages, and adds discovery and
                        `run`
     cli.py             the command line
