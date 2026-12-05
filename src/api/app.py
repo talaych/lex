@@ -28,11 +28,14 @@ from index.embed import OpenAIEmbedder
 from index.reader import Searcher
 from model.identity import LegislationId
 from model.legislation import Legislation, LegislationMetadata
-from model.render.text import to_text
 from utils.blobs import open_raw_store
 
 logger = logging.getLogger(__name__)
 
+_FORMAT = Annotated[
+    outline.Format,
+    Query(description="The format of the text: `text`, `markdown`, or `html` (a fragment)."),
+]
 _ITEM = Annotated[
     str,
     Query(
@@ -203,10 +206,14 @@ def _routes(app: FastAPI) -> None:
         )
 
     @app.get("/legislation/text", tags=["legislation"])
-    async def text(item: _ITEM, documents: _DOCUMENTS) -> schemas.Text:
-        """Returns the whole text of an item as plain text. A long Act is several megabytes."""
+    async def text(item: _ITEM, documents: _DOCUMENTS, format: _FORMAT = "text") -> schemas.Text:
+        """Returns the whole text of an item. A long Act is several megabytes."""
         document = await _load(documents, item)
-        return schemas.Text(document=summary(_summary_fields(document)), text=to_text(document))
+        return schemas.Text(
+            document=summary(_summary_fields(document)),
+            format=format,
+            text=outline.render(document, format, legislation=document),
+        )
 
     @app.get("/legislation/provisions", tags=["legislation"])
     async def provisions(
@@ -221,6 +228,7 @@ def _routes(app: FastAPI) -> None:
         ] = None,
         level: Annotated[int | None, Query(ge=1, le=7, description="With `number`.")] = None,
         children: Annotated[bool, Query(description="Include the text of sub-provisions.")] = True,
+        format: _FORMAT = "text",
     ) -> list[schemas.Provision]:
         """Returns provisions of an item by URI, or by number.
 
@@ -240,7 +248,12 @@ def _routes(app: FastAPI) -> None:
         if not found:
             raise HTTPException(404, "no such provision")
         about = summary(_summary_fields(document))
-        return [outline.provision_out(about, located, children=children) for located in found]
+        return [
+            outline.provision_out(
+                about, located, legislation=document, form=format, children=children
+            )
+            for located in found
+        ]
 
     @app.get("/legislation/definitions", tags=["legislation"])
     async def definitions(item: _ITEM, documents: _DOCUMENTS) -> schemas.Definitions:

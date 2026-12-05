@@ -168,9 +168,10 @@ class Contents(BaseModel):
 
 
 class Text(BaseModel):
-    """The plain text of a document."""
+    """The text of a document."""
 
     document: Summary
+    format: Literal["text", "markdown", "html"] = "text"
     text: str
 
 
@@ -199,6 +200,9 @@ class Provision(BaseModel):
     start: dt.date | None = None
     end: dt.date | None = None
     confers_power: bool = False
+    format: Literal["text", "markdown", "html"] = Field(
+        "text", description="The format of `text`: plain text, Markdown or an HTML fragment."
+    )
     text: str | None = None
     children: list[ChildRef] = Field(default_factory=list)
 

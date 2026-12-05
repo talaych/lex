@@ -43,7 +43,7 @@ The id of a point is a hash of the item, the key of the provision the record is 
 
 The document title in the breadcrumb leaves out the status that the site appends to the title of a repealed or revoked item, such as `(revoked)` or `(repealed 5.11.1993)`, so a change of status does not change the text of every record of the item.
 
-The text of a provision is made by `model.render.text`: its blocks and then its child provisions, in order. A child starts with its printed number and title. Table rows are lines with the cells joined by ` | `. Markup, note references, elisions and tables of contents are left out. The same text, without the breadcrumb and header, is stored in the payload as `text` for display in results. Richer display (Markdown, HTML) is rendered from the stored model with `model.render.markdown` and `model.render.html`, not from the index.
+The text of a provision is made by `model.render.text`: its blocks and then its child provisions, in order. A child starts with its printed number and title. Table rows are lines with the cells joined by ` | `. Markup, note references, elisions and tables of contents are left out. The same text, without the breadcrumb and header, is stored in the payload as `text` for display in results. Richer display (Markdown, HTML) is rendered from the stored model with `model.render.markdown` and `model.render.html`, not from the index; the API's `format` parameter picks one.
 
 The text of a record is a deterministic function of the model. `TEXT_VERSION` in `spec.py` is part of the spec.
 

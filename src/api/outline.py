@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -14,9 +15,13 @@ from model.extent import Extent
 from model.legislation import Legislation
 from model.provision import Provision, ProvisionKind
 from model.render.format import number_label
+from model.render.html import to_html
+from model.render.markdown import to_markdown
 from model.render.text import heading, inline_text, to_text
 
 _SITE = "http://www.legislation.gov.uk/"
+
+Format = Literal["text", "markdown", "html"]
 
 # Kinds that group provisions and appear in the structure whatever their level.
 _CONTAINERS = frozenset(
@@ -168,14 +173,45 @@ def _bare(number: str) -> str:
     return number.strip().strip("().").lower()
 
 
+def render(
+    node: Legislation | Provision,
+    form: Format,
+    *,
+    legislation: Legislation,
+    children: bool = True,
+) -> str:
+    """Renders a document or a provision in a format.
+
+    Args:
+        node: What to render.
+        form: `text`, `markdown` or `html`. HTML is a fragment, not a page.
+        legislation: The document that `node` is in, which holds the notes that it cites.
+        children: Whether a provision's text includes that of the provisions below it.
+    """
+    if form == "text":
+        return to_text(node, include_children=children)
+    if isinstance(node, Provision) and not children:
+        node = node.model_copy(update={"content": node.blocks})
+    render_ = to_markdown if form == "markdown" else to_html
+    return render_(node, document=legislation)
+
+
 def provision_out(
-    document, located: Located, *, with_text: bool = True, children: bool = True
+    document,
+    located: Located,
+    *,
+    legislation: Legislation,
+    form: Format = "text",
+    with_text: bool = True,
+    children: bool = True,
 ) -> ProvisionOut:
     """Returns a provision as the API shows it.
 
     Args:
         document: The `Summary` of the document.
         located: The provision, with the headings above it.
+        legislation: The document itself.
+        form: The format of the text.
         with_text: Whether to include its text.
         children: Whether the text includes the text of the provisions below it.
     """
@@ -199,7 +235,10 @@ def provision_out(
         start=provision.start,
         end=provision.end,
         confers_power=provision.confers_power,
-        text=to_text(provision, include_children=children) if with_text else None,
+        format=form,
+        text=render(provision, form, legislation=legislation, children=children)
+        if with_text
+        else None,
         children=below,
     )
 

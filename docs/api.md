@@ -19,8 +19,8 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `POST /legislation/search/content` | items found by what their provisions say, each with its best provisions |
 | `GET /legislation?item=` | the item's metadata, without its text |
 | `GET /legislation/contents?item=&level=` | the structure: containers, and numbered provisions down to `level` |
-| `GET /legislation/text?item=` | the whole text, as plain text |
-| `GET /legislation/provisions?uri=` or `?item=&number=` | provisions by URI or number, with their text, the headings above them and their children |
+| `GET /legislation/text?item=&format=` | the whole text, as plain text, Markdown or an HTML fragment |
+| `GET /legislation/provisions?uri=&format=` or `?item=&number=&format=` | provisions by URI or number, with their text (in the format asked for), the headings above them and their children |
 | `GET /legislation/definitions?item=` | the terms that the item's markup defines |
 | `GET /legislation/original?item=` | the file the item was made from: its CLML, or the PDF of an item that has no CLML text |
 | `GET /health` | whether the index can be read, and its embedding |
@@ -59,10 +59,14 @@ The provisions of a PDF have ids and URIs made from their printed numbers, as CL
 
 `GET /legislation/original` returns the file as it was downloaded, with its media type, so that a reader can check a result against the print page. The PDF is the original for both PDF kinds. It is read from the blob store by the hash that `source.content_hash` holds, and is gone, with a 503, between a new download of the item and its next parse.
 
+### Formats
+
+`format` on `/legislation/text` and `/legislation/provisions` is `text` (the default, the text that is indexed), `markdown` or `html`; the response says which in its `format` field. Markdown and HTML are rendered from the stored model, so they carry what the plain text leaves out: applied amendments in square brackets, repealed text as dots, tables, list labels, extents of concurrent variants, and the commentaries and footnotes that the text cites, as footnotes at the end (Markdown) or in an `aside` (HTML). HTML is a fragment with `class` and `data-*` attributes for provision kinds, levels, extents and URIs; text is escaped, and only `http(s)` and site-relative addresses are linked. Search results are always plain text. `children=false` leaves out sub-provisions in every format.
+
 ### Definitions
 
 The list is only what the source's markup marks as a defined term (a `Term` element with an id), with the paragraph that holds it. Coverage varies: in a sample, every definition of the Acts of the Scottish Parliament was marked, about a tenth of those of statutory instruments, and none of those of Acts of the UK Parliament. An empty list is not evidence that an item defines nothing, so the endpoint's description says that the interpretation provisions should be read too. Where a definition goes on in sub-paragraphs, those are in the provision's text and not in the entry. Terms in text that the item inserts into other legislation (quoted amendments) are not listed.
 
 ### Not yet
 
-Notes (`lex_auxiliary`), effects (what an item amended and what amended it), and Markdown and HTML renderings of a provision.
+Notes (`lex_auxiliary`) and effects (what an item amended and what amended it).
