@@ -143,7 +143,7 @@ class Parser:
         """Creates a parser and one converter for each layer.
 
         Args:
-            source: Where the converted documents come from (CLML, pdf_text, pdf_ocr). It is
+            source: Where the converted documents come from (CLML, pdf_text, pdf_vision). It is
                 attached to the metadata of each result. When it is a CLML source without a schema
                 version, the version of the document is filled in.
             drift: The collector for unfamiliar content. A new one is created when omitted. Pass

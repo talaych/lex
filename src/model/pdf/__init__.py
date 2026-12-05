@@ -2,23 +2,26 @@
 
 This is for items that have no CLML text. A PDF supplies only the text. The metadata always
 comes from the item's CLML metadata (`model.clml.Parser.parse_metadata`), which exists even when
-the item has no CLML text. A fallback takes that metadata and fills in the body:
+the item has no CLML text. A fallback takes that metadata and fills in the body. There are two
+ways to read the PDF, and both end in the same rules for structure:
 
-    pdf bytes --extract--> pages of lines --structure--> provisions --build--> Legislation
+    PDF bytes --extract--> pages of lines --layout--> chunks --structure--> provisions
+    PDF page images --Transcriber--> transcript --transcript--> chunks --structure--> provisions
 
-    extract.py     pages and lines from the PDF, from its text layer or by OCR
-    structure.py   page furniture removed, lines joined, headings and numbered provisions inferred
+    extract.py     pages and lines from the PDF's text layer
+    layout.py      page furniture, margin notes and footnotes removed; lines gathered into chunks
+    transcript.py  the prompt for a vision model and the reading of its transcript into chunks
+    labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
+    structure.py   provisions inferred from chunks
+    route.py       which of the two readings to use, by `PdfPolicy`
     build.py       assembles a `Legislation` from metadata plus provisions
     select.py      chooses which of an item's PDFs to use
 
-The two fallbacks differ only in extraction: one reads the text layer, the other uses OCR.
+The result is a limited copy. Provisions carry text, numbers, headings and the page they start
+on, but not extent, dates, status or annotations. `source.kind` records how the body was read, so
+consumers can tell, and `SourceKind.supersedes` says which of two bodies of one item is kept.
 
-The result is a limited copy. Provisions carry text, numbers and headings, but not extent, dates,
-status or annotations. `source.kind` records that the body came from a PDF, so consumers can
-tell.
-
-Deciding which fallback applies to an item, fetching the PDF, and replacing a fallback when CLML
-text later appears are the scraper's concern. Everything here works on bytes and models.
-
-The functions in this package are interfaces only: each raises `NotImplementedError`.
+Deciding which policy applies, fetching the PDF, calling a vision model, storing the PDF and the
+transcript, and replacing a fallback when CLML text later appears are the scraper's concern.
+Everything here works on bytes and models.
 """

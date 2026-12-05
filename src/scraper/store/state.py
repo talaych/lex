@@ -91,8 +91,8 @@ class ItemRecord(BaseModel):
     parsed_hash: str | None = None  # the `source_hash` that was parsed
     parsed_with: str | None = None  # `PARSE_VERSION` at the time
     # The kind of source the last parse used: CLML if the item has CLML text, otherwise
-    # PDF_TEXT (the item's source is its PDF; the text layer or OCR distinction is made when the
-    # PDF is read).
+    # PDF_TEXT (the item's source is its PDF, read from the text layer) or PDF_VISION (read from
+    # a vision-model transcription of its pages).
     parsed_source: SourceKind | None = None
     model_hash: str | None = None  # the parsed model, as gzipped JSON, in the raw store
     fingerprint: Fingerprint | None = None
