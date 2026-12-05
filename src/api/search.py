@@ -1,14 +1,16 @@
-"""Search: provisions, documents by their own record, and documents by their provisions."""
+"""Search: provisions, documents by their own record, documents by their provisions, and notes."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from api import schemas
+from api.notes import Notes, explains, link, ref
 from api.outline import site_url
 from index.reader import Filters, Hit, Searcher
 
 _TEXT_LIMIT = 2000
+_EXPLAINS_LIMIT = 20
 
 
 def summary(payload: dict[str, Any]) -> schemas.Summary:
@@ -128,3 +130,64 @@ async def search_content(
             )
         )
     return results
+
+
+def note_hit(hit: Hit, titles: dict[str, str | None]) -> schemas.NoteHit:
+    """Returns a note record or a passage record of the notes collection as a search result.
+
+    Args:
+        hit: The record.
+        titles: The titles of the notes, by identity, which only the note records hold.
+    """
+    payload = hit.payload
+    note = payload["note"]
+    passage = payload["kind"] == "passage"
+    text = payload.get("text")
+    named = explains(payload)
+    return schemas.NoteHit(
+        document=summary(payload),
+        kind=payload["kind"],
+        note=ref(payload, titles.get(note)),
+        key=payload.get("key"),
+        heading=payload.get("heading") if passage else None,
+        breadcrumb=payload.get("breadcrumb", []),
+        paragraphs=payload.get("paragraphs", []),
+        page=payload.get("page"),
+        join=payload.get("join"),
+        explains=named[:_EXPLAINS_LIMIT],
+        explains_total=len(named),
+        text=text[:_TEXT_LIMIT] if text else None,
+        truncated=bool(text) and len(text) > _TEXT_LIMIT,
+        score=hit.score,
+        passage_url=link("/legislation/notes/passage", note=note, key=payload["key"])
+        if passage
+        else None,
+        text_url=link("/legislation/notes/text", note=note)
+        if payload.get("has_text", True)
+        else None,
+    )
+
+
+async def search_notes(notes: Notes, request: schemas.NoteSearch) -> list[schemas.NoteHit]:
+    """Finds passages of notes, and notes by their title.
+
+    Passages carry no `has_text`, so that filter chooses the kind of record: the passages of notes
+    that have text, or the records of notes that have none.
+    """
+    filters = request.filters
+    kinds, more = ["passage", "note"], {}
+    if filters.has_text is True:
+        kinds = ["passage"]
+    elif filters.has_text is False:
+        kinds, more = ["note"], {"has_text": False}
+    hits = await notes.search(
+        request.query,
+        index_filters(filters.model_copy(update={"has_text": None}), kinds=kinds, **more),
+        limit=request.limit,
+        offset=request.offset,
+        fusion=request.fusion,
+        mode=request.mode,
+    )
+    records = await notes.records(sorted({h.payload["note"] for h in hits}))
+    titles = {note: record.payload.get("heading") for note, record in records.items()}
+    return [note_hit(hit, titles) for hit in hits]

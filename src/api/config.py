@@ -16,6 +16,7 @@ class Settings(BaseModel):
     qdrant_url: str = "http://localhost:6340"
     qdrant_api_key: str | None = None
     index_name: str = "lex_provisions"  # the alias that the searcher reads
+    auxiliary_index_name: str = "lex_auxiliary"  # the alias of the notes, which may not exist yet
     raw_store: str  # a directory, or an `az://account/container` address
     # How many parsed documents are kept in memory. A large Act is about 20 MB as a model.
     document_cache_size: int = Field(default=16, ge=1)

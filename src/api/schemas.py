@@ -222,3 +222,185 @@ class Definitions(BaseModel):
 
     document: Summary
     definitions: list[Definition]
+
+
+class NoteFilters(Filters):
+    """The filters of a notes search: those of the item, and those of the note."""
+
+    note_kinds: list[str] | None = Field(
+        None,
+        description=(
+            "`explanatory_note` (Acts and Measures), `explanatory_memorandum` (statutory"
+            " instruments and Orders), `policy_note` or `executive_note` (Scottish instruments)."
+        ),
+    )
+    forms: list[str] | None = Field(
+        None,
+        description=(
+            "What the note was read from: `en_xml`, `en_html`, `pdf_text`, or `pdf_raw` (a PDF"
+            " with no usable text layer, found by its title only)."
+        ),
+    )
+    has_text: bool | None = Field(
+        None,
+        description=(
+            "`true` for the passages of notes that have text, `false` for the notes that have"
+            " none, which are found by their title."
+        ),
+    )
+
+
+class NoteSearch(SearchBase):
+    """A search for the passages of notes, and for notes by their title."""
+
+    filters: NoteFilters = Field(default_factory=NoteFilters)
+
+
+class NoteRef(BaseModel):
+    """What identifies a note in a result."""
+
+    note: str = Field(description="The identity of the note, which the other endpoints take.")
+    kind: str | None = Field(None, description="`explanatory_note`, `explanatory_memorandum`...")
+    form: str | None = Field(None, description="`en_xml`, `en_html`, `pdf_text` or `pdf_raw`.")
+    title: str | None = None
+
+
+class NoteInfo(NoteRef):
+    """A note of an item, from its record in the index."""
+
+    date: dt.date | None = Field(
+        None, description="When the note was published, as the source says."
+    )
+    has_text: bool = Field(description="False for a PDF with no usable text layer: a file only.")
+    ocr_layer: bool | None = Field(
+        None, description="For a PDF: whether its text is a recognition layer over page images."
+    )
+    urls: list[str] = Field(
+        default_factory=list,
+        description="The addresses on legislation.gov.uk of what it was read from.",
+    )
+    files: int = Field(
+        0,
+        description=(
+            "How many files are held. `GET /legislation/notes/original` returns the file when"
+            " there is one and the note is not HTML, and otherwise lists `urls`."
+        ),
+    )
+    passages: int | None = Field(None, description="How many passages it has.")
+    joined: int | None = Field(
+        None, description="How many of its passages are joined to a provision of the item."
+    )
+    text_url: str | None = Field(None, description="Where to read the whole text, if it has text.")
+    original_url: str | None = None
+
+
+class Notes(BaseModel):
+    """The notes that an item has."""
+
+    item: str
+    document: Summary | None = Field(None, description="Absent if the item has no notes.")
+    notes: list[NoteInfo]
+
+
+class NotePassage(BaseModel):
+    """A passage of a note: the text under one heading, with its numbered paragraphs."""
+
+    key: str = Field(description="Its key in the note, which `/legislation/notes/passage` takes.")
+    heading: str | None = None
+    breadcrumb: list[str] = Field(default_factory=list, description="The headings above it.")
+    paragraphs: list[str] = Field(
+        default_factory=list, description="The numbers of its numbered paragraphs."
+    )
+    page: int | None = Field(None, description="In a PDF: the page where it starts.")
+    join: str | None = Field(
+        None,
+        description=(
+            "How it is joined to the item: `explicit` (the note cites a provision), `heading`"
+            " (its heading names one) or `item` (the item as a whole)."
+        ),
+    )
+    match: Literal["title", "container", "mention"] | None = Field(
+        None,
+        description=(
+            "For a provision: `title` if the heading of the passage names it, `container` if the"
+            " heading names the part, chapter or schedule that holds it, `mention` if the text of"
+            " the passage cites it. The first two explain it."
+        ),
+    )
+    format: Literal["text", "markdown", "html"] = "text"
+    text: str | None = None
+
+
+class NotePassages(BaseModel):
+    """The passages of one note."""
+
+    note: NoteRef
+    passages: list[NotePassage]
+
+
+class ProvisionNotes(BaseModel):
+    """The passages of the notes that explain a provision."""
+
+    document: Summary
+    uri: str | None = None
+    url: str | None = None
+    number: str | None = None
+    heading: str | None = None
+    notes: list[NotePassages] = Field(default_factory=list, description="By note.")
+    mentioned: int = Field(
+        0, description="How many passages that only mention it are left out: see `mentions`."
+    )
+    hint: str | None = Field(None, description="Says if the item has notes that are not joined.")
+
+
+class PassageRead(NotePassage):
+    """One passage, whole."""
+
+    document: Summary
+    note: NoteRef
+    explains: list[str] = Field(
+        default_factory=list, description="The URIs of the provisions and containers it names."
+    )
+
+
+class NoteText(BaseModel):
+    """The whole text of a note."""
+
+    document: Summary
+    note: NoteRef
+    format: Literal["text", "markdown", "html"] = "text"
+    text: str
+
+
+class NoteFiles(BaseModel):
+    """The addresses of a note's files, for a note that is not served as one file."""
+
+    note: NoteRef
+    urls: list[str] = Field(description="The pages or file on legislation.gov.uk.")
+    detail: str
+
+
+class NoteHit(BaseModel):
+    """A passage of a note, or a note, found by a search."""
+
+    document: Summary
+    kind: Literal["passage", "note"] = Field(
+        description="A note is found by its title and the item's, a passage by its text."
+    )
+    note: NoteRef
+    key: str | None = None
+    heading: str | None = None
+    breadcrumb: list[str] = Field(default_factory=list)
+    paragraphs: list[str] = Field(default_factory=list)
+    page: int | None = None
+    join: str | None = None
+    explains: list[str] = Field(
+        default_factory=list,
+        description="The URIs of the provisions whose headings the passage names, at most 20.",
+    )
+    explains_total: int = 0
+    text: str | None = Field(None, description="Plain text, cut at 2,000 characters.")
+    truncated: bool = False
+    score: float | None = None
+    passage_url: str | None = Field(None, description="Where to read the whole passage.")
+    text_url: str | None = Field(None, description="Where to read the whole note.")

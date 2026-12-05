@@ -18,12 +18,30 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from qdrant_client import AsyncQdrantClient
 
 from api import outline, schemas
 from api.config import Settings
 from api.documents import Documents
-from api.search import search_content, search_legislation, search_provisions, summary
+from api.notes import (
+    NotesUnavailable,
+    NoText,
+    Notes,
+    explains,
+    group,
+    link,
+    passage_out,
+    provision_notes,
+    ref,
+)
+from api.search import (
+    search_content,
+    search_legislation,
+    search_notes,
+    search_provisions,
+    summary,
+)
 from index.embed import OpenAIEmbedder
 from index.reader import Searcher
 from model.identity import LegislationId
@@ -35,6 +53,10 @@ logger = logging.getLogger(__name__)
 _FORMAT = Annotated[
     outline.Format,
     Query(description="The format of the text: `text`, `markdown`, or `html` (a fragment)."),
+]
+_NOTE = Annotated[
+    str,
+    Query(description="A note's identity, as `GET /legislation/notes` gives it.", min_length=1),
 ]
 _ITEM = Annotated[
     str,
@@ -57,9 +79,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         client = AsyncQdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
         embedder = OpenAIEmbedder.from_env() if "AZURE_OPENAI_API_KEY" in os.environ else None
         searcher = Searcher(client, settings.index_name, embedder)
+        store = open_raw_store(settings.raw_store)
         app.state.searcher = searcher
-        app.state.documents = Documents(
-            searcher, open_raw_store(settings.raw_store), settings.document_cache_size
+        app.state.documents = Documents(searcher, store, settings.document_cache_size)
+        app.state.notes = Notes(
+            Searcher(client, settings.auxiliary_index_name, embedder),
+            client,
+            settings.auxiliary_index_name,
+            store,
+            settings.document_cache_size,
         )
         yield
         await client.close()
@@ -69,6 +97,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         summary="Search and read UK legislation, as published on legislation.gov.uk.",
         lifespan=lifespan,
     )
+
+    @app.exception_handler(NotesUnavailable)
+    async def notes_unavailable(request: Request, error: NotesUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": f"{error}; notes cannot be read yet"}, status_code=503)
+
     _routes(app)
     return app
 
@@ -81,8 +114,13 @@ def _documents(request: Request) -> Documents:
     return request.app.state.documents
 
 
+def _notes(request: Request) -> Notes:
+    return request.app.state.notes
+
+
 _SEARCHER = Annotated[Searcher, Depends(_searcher)]
 _DOCUMENTS = Annotated[Documents, Depends(_documents)]
+_NOTES = Annotated[Notes, Depends(_notes)]
 
 
 def _path(value: str) -> str:
@@ -107,14 +145,21 @@ async def _load(documents: Documents, item: str) -> Legislation:
 
 def _routes(app: FastAPI) -> None:
     @app.get("/health")
-    async def health(searcher: _SEARCHER) -> dict[str, str]:
-        """Checks that the index can be read, and says which embedding it holds."""
+    async def health(searcher: _SEARCHER, notes: _NOTES) -> dict[str, str]:
+        """Checks that the index can be read, and says which embedding it holds.
+
+        `notes` says whether the notes collection exists, which the rest does not depend on.
+        """
         try:
             spec = await searcher.spec()
         except Exception as error:
             logger.exception("health check failed")
             raise HTTPException(503, f"the index cannot be read: {error}") from None
-        return {"status": "ok", "embedding": spec.id}
+        return {
+            "status": "ok",
+            "embedding": spec.id,
+            "notes": "ok" if await notes.available() else "unavailable",
+        }
 
     @app.post("/provisions/search", tags=["search"])
     async def provisions_search(
@@ -153,6 +198,19 @@ def _routes(app: FastAPI) -> None:
         to find an item by name: use `/legislation/search` for that.
         """
         return await search_content(searcher, request)
+
+    @app.post("/notes/search", tags=["search"])
+    async def notes_search(request: schemas.NoteSearch, notes: _NOTES) -> list[schemas.NoteHit]:
+        """Finds the passages of explanatory notes, memoranda and policy notes.
+
+        Use this to find what a note says about something, in the notes' own words. A result is
+        a passage (the text under one heading), with the note, the item, and the provisions that
+        its heading names, or a note found by its title, such as a PDF that has no text. It
+        searches the notes only: for the provisions themselves use `/provisions/search`. Notes
+        describe an Act as enacted. The filters narrow by item (type, year, legislature), and by
+        kind and form of note.
+        """
+        return await search_notes(notes, request)
 
     @app.get("/legislation", tags=["legislation"])
     async def legislation(item: _ITEM, documents: _DOCUMENTS) -> LegislationMetadata:
@@ -254,6 +312,185 @@ def _routes(app: FastAPI) -> None:
             )
             for located in found
         ]
+
+    @app.get("/legislation/notes", tags=["notes"])
+    async def legislation_notes(item: _ITEM, notes: _NOTES) -> schemas.Notes:
+        """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
+
+        An item has none, one or several. Each says what it was read from, whether it has text,
+        how many of its passages are joined to a provision of the item, and where to read it.
+        """
+        path = _path(item)
+        records = await notes.of_item(path)
+        return schemas.Notes(
+            item=path,
+            document=summary(records[0].payload) if records else None,
+            notes=[await notes.info(record) for record in records],
+        )
+
+    @app.get("/legislation/notes/passages", tags=["notes"])
+    async def legislation_notes_passages(
+        documents: _DOCUMENTS,
+        searcher: _SEARCHER,
+        notes: _NOTES,
+        item: Annotated[str | None, Query(description="Needed with `number`.")] = None,
+        uri: Annotated[
+            str | None,
+            Query(description="A provision's URI, such as `.../id/ukpga/2018/12/section/3`."),
+        ] = None,
+        number: Annotated[
+            str | None, Query(description="A provision number, such as `3A`.")
+        ] = None,
+        level: Annotated[int | None, Query(ge=1, le=7, description="With `number`.")] = None,
+        mentions: Annotated[
+            bool, Query(description="Include the passages that only mention the provision.")
+        ] = False,
+        format: _FORMAT = "text",
+    ) -> list[schemas.ProvisionNotes]:
+        """Returns the passages of the item's notes that explain a provision.
+
+        The provision is chosen as for `/legislation/provisions`. A passage explains it if its
+        heading names it (`title`), or names the part, chapter or schedule that holds it
+        (`container`); with `mentions` the passages whose text cites it are included too
+        (`mention`). Passages are grouped by note. Notes describe the Act as enacted, and a
+        passage is joined only where the note cites or names the provision, so an empty result
+        is not evidence that the provision is unexplained: the response says if the item has
+        notes that did not join to it.
+        """
+        if uri is None and number is None:
+            raise HTTPException(422, "give a `uri` or a `number`")
+        if uri is not None:
+            uri = outline.canonical_uri(uri)
+        if item is None:
+            if uri is None:
+                raise HTTPException(422, "a `number` needs an `item`")
+            item = uri
+        document = await _load(documents, item)
+        found = outline.find(document, uri=uri, number=number, level=level)
+        if not found:
+            raise HTTPException(404, "no such provision")
+        about = summary(_summary_fields(document))
+        records = {r.payload["note"]: r for r in await notes.of_item(document.id.path)}
+        results = []
+        try:
+            for located in found:
+                results.append(
+                    await provision_notes(
+                        notes,
+                        searcher,
+                        document,
+                        located,
+                        about=about,
+                        records=records,
+                        mentions=mentions,
+                        form=format,
+                    )
+                )
+        except LookupError as error:
+            raise HTTPException(503, f"{error}; the item may be being updated") from None
+        return results
+
+    @app.get("/legislation/notes/passage", tags=["notes"])
+    async def legislation_notes_passage(
+        note: _NOTE,
+        key: Annotated[str, Query(description="The passage's `key`, from a result.", min_length=1)],
+        notes: _NOTES,
+        format: _FORMAT = "text",
+    ) -> schemas.PassageRead:
+        """Returns one passage of a note, whole: a search result is cut at 2,000 characters."""
+        record = await notes.record(note)
+        hits = await notes.passage(note, key) if record else []
+        if record is None or not hits:
+            raise HTTPException(404, f"no such passage {key!r} in {note!r}")
+        [found] = group(hits)
+        try:
+            [text] = await notes.texts(record, [found], format)
+        except LookupError as error:
+            raise HTTPException(503, f"{error}; the item may be being updated") from None
+        payload = found.payload
+        return schemas.PassageRead(
+            **passage_out(found, text, format).model_dump(),
+            document=summary(payload),
+            note=ref(record.payload),
+            explains=explains(payload),
+        )
+
+    @app.get("/legislation/notes/text", tags=["notes"])
+    async def legislation_notes_text(
+        note: _NOTE, notes: _NOTES, format: _FORMAT = "text"
+    ) -> schemas.NoteText:
+        """Returns the whole text of a note, rendered from its parsed form.
+
+        A PDF that has no usable text layer has no text and gets a 409: read its file from
+        `/legislation/notes/original`, or the addresses in `urls`.
+        """
+        record = await notes.record(note)
+        if record is None:
+            raise HTTPException(404, f"no such note {note!r}")
+        try:
+            text = await notes.render(record, format)
+        except NoText:
+            raise HTTPException(
+                409,
+                "this note is a PDF with no usable text layer, so it has no text: read the file"
+                f" at {link('/legislation/notes/original', note=note)}, or at its `urls`",
+            ) from None
+        except LookupError as error:
+            raise HTTPException(503, f"{error}; the item may be being updated") from None
+        return schemas.NoteText(
+            document=summary(record.payload),
+            note=ref(record.payload),
+            format=format,
+            text=text,
+        )
+
+    @app.get(
+        "/legislation/notes/original",
+        tags=["notes"],
+        response_class=Response,
+        responses={
+            200: {
+                "content": {
+                    "application/xml": {},
+                    "application/pdf": {},
+                    "application/json": {},
+                }
+            }
+        },
+    )
+    async def legislation_notes_original(note: _NOTE, notes: _NOTES) -> Response:
+        """Returns the file that a note was read from, as it was downloaded.
+
+        That is the XML (`application/xml`) or the PDF (`application/pdf`). An HTML note is
+        several pages, which are not served: the response is JSON that lists their addresses on
+        legislation.gov.uk. The PDF is untrusted data, served so that it is never run or sniffed.
+        """
+        record = await notes.record(note)
+        if record is None:
+            raise HTTPException(404, f"no such note {note!r}")
+        try:
+            found = await notes.original(record)
+        except LookupError as error:
+            raise HTTPException(503, f"{error}; the note may be being updated") from None
+        if found is None:
+            return JSONResponse(
+                schemas.NoteFiles(
+                    note=ref(record.payload),
+                    urls=record.payload.get("urls", []),
+                    detail="this note is several files, or none is held: read them at `urls`",
+                ).model_dump(),
+                headers={"X-Content-Type-Options": "nosniff"},
+            )
+        return Response(
+            found.data,
+            media_type=found.media_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{found.filename}"',
+                "ETag": f'"{found.digest}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
 
     @app.get("/legislation/definitions", tags=["legislation"])
     async def definitions(item: _ITEM, documents: _DOCUMENTS) -> schemas.Definitions:

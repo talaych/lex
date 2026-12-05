@@ -11,11 +11,15 @@ from __future__ import annotations
 import asyncio
 import gzip
 from collections import OrderedDict
-from typing import NamedTuple
+from typing import Generic, NamedTuple, TypeVar
+
+from pydantic import BaseModel
 
 from index.reader import Searcher
 from model.legislation import Legislation, SourceKind
 from utils.blobs import RawStore
+
+M = TypeVar("M", bound=BaseModel)
 
 
 class Original(NamedTuple):
@@ -27,15 +31,54 @@ class Original(NamedTuple):
     digest: str  # its hash, which names it in the store
 
 
+class ModelCache(Generic[M]):
+    """Loads gzipped JSON models from the blob store by their hash, and keeps a few in memory."""
+
+    def __init__(self, store: RawStore, model: type[M], size: int = 16) -> None:
+        self._store = store
+        self._model = model
+        self._size = size
+        self._cache: OrderedDict[str, M] = OrderedDict()
+        self._loading: dict[str, asyncio.Future[M]] = {}
+
+    async def get(self, digest: str) -> M:
+        """Returns the model stored under a hash. Concurrent calls for one hash share one load.
+
+        Raises:
+            LookupError: If the store does not hold it.
+        """
+        cached = self._cache.get(digest)
+        if cached is not None:
+            self._cache.move_to_end(digest)
+            return cached
+        pending = self._loading.get(digest)
+        if pending is None:
+            pending = self._loading[digest] = asyncio.ensure_future(self._load(digest))
+            pending.add_done_callback(lambda _: self._loading.pop(digest, None))
+        return await asyncio.shield(pending)
+
+    async def _load(self, digest: str) -> M:
+        model = await asyncio.to_thread(self._read, digest)
+        self._cache[digest] = model
+        if len(self._cache) > self._size:
+            self._cache.popitem(last=False)
+        return model
+
+    def _read(self, digest: str) -> M:
+        try:
+            data = self._store.get(digest)
+        except KeyError:
+            raise LookupError(f"the stored model {digest} is missing") from None
+        return self._model.model_validate_json(gzip.decompress(data))
+
+
 class Documents:
     """Loads the parsed model of an item."""
 
     def __init__(self, searcher: Searcher, store: RawStore, cache_size: int = 16) -> None:
         self._searcher = searcher
         self._store = store
-        self._size = cache_size
-        self._cache: OrderedDict[str, Legislation] = OrderedDict()
-        self._loading: dict[str, asyncio.Future[Legislation | None]] = {}
+        self._models = ModelCache(store, Legislation, cache_size)
 
     async def get(self, item: str) -> Legislation | None:
         """Returns the parsed model of an item, or None if the item is not indexed.
@@ -51,15 +94,7 @@ class Documents:
         digest = record.payload.get("model")
         if not digest:
             raise LookupError(f"{item} has no stored model")
-        cached = self._cache.get(digest)
-        if cached is not None:
-            self._cache.move_to_end(digest)
-            return cached
-        pending = self._loading.get(digest)
-        if pending is None:
-            pending = self._loading[digest] = asyncio.ensure_future(self._load(digest))
-            pending.add_done_callback(lambda _: self._loading.pop(digest, None))
-        return await asyncio.shield(pending)
+        return await self._models.get(digest)
 
     async def original(self, item: str) -> Original | None:
         """Returns the file that an item was made from, or None if the item is not indexed.
@@ -86,17 +121,3 @@ class Documents:
             f"{legislation.id.path.replace('/', '-')}.{'xml' if xml else 'pdf'}",
             source.content_hash,
         )
-
-    async def _load(self, digest: str) -> Legislation:
-        legislation = await asyncio.to_thread(self._read, digest)
-        self._cache[digest] = legislation
-        if len(self._cache) > self._size:
-            self._cache.popitem(last=False)
-        return legislation
-
-    def _read(self, digest: str) -> Legislation:
-        try:
-            data = self._store.get(digest)
-        except KeyError:
-            raise LookupError(f"the stored model {digest} is missing") from None
-        return Legislation.model_validate_json(gzip.decompress(data))

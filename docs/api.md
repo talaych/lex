@@ -4,7 +4,7 @@
 
 The `api` package is a FastAPI application. Search is served from the index; everything else about one document is read from the parsed model that the index points to. It imports `index`, `model` and `utils`, and never `scraper`.
 
-Run it with `uvicorn api.app:create_app --factory`. `LEX_RAW_STORE` (a directory, or `az://account/container`) is required. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY` and `LEX_INDEX_NAME` say where the index is (the defaults are the local Qdrant and the `lex_provisions` alias), and `LEX_DOCUMENT_CACHE_SIZE` how many parsed documents are kept in memory. Dense queries need `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`, as for indexing. The interactive description of every endpoint is at `/docs`.
+Run it with `uvicorn api.app:create_app --factory`. `LEX_RAW_STORE` (a directory, or `az://account/container`) is required. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_INDEX_NAME` and `LEX_AUXILIARY_INDEX_NAME` say where the index is (the defaults are the local Qdrant and the `lex_provisions` and `lex_auxiliary` aliases), and `LEX_DOCUMENT_CACHE_SIZE` how many parsed documents are kept in memory. Dense queries need `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`, as for indexing. The interactive description of every endpoint is at `/docs`.
 
 ### Choosing a document
 
@@ -23,9 +23,15 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `GET /legislation/provisions?uri=&format=` or `?item=&number=&format=` | provisions by URI or number, with their text (in the format asked for), the headings above them and their children |
 | `GET /legislation/definitions?item=` | the terms that the item's markup defines |
 | `GET /legislation/original?item=` | the file the item was made from: its CLML, or the PDF of an item that has no CLML text |
-| `GET /health` | whether the index can be read, and its embedding |
+| `POST /notes/search` | passages of explanatory notes, memoranda and policy notes (and notes by their title), with filters on the item and on the note (kind, form, whether it has text) |
+| `GET /legislation/notes?item=` | the item's notes: kind, form, title, date, counts of passages, addresses, and where to read each |
+| `GET /legislation/notes/passages?uri=&mentions=&format=` or `?item=&number=` | the passages of the notes that explain a provision, grouped by note, each tagged with how it matches |
+| `GET /legislation/notes/passage?note=&key=&format=` | one passage of a note, whole |
+| `GET /legislation/notes/text?note=&format=` | a whole note, as plain text, Markdown or an HTML fragment |
+| `GET /legislation/notes/original?note=` | the file a note was read from (XML or PDF), or for an HTML note the addresses of its pages |
+| `GET /health` | whether the index can be read, its embedding, and whether the notes collection exists |
 
-An item that is not in the index is 404. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage.
+An item that is not in the index is 404. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage. A note that is not in the index is 404, and every notes endpoint is 503 while the notes collection does not exist; the rest of the API does not depend on it.
 
 ### Search
 
@@ -61,12 +67,37 @@ The provisions of a PDF have ids and URIs made from their printed numbers, as CL
 
 ### Formats
 
-`format` on `/legislation/text` and `/legislation/provisions` is `text` (the default, the text that is indexed), `markdown` or `html`; the response says which in its `format` field. Markdown and HTML are rendered from the stored model, so they carry what the plain text leaves out: applied amendments in square brackets, repealed text as dots, tables, list labels, extents of concurrent variants, and the commentaries and footnotes that the text cites, as footnotes at the end (Markdown) or in an `aside` (HTML). HTML is a fragment with `class` and `data-*` attributes for provision kinds, levels, extents and URIs; text is escaped, and only `http(s)` and site-relative addresses are linked. Search results are always plain text. `children=false` leaves out sub-provisions in every format.
+`format` on `/legislation/text`, `/legislation/provisions` and the notes endpoints that return text is `text` (the default, the text that is indexed), `markdown` or `html`; the response says which in its `format` field. Markdown and HTML are rendered from the stored model, so they carry what the plain text leaves out: applied amendments in square brackets, repealed text as dots, tables, list labels, extents of concurrent variants, and the commentaries and footnotes that the text cites, as footnotes at the end (Markdown) or in an `aside` (HTML). HTML is a fragment with `class` and `data-*` attributes for provision kinds, levels, extents and URIs; text is escaped, and only `http(s)` and site-relative addresses are linked. Search results are always plain text. `children=false` leaves out sub-provisions in every format.
 
 ### Definitions
 
 The list is only what the source's markup marks as a defined term (a `Term` element with an id), with the paragraph that holds it. Coverage varies: in a sample, every definition of the Acts of the Scottish Parliament was marked, about a tenth of those of statutory instruments, and none of those of Acts of the UK Parliament. An empty list is not evidence that an item defines nothing, so the endpoint's description says that the interpretation provisions should be read too. Where a definition goes on in sub-paragraphs, those are in the provision's text and not in the entry. Terms in text that the item inserts into other legislation (quoted amendments) are not listed.
 
+### Notes
+
+A note is the document that accompanies an item and explains it: the explanatory notes of an Act or Measure, the explanatory memorandum of a statutory instrument or Order, the policy note or executive note of a Scottish instrument. They are in their own collection (`lex_auxiliary`) and are not part of the item's text. An item has none, one or several (a memorandum can be revised and published again). `note` in the notes endpoints is the identity of a note, as `GET /legislation/notes` gives it (the address of the note on the site, or of its PDF), and `key` is the key of one of its passages.
+
+A note is read from one of three forms, and `form` says which:
+
+- `en_xml`: the XML of the notes (Acts to about 2015, the Acts of the devolved legislatures and of Northern Ireland, and some Orders).
+- `en_html`: the pages of the notes (Acts from about 2016), one for each division.
+- `pdf_text` and `pdf_raw`: a PDF (the memoranda of statutory instruments, Scottish policy and executive notes, and the PDF of an Act's notes when the Act has no other form). A PDF with a text layer is read to text (`pdf_text`). One with no usable text layer is only held as a file (`pdf_raw`, `has_text` false): it has no passages and no text, is found by its title, and `GET /legislation/notes/text` for it is 409.
+
+A passage is the text under one heading, with its numbered paragraphs: the notes on one section, or one heading of an HTML note or of a PDF. The notes of a provision are found by the links that the passages hold, which are made best effort and differ by form (the full rules are in `index.md`):
+
+- XML notes link by the provisions that their headings and text cite, and HTML notes by headings such as `Section 5` or `Part 2`. A passage that names a part, chapter or schedule is linked to it, and so explains the provisions in it.
+- The memoranda and policy notes of instruments are linked to the item as a whole, and to no provision. For a provision of such an item `GET /legislation/notes/passages` has no passage, and its `hint` says that the item has notes that are not joined to it; read them with `GET /legislation/notes/text`.
+- A heading that is a topic with no number, or a citation that the item has no provision for, is not linked to a provision. Nothing is guessed from words.
+- A note describes the Act as enacted. A provision inserted later is not in it, and the note of an amending Act does not link to the provisions it amends in other Acts.
+
+An empty result for a provision is therefore not evidence that it has no commentary. `match` on a passage says how it is linked to the provision asked for: `title` (its heading names the provision), `container` (its heading names the part, chapter or schedule that holds it) or `mention` (its text cites it, which `mentions=true` includes; the response counts those it left out). Passages are linked to the unit that the index holds as one record (a section with its sub-provisions, or a schedule whose paragraphs are not records of their own), so section 6(2) has the passages of section 6, and a paragraph of such a schedule those of the schedule.
+
+A note search ranks passages by their text, and notes by their title, with the same `mode`, `fusion` and paging as the other searches. A result has the text cut at 2,000 characters, the note, the provisions that its heading names (`explains`) and the addresses to read the whole passage and the whole note. `has_text` chooses the passages of notes that have text (`true`) or the notes that have none (`false`).
+
+`GET /legislation/notes/text` and `GET /legislation/notes/passage` render from the stored note, in the formats above: footnotes of a note are carried as for an item, text is escaped in HTML, and only `http(s)` and site-relative addresses are linked.
+
+`GET /legislation/notes/original` returns the XML (`application/xml`) or PDF (`application/pdf`) that the note was read from, read from the blob store by the hash in the index record, with `Content-Disposition: inline`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing: the file is downloaded data and is never run or sniffed. An HTML note is several pages and is not served: the response is JSON with their `urls` on legislation.gov.uk.
+
 ### Not yet
 
-Notes (`lex_auxiliary`) and effects (what an item amended and what amended it).
+Effects (what an item amended and what amended it).

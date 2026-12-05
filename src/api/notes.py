@@ -1,0 +1,447 @@
+"""Notes: an item's notes from the notes collection, and their passages, text and files.
+
+The notes collection holds a record for each note and for each passage of one (`index.build_notes`).
+The note record holds the hash of the stored parsed note and of the files it was made from, which
+are in the same blob store as the parsed items. The list of an item's notes and the search are
+answered from the records alone. The passages that explain a provision are found by the join keys
+that the passage records hold, and read in Markdown or HTML from the stored note, which a few
+loads keep in memory. A passage's plain text is in its records.
+
+A collection that does not exist yet is `NotesUnavailable`, which the application answers with a 503
+while every other endpoint works.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from urllib.parse import urlencode
+
+from qdrant_client import AsyncQdrantClient, models
+from qdrant_client.http.exceptions import UnexpectedResponse
+
+from api import schemas
+from api.documents import ModelCache, Original
+from api.outline import Format, site_url
+from index.reader import Filters, Hit, Searcher
+from index.rooting import Rooting
+from model.legislation import Legislation
+from model.notes.note import Note
+from model.notes.passages import Passage, passages
+from model.render.html import to_html
+from model.render.format import number_label
+from model.render.markdown import to_markdown
+from model.render.text import inline_text, to_text
+from utils.blobs import RawStore
+
+_JOINED = ["explicit", "heading"]
+_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class NotesUnavailable(Exception):
+    """The notes collection does not exist."""
+
+
+class NoText(Exception):
+    """The note has no text, because it is a PDF that has no usable text layer."""
+
+
+@contextmanager
+def _available(name: str) -> Iterator[None]:
+    """Turns the error of a collection that does not exist into `NotesUnavailable`."""
+    try:
+        yield
+    except UnexpectedResponse as error:
+        if error.status_code == 404:
+            raise NotesUnavailable(f"the notes collection {name!r} is not available") from None
+        raise
+
+
+def link(path: str, **query: str) -> str:
+    """Returns an address on this API, relative to its root."""
+    return f"{path}?{urlencode(query)}"
+
+
+def ref(payload: dict, title: str | None = None) -> schemas.NoteRef:
+    """Returns what identifies a note, from a note record or a passage record."""
+    return schemas.NoteRef(
+        note=payload["note"],
+        kind=payload.get("note_kind"),
+        form=payload.get("form"),
+        title=title or (payload.get("heading") if payload.get("kind") == "note" else None),
+    )
+
+
+@dataclass(frozen=True)
+class Keys:
+    """What the passages on a provision are joined by: the provision, and the containers above."""
+
+    own: tuple[str, ...]  # the root of the record that holds the provision, or the container
+    above: tuple[str, ...]  # the containers that hold it, which are the `ancestors` of its records
+
+    @property
+    def joins(self) -> list[str]:
+        """Returns every key, for `Filters.joins`."""
+        return [*dict.fromkeys([*self.own, *self.above])]
+
+    def match(self, payload: dict) -> str | None:
+        """Returns how a passage record is joined to the provision, or None if it is not.
+
+        `title`: the heading of the passage names the provision. `container`: it names a part,
+        chapter or schedule that holds the provision. `mention`: the text of the passage cites
+        either. A heading is `refs_title` for a record and `refs_container` for a container.
+        """
+        title, inline = payload.get("refs_title", []), payload.get("refs_inline", [])
+        container = payload.get("refs_container", [])
+        if any(k in title or k in container for k in self.own):
+            return "title"
+        if any(k in title or k in container for k in self.above):
+            return "container"
+        if any(k in inline for k in self.joins):
+            return "mention"
+        return None
+
+
+async def keys_of(provisions: Searcher, legislation: Legislation, uri: str) -> Keys:
+    """Finds the keys that join passages to a provision, as the provision records have them.
+
+    The root of the record that holds the provision, and the `ancestors` of that record, are read
+    from the provisions collection. A container that is not a record's root takes the ancestors
+    that come before it in those of the first record below it.
+    """
+    item = legislation.id.path
+    targets = Rooting.of(legislation).locate(uri)
+    own = [t.uri for t in targets]
+    root = next((t.uri for t in targets if not t.container), None)
+    container = next((t.uri for t in targets if t.container), None)
+    if root is not None:
+        found = await provisions.lookup(
+            Filters(items=[item], uri=root, kinds=["provision"]), limit=1
+        )
+        above = found[0].payload.get("ancestors", []) if found else []
+    elif container is not None:
+        found = await provisions.lookup(
+            Filters(items=[item], ancestor=container, kinds=["provision"]), limit=1
+        )
+        ancestors = found[0].payload.get("ancestors", []) if found else []
+        above = ancestors[: ancestors.index(container)] if container in ancestors else []
+    else:
+        above = []
+    return Keys(tuple(own), tuple(a for a in above if a not in own))
+
+
+@dataclass(frozen=True)
+class Found:
+    """One passage of a note, with its records: more than one if it was split into chunks."""
+
+    note: str
+    key: str
+    records: list[Hit]  # in order of chunk
+
+    @property
+    def payload(self) -> dict:
+        """Returns the first record's payload, which holds the fields that chunks share."""
+        return self.records[0].payload
+
+    @property
+    def text(self) -> str:
+        """Returns the plain text of the passage."""
+        return "\n".join(r.payload.get("text", "") for r in self.records)
+
+
+def group(hits: list[Hit]) -> list[Found]:
+    """Groups the records of passages by passage, keeping the order of the first of each."""
+    found: dict[tuple[str, str], Found] = {}
+    for hit in hits:
+        payload = hit.payload
+        key = (payload["note"], payload["key"])
+        if key not in found:
+            found[key] = Found(*key, records=[])
+        found[key].records.append(hit)
+    return list(found.values())
+
+
+def explains(payload: dict) -> list[str]:
+    """Returns the provisions and containers whose headings a passage names."""
+    return [*payload.get("refs_title", []), *payload.get("refs_container", [])]
+
+
+class Notes:
+    """Reads notes: their records from the index, and their stored models and files."""
+
+    def __init__(
+        self,
+        searcher: Searcher,
+        client: AsyncQdrantClient,
+        name: str,
+        store: RawStore,
+        cache_size: int = 16,
+    ) -> None:
+        self._searcher = searcher
+        self._client = client
+        self._name = name
+        self._store = store
+        self._models = ModelCache(store, Note, cache_size)
+
+    async def available(self) -> bool:
+        """Returns whether the notes collection exists."""
+        try:
+            with _available(self._name):
+                await self._searcher.spec()
+        except NotesUnavailable:
+            return False
+        return True
+
+    async def search(self, query: str, filters: Filters, **options) -> list[Hit]:
+        """Searches the records of the notes collection; see `Searcher.search`."""
+        with _available(self._name):
+            return await self._searcher.search(query, filters, **options)
+
+    async def of_item(self, item: str) -> list[Hit]:
+        """Returns the note records of an item, in the order of their identities."""
+        with _available(self._name):
+            return await self._searcher.lookup(Filters(items=[item], kinds=["note"]))
+
+    async def records(self, notes: list[str]) -> dict[str, Hit]:
+        """Returns the note records of some notes, by identity."""
+        if not notes:
+            return {}
+        with _available(self._name):
+            hits = await self._searcher.lookup(Filters(notes=notes, kinds=["note"]))
+        return {h.payload["note"]: h for h in hits}
+
+    async def record(self, note: str) -> Hit | None:
+        """Returns the record of a note, or None if there is none."""
+        return (await self.records([note])).get(note)
+
+    async def passages(self, item: str, joins: list[str]) -> list[Hit]:
+        """Returns the passage records of an item joined to any of these keys.
+
+        They are in the order of their notes, and of their positions in them.
+        """
+        if not joins:
+            return []
+        with _available(self._name):
+            return await self._searcher.lookup(
+                Filters(items=[item], kinds=["passage"], joins=joins)
+            )
+
+    async def passage(self, note: str, key: str) -> list[Hit]:
+        """Returns the records of one passage, in order of chunk."""
+        with _available(self._name):
+            hits = await self._searcher.lookup(Filters(kinds=["passage"], notes=[note]))
+        return [h for h in hits if h.payload.get("key") == key]
+
+    async def info(self, record: Hit) -> schemas.NoteInfo:
+        """Returns a note of an item as the API shows it, with the counts of its passages."""
+        payload = record.payload
+        note = payload["note"]
+        base = Filters(kinds=["passage"], notes=[note]).to_qdrant()
+        assert base is not None
+        first = [*base.must, models.FieldCondition(key="chunk", match=models.MatchValue(value=0))]
+        joined = models.FieldCondition(key="join", match=models.MatchAny(any=_JOINED))
+        with _available(self._name):
+            total, with_joins = await asyncio.gather(
+                self._client.count(self._name, count_filter=models.Filter(must=first)),
+                self._client.count(self._name, count_filter=models.Filter(must=[*first, joined])),
+            )
+        has_text = bool(payload.get("has_text"))
+        raw = payload.get("raw", [])
+        return schemas.NoteInfo(
+            **ref(payload).model_dump(),
+            date=_date(payload.get("note_date")),
+            has_text=has_text,
+            ocr_layer=payload.get("note_ocr_layer"),
+            urls=payload.get("urls", []),
+            files=len(raw),
+            passages=total.count,
+            joined=with_joins.count,
+            text_url=link("/legislation/notes/text", note=note) if has_text else None,
+            original_url=link("/legislation/notes/original", note=note),
+        )
+
+    async def model(self, record: Hit) -> Note:
+        """Returns the stored parsed note that a note record points to.
+
+        Raises:
+            LookupError: If the record has no model, or the store does not hold it.
+        """
+        digest = record.payload.get("model")
+        if not digest:
+            raise LookupError(f"{record.payload['note']} has no stored model")
+        return await self._models.get(digest)
+
+    async def texts(self, record: Hit, found: list[Found], form: Format) -> list[str]:
+        """Returns the text of passages of one note in a format.
+
+        Plain text is that of the records. Markdown and HTML are rendered from the stored note,
+        with the footnotes it cites.
+
+        Raises:
+            LookupError: If the stored note is missing, or does not have a passage.
+        """
+        if form == "text":
+            return [f.text for f in found]
+        note = await self.model(record)
+        by_key = {p.key: p for p in passages(note)}
+        try:
+            return [_render_passage(by_key[f.key], note, form) for f in found]
+        except KeyError as error:
+            raise LookupError(f"the stored note has no passage {error.args[0]}") from None
+
+    async def render(self, record: Hit, form: Format) -> str:
+        """Returns the whole text of a note in a format.
+
+        Raises:
+            NoText: If the note has no text.
+            LookupError: If the stored note is missing.
+        """
+        if not record.payload.get("has_text"):
+            raise NoText(record.payload["note"])
+        note = await self.model(record)
+        render = to_text if form == "text" else to_markdown if form == "markdown" else to_html
+        return render(note)
+
+    async def original(self, record: Hit) -> Original | None:
+        """Returns the file that a note was read from, or None if it is not one file to serve.
+
+        An HTML note is several pages and is not served: the pages are not ours to send as a
+        page of this site. Other notes are one XML or PDF file.
+
+        Raises:
+            LookupError: If the store does not hold the file.
+        """
+        payload = record.payload
+        raw = payload.get("raw", [])
+        form = payload.get("form")
+        if form == "en_html" or len(raw) != 1:
+            return None
+        try:
+            data = await asyncio.to_thread(self._store.get, raw[0])
+        except KeyError:
+            raise LookupError(f"the stored file {raw[0]} is missing") from None
+        xml = form == "en_xml"
+        name = _FILENAME.sub("-", f"{payload['item'].replace('/', '-')}-{payload['note_kind']}")
+        return Original(
+            data,
+            "application/xml" if xml else "application/pdf",
+            f"{name}-{_FILENAME.sub('', raw[0])[:8]}.{'xml' if xml else 'pdf'}",
+            raw[0],
+        )
+
+
+def _render_passage(passage: Passage, note: Note, form: Format) -> str:
+    render = to_markdown if form == "markdown" else to_html
+    return render(passage.provision, document=note)
+
+
+def _date(value: str | None) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def hint(records: list[Hit], mentioned: int) -> str | None:
+    """Says what the item has, for a provision that no passage is joined to.
+
+    Args:
+        records: The note records of the item.
+        mentioned: How many passages only mention the provision.
+    """
+    if mentioned:
+        return (
+            f"{mentioned} passage{'s' if mentioned != 1 else ''} only mention this provision;"
+            " `mentions=true` includes them."
+        )
+    if not records:
+        return "The item has no notes in the index."
+    with_text = sum(1 for r in records if r.payload.get("has_text"))
+    return (
+        f"The item has {len(records)} note{'s' if len(records) != 1 else ''}"
+        f" ({with_text} with text) and none of their passages is joined to this provision."
+        " Notes describe the item as enacted, and a passage is joined only by the provisions"
+        " that it cites or names. `GET /legislation/notes` lists them."
+    )
+
+
+def passage_out(
+    found: Found, text: str, form: Format, match: str | None = None
+) -> schemas.NotePassage:
+    """Returns a passage as the API shows it, with its text in a format."""
+    payload = found.payload
+    return schemas.NotePassage(
+        key=found.key,
+        heading=payload.get("heading"),
+        breadcrumb=payload.get("breadcrumb", []),
+        paragraphs=payload.get("paragraphs", []),
+        page=payload.get("page"),
+        join=payload.get("join"),
+        match=match,
+        format=form,
+        text=text,
+    )
+
+
+async def provision_notes(
+    notes: Notes,
+    provisions: Searcher,
+    legislation: Legislation,
+    provision,
+    *,
+    about: schemas.Summary,
+    records: dict[str, Hit],
+    mentions: bool,
+    form: Format,
+) -> schemas.ProvisionNotes:
+    """Finds the passages of an item's notes that explain a provision.
+
+    Args:
+        notes: The notes.
+        provisions: The searcher of the provisions collection, which holds the `ancestors`.
+        legislation: The item.
+        provision: The provision, as `outline.Located` has it.
+        about: The `Summary` of the item.
+        records: The note records of the item, by identity.
+        mentions: Whether to include the passages that only mention the provision.
+        form: The format of the text.
+    """
+    node = provision.provision
+    keys = await keys_of(provisions, legislation, node.uri) if node.uri else Keys((), ())
+    hits = await notes.passages(legislation.id.path, keys.joins)
+    tagged = [(f, keys.match(f.payload)) for f in group(hits)]
+    tagged = [(f, m) for f, m in tagged if m]
+    mentioned = sum(1 for _, m in tagged if m == "mention")
+    if not mentions:
+        tagged = [(f, m) for f, m in tagged if m != "mention"]
+    by_note: dict[str, list[tuple[Found, str]]] = {}
+    for found, match in tagged:
+        by_note.setdefault(found.note, []).append((found, match))
+    grouped = []
+    for note, pairs in by_note.items():
+        record = records.get(note)
+        if record is None:
+            continue
+        texts = await notes.texts(record, [f for f, _ in pairs], form)
+        grouped.append(
+            schemas.NotePassages(
+                note=ref(record.payload),
+                passages=[
+                    passage_out(f, text, form, match) for (f, match), text in zip(pairs, texts)
+                ],
+            )
+        )
+    return schemas.ProvisionNotes(
+        document=about,
+        uri=node.uri,
+        url=site_url(node.uri),
+        number=number_label(node) or None,
+        heading=inline_text(node.title) or None,
+        notes=grouped,
+        mentioned=0 if mentions else mentioned,
+        hint=None if grouped else hint(list(records.values()), 0 if mentions else mentioned),
+    )
