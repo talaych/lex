@@ -42,11 +42,6 @@ from utils.blobs import RawStore
 # entirely changed.
 PARSE_VERSION = "4"
 
-# The same for the explanatory notes of an item (`scraper.parse_explanatory_notes`): an item whose
-# notes were parsed with another value is pending an explanatory notes parse. It is raised whenever
-# a change to the explanatory notes model or to one of its converters can alter the output.
-EXPLANATORY_NOTES_PARSE_VERSION = "1"
-
 _PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_VISION)
 
 
@@ -119,25 +114,6 @@ def _from_pdf(store: RawStore, record: ItemRecord, pdf_hash: str) -> Legislation
         source = source.model_copy(update={"transcriber": transcript.transcriber})
         return legislation_from_transcript(transcript.pages, metadata, source=source)
     return legislation_from_text_pdf(store.get(pdf_hash), metadata, source=source)
-
-
-def load_model(store: RawStore, record: ItemRecord) -> Legislation:
-    """Reads the parsed model that an item's last parse stored.
-
-    Args:
-        store: The raw store.
-        record: The item's record, whose `model_hash` names the model.
-
-    Returns:
-        The model.
-
-    Raises:
-        ValueError: If the item has not been parsed.
-        KeyError: If the model is not in the store.
-    """
-    if record.model_hash is None:
-        raise ValueError("the item has no parsed model")
-    return Legislation.model_validate_json(gzip.decompress(store.get(record.model_hash)))
 
 
 def _classify(record: ItemRecord, new: Fingerprint, source_after: SourceKind) -> ItemChange:

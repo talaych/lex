@@ -53,8 +53,7 @@ from model.explanatory_notes.select import (
 )
 from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, LegislationMetadata
-from scraper.fetch import get_pdf
-from scraper.http import Fetcher, FetchError
+from scraper.http import Fetcher, FetchError, get_pdf
 from scraper.source import document_marker, explanatory_notes_marker, read_metadata
 from scraper.store.state import ExplanatoryNoteRecord, ItemRecord
 from utils.blobs import RawStore

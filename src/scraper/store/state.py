@@ -251,7 +251,7 @@ def explanatory_notes_parse_key(notes_hash: str, model_hash: str, parse_version:
         notes_hash: `ItemRecord.notes_hash`.
         model_hash: `ItemRecord.model_hash`, the item's parsed model that the links are resolved
             against.
-        parse_version: `scraper.parse.EXPLANATORY_NOTES_PARSE_VERSION`.
+        parse_version: `scraper.explanatory_notes.parse.EXPLANATORY_NOTES_PARSE_VERSION`.
 
     Returns:
         The three joined by `+`.

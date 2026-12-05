@@ -27,10 +27,10 @@ from pydantic import BaseModel, ConfigDict
 
 from model.legislation.pdf.route import Route, TranscriptionPolicy, choose_route
 from model.pdf.extract import PROBE_PAGES, read_pages
-from scraper.fetch import source_hash
+from scraper.legislation.fetch import source_hash
+from scraper.legislation.vision import TranscriptionError, VisionTranscriber
 from scraper.source import Transcript, read_metadata, store_transcript
 from scraper.store.state import ItemRecord
-from scraper.vision import TranscriptionError, VisionTranscriber
 from utils.blobs import RawStore
 
 

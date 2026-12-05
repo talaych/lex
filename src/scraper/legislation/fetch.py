@@ -20,8 +20,8 @@ A transcript of the PDF is dropped from the record when the PDF changes or goes,
 deletes its file too.
 
 The metadata is also read for the explanatory notes that it lists, whose marker
-(`source.explanatory_notes_marker`) is set on the record. That costs no request: the notes
-themselves are fetched by `fetch_explanatory_notes`.
+(`scraper.source.explanatory_notes_marker`) is set on the record. That costs no request: the notes
+themselves are fetched by `scraper.explanatory_notes.fetch`.
 """
 
 from __future__ import annotations
@@ -30,25 +30,22 @@ import datetime as dt
 import io
 import logging
 from enum import StrEnum
-from urllib.parse import urlsplit
 
 from lxml import etree
 from pydantic import BaseModel, ConfigDict
 
 from model.clml.provisions import CLASS_CONTAINERS
 from model.clml.xml import LEGISLATION
-from model.identity import normalise_uri
-from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
+from model.legislation import Legislation, Source, SourceKind
 from model.legislation.clml import Parser
 from model.legislation.pdf.select import choose_pdf
-from scraper.http import FetchError, Fetcher
-from scraper.source import explanatory_notes_marker
+from scraper.http import Fetcher, FetchError, get_pdf
+from scraper.source import document_marker, explanatory_notes_marker
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
 
 logger = logging.getLogger(__name__)
 
-_PDF_MAGIC = b"%PDF"
 _XML_TYPES = {"application/xml", "text/xml"}
 
 
@@ -231,7 +228,9 @@ def _fetch_pdf(
     document = choose_pdf(metadata)
     if document is None:
         raise ValueError("the item has no text and lists no PDF")
-    marker = _pdf_marker(document)
+    # A PDF that states neither date nor size has no marker, because nothing would then show that
+    # it changed.
+    marker = None if document.date is None and document.size is None else document_marker(document)
     stands = (
         marker is not None
         and record.pdf_marker == marker
@@ -278,45 +277,3 @@ def _scan(body: bytes) -> tuple[str, bool]:
     if root is None:
         raise etree.XMLSyntaxError("empty document", 0, 0, 0)
     return str(root.tag), False
-
-
-def _pdf_marker(document: AssociatedDocument) -> str | None:
-    """Returns the marker of a PDF: its address, date and size as the metadata gives them.
-
-    The form is `<address>|<date>|<size>`, with an empty field for a value the metadata omits.
-    The address is part of it because a revised version of an item is another file whose date and
-    size can be the same. A PDF that states neither date nor size has no marker, because nothing
-    would then show that it changed.
-    """
-    if document.date is None and document.size is None:
-        return None
-    date = "" if document.date is None else document.date.isoformat()
-    size = "" if document.size is None else str(document.size)
-    return f"{document.uri}|{date}|{size}"
-
-
-def get_pdf(fetcher: Fetcher, document: AssociatedDocument) -> bytes | None:
-    """Downloads a PDF named by the metadata, checking that it is one.
-
-    Returns None, with a warning, if the site answers 404: some items list a PDF that it does not
-    hold, and the item is then kept as metadata only.
-
-    The request is made for the path of the document's address, so it goes to the site that the
-    fetcher is set up for.
-
-    Raises:
-        ValueError: If the answer is not a PDF and not a 404.
-        FetchError: If the request failed.
-    """
-    address = urlsplit(normalise_uri(document.uri))
-    response = fetcher.get(f"{address.path}?{address.query}" if address.query else address.path)
-    if response.status == 404:
-        logger.warning("PDF %s is listed but not served", document.uri)
-        return None
-    if response.status != 200:
-        raise ValueError(f"PDF {document.uri}: status {response.status}")
-    if not response.body.startswith(_PDF_MAGIC):
-        raise ValueError(f"PDF {document.uri}: not a PDF (content type {response.content_type!r})")
-    if "pdf" not in response.content_type.lower():
-        logger.warning("PDF %s served as %r", document.uri, response.content_type)
-    return response.body

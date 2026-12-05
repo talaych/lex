@@ -33,6 +33,12 @@ from index.writer import Index, Plan
 from model.identity import LegislationId
 from model.legislation import SourceKind
 from scraper.config import Mode, Scope, Settings
+from scraper.explanatory_notes.fetch import fetch_explanatory_notes_item
+from scraper.explanatory_notes.parse import (
+    EXPLANATORY_NOTES_PARSE_VERSION,
+    load_explanatory_note,
+    parse_explanatory_notes_item,
+)
 from scraper.feeds.listing import iter_listing
 from scraper.feeds.publication_log import (
     ContentType,
@@ -41,15 +47,14 @@ from scraper.feeds.publication_log import (
     iter_publication_log,
 )
 from scraper.feeds.snapshot import Snapshot, take_snapshot
-from scraper.fetch import Outcome, fetch_item
-from scraper.fetch_explanatory_notes import fetch_explanatory_notes_item
 from scraper.http import Fetcher
-from scraper.parse import EXPLANATORY_NOTES_PARSE_VERSION, PARSE_VERSION, load_model, parse_item
-from scraper.parse_explanatory_notes import load_explanatory_note, parse_explanatory_notes_item
+from scraper.legislation.fetch import Outcome, fetch_item
+from scraper.legislation.parse import PARSE_VERSION, parse_item
+from scraper.legislation.transcribe import transcribe_item
+from scraper.legislation.vision import VisionTranscriber
 from scraper.report import ChangeKind, ItemChange, RunReport
+from scraper.source import load_model
 from scraper.store.state import ExplanatoryNotesIndexedRecord, IndexedRecord, ItemRecord, State
-from scraper.transcribe import transcribe_item
-from scraper.vision import VisionTranscriber
 from utils.blobs import RawStore
 
 log = logging.getLogger(__name__)

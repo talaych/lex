@@ -139,7 +139,7 @@ class Settings(BaseModel):
     auxiliary_index_name: str = "lex_auxiliary"  # the alias of the notes collection
     embedding_cache: str | None = None  # a directory that keeps embedded vectors by text hash
     # How readily a vision model reads a PDF in place of its text layer. The model is reached with
-    # the environment of the embeddings unless it has its own; see `scraper.vision.VisionSettings`.
+    # the environment of the embeddings unless it has its own; see `scraper.legislation.vision.VisionSettings`.
     transcription_policy: TranscriptionPolicy = TranscriptionPolicy.ALL_SCANNED
 
     @classmethod

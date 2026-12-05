@@ -7,7 +7,7 @@ text is extracted, so that the transcript goes through the same rules as any oth
 
 Calling a model needs credentials and a network, which this package has none of. The caller gives
 a `Transcriber`, a function from the bytes of a PDF to the text of each of its pages;
-`scraper.vision.VisionTranscriber` is the one that calls the model.
+`scraper.legislation.vision.VisionTranscriber` is the one that calls the model.
 """
 
 from __future__ import annotations

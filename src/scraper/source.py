@@ -3,6 +3,9 @@
 It also gives the markers that say whether what the metadata lists of an item's explanatory notes
 has changed.
 
+The parsed model that an item's last parse stored (`load_model`) is read by the stages that depend
+on it: the index stages and the explanatory notes parse.
+
 The transcribe and parse stages both read an item's metadata from its stored CLML, and the parse
 stage reads the transcript that the transcribe stage stored. A transcript is a vision model's
 reading of every page of the item's PDF, as gzipped JSON in the raw store, with the identity of
@@ -16,7 +19,13 @@ import gzip
 from pydantic import BaseModel, ConfigDict
 
 from model.explanatory_notes.select import choose_explanatory_notes
-from model.legislation import AssociatedDocument, LegislationMetadata, Source, SourceKind
+from model.legislation import (
+    AssociatedDocument,
+    Legislation,
+    LegislationMetadata,
+    Source,
+    SourceKind,
+)
 from model.legislation.clml import Parser
 from scraper.http import SITE
 from scraper.store.state import ItemRecord
@@ -53,6 +62,25 @@ def read_metadata(store: RawStore, record: ItemRecord) -> LegislationMetadata:
     if record.xml_hash is None:
         raise ValueError("the item has no fetched files")
     return Parser(clml_source(record)).parse_metadata(store.get(record.xml_hash))
+
+
+def load_model(store: RawStore, record: ItemRecord) -> Legislation:
+    """Reads the parsed model that an item's last parse stored.
+
+    Args:
+        store: The raw store.
+        record: The item's record, whose `model_hash` names the model.
+
+    Returns:
+        The model.
+
+    Raises:
+        ValueError: If the item has not been parsed.
+        KeyError: If the model is not in the store.
+    """
+    if record.model_hash is None:
+        raise ValueError("the item has no parsed model")
+    return Legislation.model_validate_json(gzip.decompress(store.get(record.model_hash)))
 
 
 def store_transcript(store: RawStore, transcript: Transcript) -> str:

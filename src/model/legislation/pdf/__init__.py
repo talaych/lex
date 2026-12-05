@@ -26,6 +26,6 @@ on, but not extent, dates, status or annotations. `source.kind` records how the 
 consumers can tell, and `SourceKind.supersedes` says which of two bodies of one item is kept.
 
 Fetching the PDF, calling a vision model, storing the PDF and the transcript, and replacing a
-fallback when CLML text later appears are the scraper's concern (`scraper.transcribe`).
+fallback when CLML text later appears are the scraper's concern (`scraper.legislation.transcribe`).
 Everything here works on bytes and models.
 """

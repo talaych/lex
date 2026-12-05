@@ -26,9 +26,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from model.explanatory_notes import html, xml
 from model.explanatory_notes.explanatory_note import ExplanatoryNote, ExplanatoryNoteForm
 from model.explanatory_notes.pdf import parse_pdf
-from scraper.parse import EXPLANATORY_NOTES_PARSE_VERSION, load_model
+from scraper.source import load_model
 from scraper.store.state import ExplanatoryNoteRecord, ItemRecord, explanatory_notes_parse_key
 from utils.blobs import RawStore
+
+# Identifies the conversion of an item's explanatory notes. An item whose notes were parsed with
+# another value is pending an explanatory notes parse. It is raised whenever a change to the
+# explanatory notes model or to one of its converters can alter the output.
+EXPLANATORY_NOTES_PARSE_VERSION = "1"
 
 
 class ExplanatoryNotesParseResult(BaseModel):

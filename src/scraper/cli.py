@@ -51,13 +51,13 @@ from index.schema import AUXILIARY, PROVISIONS
 from index.writer import Index
 from model.identity import LegislationId
 from scraper.config import Mode, Scope, Settings
+from scraper.explanatory_notes.parse import EXPLANATORY_NOTES_PARSE_VERSION
 from scraper.feeds.snapshot import take_snapshot
 from scraper.http import Fetcher
-from scraper.parse import EXPLANATORY_NOTES_PARSE_VERSION
+from scraper.legislation.vision import StorePageCache, VisionSettings, VisionTranscriber
 from scraper.report import ChangeKind, RunReport
 from scraper.scraper import Scraper
 from scraper.store.state import State
-from scraper.vision import StorePageCache, VisionSettings, VisionTranscriber
 from utils.blobs import open_raw_store
 
 # The commands that take a scope.

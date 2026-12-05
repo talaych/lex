@@ -53,7 +53,7 @@ Each entry ends with a status that says how much of the advice on the rule is do
 
 Two terms recur. **Drift** is a line reported to the `Drift` collector while conversion carries on. **Silent** means that no drift line is produced.
 
-References to code have the form `module:function`, where the module is a file in `src/model`, `src/model/clml` or `src/model/legislation/clml` (`parser` and `metadata` are in the last). The `N` entries name files in `src/model/explanatory_notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_explanatory_notes`, `parse_explanatory_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_explanatory_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for explanatory notes.
+References to code have the form `module:function`, where the module is a file in `src/model`, `src/model/clml` or `src/model/legislation/clml` (`parser` and `metadata` are in the last). The `N` entries name files in `src/model/explanatory_notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`explanatory_notes.fetch`, `explanatory_notes.parse`, `scraper`, `feeds.publication_log`) and `src/index` (`build_explanatory_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for explanatory notes.
 
 ## Summary
 
@@ -3170,7 +3170,7 @@ The conversion of a PDF into the body of an item (`src/model/legislation/pdf`), 
 - **The rule**: CLML ranks above a vision transcription, which ranks above a text layer. A body replaces one of equal or lower rank, and never a higher one.
 - **Basis**: C.
 - **Rating**: Sound.
-- **Status**: **Closed.** The transcribe stage keeps a transcript that a later policy would not have made (`scraper.transcribe`).
+- **Status**: **Closed.** The transcribe stage keeps a transcript that a later policy would not have made (`scraper.legislation.transcribe`).
 
 #### F-04 Lines from characters
 
@@ -3258,7 +3258,7 @@ The conversion of a PDF into the body of an item (`src/model/legislation/pdf`), 
 
 #### F-11 The transcription call
 
-- **Where**: `scraper.vision:VisionTranscriber`, `scraper.vision:VisionSettings`, `scraper.vision:PageCache`.
+- **Where**: `scraper.legislation.vision:VisionTranscriber`, `scraper.legislation.vision:VisionSettings`, `scraper.legislation.vision:PageCache`.
 - **Purpose**: Get the transcript (F-10) of each page of a PDF from a vision model, for a document of any length.
 - **The rule**: Each page is rendered in greyscale at 200 dpi (the long side at most 2400 px) and sent with the prompt as one request to the `gpt-6-luna` deployment on Foundry, through the Responses API, at `low` reasoning effort. At most 8 requests are in flight, counted across every document on one transcriber, and a document has at most 16 pages rendered and waiting. There is no limit to the number of pages. A request is tried up to 5 times if the status is 408, 409, 429 or 5xx, or the connection fails, after 2 s doubling or the `Retry-After`, at most 60 s. Any other status, a response cut short at 16,000 tokens, or a page out of attempts fails the document, and the pages in flight stop at their next attempt. If a `PageCache` is given, a page is looked up by the hash of its image, the model, the effort and the prompt, and every page that comes back is kept, so that a second attempt asks only for the pages that are missing; a cache that fails is a miss. `Source.transcriber` is the deployment, effort and a hash of the prompt, so that a change to any of them is a different source.
 - **Basis**: C, for the choices; D for the effort, which was measured.
@@ -3331,7 +3331,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-04 What is a note on the site, and what is not
 
-- **Where**: `fetch_explanatory_notes:_get_xml`, `fetch_explanatory_notes:_get_html`, `fetch_explanatory_notes:_find`, `xml:has_body`.
+- **Where**: `explanatory_notes.fetch:_get_xml`, `explanatory_notes.fetch:_get_html`, `explanatory_notes.fetch:_find`, `xml:has_body`.
 - **Purpose**: Fetch real notes, and treat the answers of the site that look like notes and are not as "no notes".
 - **The rule**: The XML route is `{path}/notes/data.xml`. It is a note only if the root is `EN` and `ExplanatoryNotes/Body` exists. A 200 `EN` that has only metadata (a stub) and a 404 are misses. Any other status, or a content type that is not XML, is a failure. The HTML route starts at `{path}/notes/division/1/index.htm`. A 404, or a first page with no `article`, is a miss. The other divisions are the `../{k}/index.htm` links of the table of contents of that page that stay in the same note on the same site (at most 500), fetched in order. A division that is not 200 fails the item. A PDF that the site lists and does not serve is left out with a warning. The Welsh XML variant (`notes/welsh`) is never requested. An item whose documents all miss has no notes, which is a result.
 - **Basis**: B.
@@ -3342,7 +3342,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-05 Change detection by content
 
-- **Where**: `fetch_explanatory_notes:fetch_explanatory_notes_item`, `html:article_hash`, `source:explanatory_notes_marker`, `source:document_marker`.
+- **Where**: `explanatory_notes.fetch:fetch_explanatory_notes_item`, `html:article_hash`, `source:explanatory_notes_marker`, `source:document_marker`.
 - **Purpose**: Know whether a note changed without trusting the headers of a response.
 - **The rule**: The hash of a note document is the hash of the bytes of its XML or PDF. For HTML notes it is the hash of the text of the `article` of each page, with whitespace folded, so that a change to the furniture of the page or a markup change that leaves the words alone does not change it. `ETag`, `Last-Modified` and `dc:modified` are not read. A note whose hash is unchanged keeps its stored files and its parsed model. A note that the site no longer serves is dropped with its files. A PDF whose marker (address, date and size in the metadata) is unchanged is not requested again unless the fetch is forced, and is requested again always if the metadata gives it neither a date nor a size.
 - **Basis**: C.
@@ -3352,7 +3352,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-06 Explanatory notes failures are their own, and what makes a fetch pending
 
-- **Where**: `scraper:Scraper.fetch_explanatory_notes`, `fetch_explanatory_notes:fetch_explanatory_notes_item`.
+- **Where**: `scraper:Scraper.fetch_explanatory_notes`, `explanatory_notes.fetch:fetch_explanatory_notes_item`.
 - **Purpose**: A fault in the notes of an item must not demote the item's legislation.
 - **The rule**: The fetch, parse and index stages of notes have their own state and lease. A fetch that fails after its retries, or an answer that cannot be used, raises the item's notes failure count and leaves the notes pending. The item's own `failures` do not change. The raw files of an item are stored only once every request has succeeded. An item is pending if its metadata lists notes that have not been fetched, or lists none and some were, or its notes were marked stale. A stale item has every file requested again, a PDF included. `--older-than DAYS` also takes the items whose notes were last fetched longer ago than that, with every file requested again and the hash deciding.
 - **Basis**: C.
@@ -3372,7 +3372,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-08 The explanatory notes parse stage
 
-- **Where**: `parse_explanatory_notes:parse_explanatory_notes_item`, `parse_explanatory_notes:_convert`, `parse:EXPLANATORY_NOTES_PARSE_VERSION`.
+- **Where**: `explanatory_notes.parse:parse_explanatory_notes_item`, `explanatory_notes.parse:_convert`, `explanatory_notes.parse:EXPLANATORY_NOTES_PARSE_VERSION`.
 - **Purpose**: Convert the stored files offline, and again when only the join target changes.
 - **The rule**: Each note document is converted by the converter of its form with the set `known` of the URIs of the item's provisions from its parsed model (without variants). The model is stored as gzipped JSON in the raw store. A parse is of a key: the content hash of the notes (with each note's address, kind, fallback status, title and date), the hash of the item's model and `EXPLANATORY_NOTES_PARSE_VERSION`. A change to any of them is a pending parse, and nothing else is. A parse never deletes the models it replaces. A PDF with no usable text is a note with `has_text` false and is not a failure. A converter error is a failure of the item's notes.
 - **Basis**: C.
@@ -3403,7 +3403,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-11 A note in Welsh is refused
 
-- **Where**: `xml:_welsh`, `fetch_explanatory_notes:_find`.
+- **Where**: `xml:_welsh`, `explanatory_notes.fetch:_find`.
 - **Purpose**: Keep to the English text, and never merge two notes that share an identity.
 - **The rule**: The English route never returns Welsh. The Welsh variant is at `notes/welsh/data.xml` and has the `IdURI` of the English note, so a note is never keyed by its `IdURI` alone. The route is never requested, and a note whose `xml:lang` or `dc:language` is `cy` is refused. Welsh and bilingual PDFs are N-01.
 - **Basis**: C.

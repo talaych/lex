@@ -4,7 +4,8 @@ Every request, including each redirect hop, goes through one limiter, so a proce
 `Settings.requests_per_second`. The site answers a first request for an uncached resource with a
 transient server error now and then, and its error pages are HTML with a success-looking status in
 some cases, so the client retries server errors and reports the content type for the caller to
-check.
+check. `get_pdf` downloads a PDF that an item's metadata lists, for the stages of both legislation
+and explanatory notes.
 """
 
 from __future__ import annotations
@@ -17,10 +18,13 @@ import random
 import threading
 import time
 from typing import TYPE_CHECKING, Self
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict
+
+from model.identity import normalise_uri
+from model.legislation import AssociatedDocument
 
 if TYPE_CHECKING:
     from scraper.config import Settings
@@ -32,6 +36,7 @@ _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MAX_REDIRECTS = 10
 _MAX_RETRY_AFTER = 60.0  # seconds; a longer `Retry-After` is clamped to this
 _JITTER = 0.1  # the retry delay grows by up to this fraction, at random
+_PDF_MAGIC = b"%PDF"
 
 
 class FetchError(Exception):
@@ -190,6 +195,33 @@ class Fetcher:
             if limited:
                 self._hold_off(delay)
             time.sleep(delay)
+
+
+def get_pdf(fetcher: Fetcher, document: AssociatedDocument) -> bytes | None:
+    """Downloads a PDF named by the metadata, checking that it is one.
+
+    Returns None, with a warning, if the site answers 404: some items list a PDF that it does not
+    hold, and the item is then kept as metadata only.
+
+    The request is made for the path of the document's address, so it goes to the site that the
+    fetcher is set up for.
+
+    Raises:
+        ValueError: If the answer is not a PDF and not a 404.
+        FetchError: If the request failed.
+    """
+    address = urlsplit(normalise_uri(document.uri))
+    response = fetcher.get(f"{address.path}?{address.query}" if address.query else address.path)
+    if response.status == 404:
+        logger.warning("PDF %s is listed but not served", document.uri)
+        return None
+    if response.status != 200:
+        raise ValueError(f"PDF {document.uri}: status {response.status}")
+    if not response.body.startswith(_PDF_MAGIC):
+        raise ValueError(f"PDF {document.uri}: not a PDF (content type {response.content_type!r})")
+    if "pdf" not in response.content_type.lower():
+        logger.warning("PDF %s served as %r", document.uri, response.content_type)
+    return response.body
 
 
 def _join(base: str, url: str) -> str:

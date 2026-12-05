@@ -51,20 +51,14 @@ which items are new. The raw bytes are only a cheap first check, because the sam
 serialise differently from one request to the next.
 
     config.py          settings, and the scope (types, years, items) of a run
-    http.py            the rate-limited HTTP client for legislation.gov.uk
+    http.py            the rate-limited HTTP client for legislation.gov.uk, and the download of the
+                       PDFs that an item's metadata lists
     feeds/             the Atom feeds: listings, the publication log, the type facets
-    fetch.py           the fetch stage: one item to raw files
-    fetch_explanatory_notes.py
-                       the explanatory notes fetch stage: an item's notes to raw files, by the
-                       content hash
-    transcribe.py      the transcribe stage: how a PDF is read, and its transcript
-    vision.py          the vision model client, its settings and its page cache
-    source.py          an item's stored files: its CLML metadata and its transcript, and the
-                       markers of its explanatory notes
-    parse.py           the parse stage: raw files to a model, a fingerprint and a change
-    parse_explanatory_notes.py
-                       the explanatory notes parse stage: an item's raw note files to
-                       `ExplanatoryNote` models
+    legislation/       the stages of an item's legislation text (`fetch`, `transcribe`, `parse`),
+                       and the vision model client (`vision`)
+    explanatory_notes/ the stages of an item's explanatory notes (`fetch`, `parse`)
+    source.py          an item's stored files: its CLML metadata, its transcript and its parsed
+                       model, and the markers of its explanatory notes
     report.py          what a run did to each item, and the counts for the run
     store/             the state database (the raw store is `utils.blobs`)
     scraper.py         `Scraper`, which runs the stages
