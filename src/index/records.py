@@ -46,7 +46,6 @@ class Indexed(StrEnum):
     INTEGER = "integer"  # exact match and range
     DATETIME = "datetime"  # range
     BOOL = "bool"
-    TEXT = "text"  # words, for matching a phrase
 
 
 @dataclass(frozen=True)
@@ -113,8 +112,7 @@ DOCUMENT_FIELDS: tuple[Field, ...] = (
     Field(
         "alt_numbers", Indexed.KEYWORD, lambda d: [f"{a.category}:{a.value}" for a in d.alt_numbers]
     ),
-    # Matched as a phrase to find an item by its title.
-    Field("title", Indexed.TEXT, lambda d: d.title),
+    Field("title", None, lambda d: d.title),  # stored for display; the document record holds it
     # The site's subject tags.
     Field("subjects", Indexed.KEYWORD, lambda d: d.subjects),
     # When it became law.

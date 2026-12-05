@@ -79,7 +79,7 @@ The document title is in the breadcrumb of every record, so a change to the titl
 
 ### Reading
 
-`Searcher.search(query, filters)` runs a hybrid search over the alias. `Filters` takes the item, type, category, legislature, year range, extent, statuses to exclude, `confers_power`, note types, part, URI, ancestor and a title (documents whose title has all the words). `Searcher.lookup(filters)` returns records by their fields in document order, and `Searcher.document(item)` the document record of an item. Pooling provision hits by document is the API's (`docs/api.md`).
+`Searcher.search(query, filters)` runs a hybrid search over the alias. `Filters` takes the item, type, category, legislature, year range, extent, statuses to exclude, `confers_power`, note types, part, URI and ancestor. A search is `hybrid`, or `sparse` for the keyword ranking alone. `Searcher.search_groups(query, filters)` runs the same search and groups the records by a field (the item, by default), ranking a group by its best record and returning its best records. `Searcher.lookup(filters)` returns records by their fields in document order, and `Searcher.document(item)` the document record of an item. The searches that the API offers are in `docs/api.md`.
 
 ### Running it locally
 

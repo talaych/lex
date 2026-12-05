@@ -24,6 +24,7 @@ from index.spec import EmbeddingSpec
 from index.writer import DENSE, SPARSE
 
 Fusion = Literal["dbsf", "rrf"]
+Mode = Literal["hybrid", "sparse"]
 
 _FUSION = {"dbsf": models.Fusion.DBSF, "rrf": models.Fusion.RRF}
 
@@ -46,7 +47,6 @@ class Filters(BaseModel):
     confers_power: bool | None = None
     commentary_types: list[str] | None = None  # provisions with a note of any of these types
     parts: list[str] | None = None  # `body`, `schedule`, ...
-    title: str | None = None  # documents whose title has all of these words
     uri: str | None = None  # the provision's own URI
     ancestor: str | None = None  # provisions below this container's URI
 
@@ -82,8 +82,6 @@ class Filters(BaseModel):
                     key="confers_power", match=models.MatchValue(value=self.confers_power)
                 )
             )
-        if self.title:
-            must.append(models.FieldCondition(key="title", match=models.MatchText(text=self.title)))
         if self.uri:
             must.append(models.FieldCondition(key="uri", match=models.MatchValue(value=self.uri)))
         if self.ancestor:
@@ -101,6 +99,15 @@ class Hit(BaseModel):
     id: str
     score: float | None = None  # None for a lookup
     payload: dict[str, Any]
+
+
+class Group(BaseModel):
+    """The records of one value of the field that a search groups by."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    hits: list[Hit]  # best first; the group ranks by the first
 
 
 class Searcher:
@@ -153,6 +160,7 @@ class Searcher:
         limit: int = 10,
         offset: int = 0,
         fusion: Fusion = "dbsf",
+        mode: Mode = "hybrid",
         candidates: int | None = None,
     ) -> list[Hit]:
         """Finds records for a query.
@@ -163,6 +171,9 @@ class Searcher:
             limit: The most records to return.
             offset: How many of the best records to skip.
             fusion: How the dense and sparse ranks are joined: `dbsf` or `rrf`.
+            mode: `hybrid` joins the dense and sparse ranks; `sparse` uses the keyword rank only,
+                which suits an exact phrase or a citation. A collection with no dense vectors is
+                always sparse.
             candidates: How many records each of the two queries gives to the fusion. The default
                 is five times `limit` plus `offset`, at least 50.
 
@@ -172,37 +183,94 @@ class Searcher:
         Raises:
             ValueError: If the query is blank.
         """
+        arguments = await self._arguments(query, filters, limit + offset, fusion, mode, candidates)
+        response = await self._client.query_points(
+            self._name, limit=limit, offset=offset, with_payload=True, **arguments
+        )
+        return [Hit(id=str(p.id), score=p.score, payload=p.payload or {}) for p in response.points]
+
+    async def search_groups(
+        self,
+        query: str,
+        filters: Filters | None = None,
+        *,
+        by: str = "item",
+        per_group: int = 3,
+        limit: int = 10,
+        offset: int = 0,
+        fusion: Fusion = "dbsf",
+        mode: Mode = "hybrid",
+        candidates: int | None = None,
+    ) -> list[Group]:
+        """Finds records for a query, grouped by a field, such as the item they belong to.
+
+        A group ranks by its best record, and holds its best records.
+
+        Args:
+            query: The text to search for.
+            filters: Conditions on the records.
+            by: The field to group by, which must be indexed.
+            per_group: The most records to return in a group.
+            limit: The most groups to return.
+            offset: How many of the best groups to skip.
+            fusion: How the dense and sparse ranks are joined: `dbsf` or `rrf`.
+            mode: `hybrid` joins the dense and sparse ranks; `sparse` uses the keyword rank only,
+                which suits an exact phrase or a citation. A collection with no dense vectors is
+                always sparse.
+            candidates: How many records each of the two queries gives to the fusion. The default
+                is five times the groups wanted times `per_group`, at least 100.
+
+        Returns:
+            The groups, best first, each with its records best first.
+
+        Raises:
+            ValueError: If the query is blank.
+        """
+        depth = candidates or max(100, 5 * (limit + offset) * per_group)
+        arguments = await self._arguments(query, filters, depth, fusion, mode, depth)
+        response = await self._client.query_points_groups(
+            self._name,
+            group_by=by,
+            group_size=per_group,
+            limit=limit + offset,
+            with_payload=True,
+            **arguments,
+        )
+        return [
+            Group(
+                id=str(g.id),
+                hits=[Hit(id=str(p.id), score=p.score, payload=p.payload or {}) for p in g.hits],
+            )
+            for g in response.groups[offset:]
+        ]
+
+    async def _arguments(
+        self,
+        query: str,
+        filters: Filters | None,
+        wanted: int,
+        fusion: Fusion,
+        mode: Mode,
+        candidates: int | None,
+    ) -> dict[str, Any]:
+        """Returns the arguments that make a query of the collection: the vectors and the filter."""
         condition = (filters or Filters()).to_qdrant()
         if not query.strip():
             raise ValueError("the query is blank; use `lookup` to read records by their fields")
         spec = await self.spec()
         sparse_query = models.Document(text=query, model=spec.sparse_model)
-        if spec.dense_model is None:
-            response = await self._client.query_points(
-                self._name,
-                query=sparse_query,
-                using=SPARSE,
-                query_filter=condition,
-                limit=limit,
-                offset=offset,
-                with_payload=True,
-            )
-        else:
-            depth = candidates or max(50, 5 * (limit + offset))
-            prefetch = [
-                models.Prefetch(query=await self._dense(spec, query), using=DENSE, limit=depth),
-                models.Prefetch(query=sparse_query, using=SPARSE, limit=depth),
-            ]
-            response = await self._client.query_points(
-                self._name,
-                prefetch=prefetch,
-                query=models.FusionQuery(fusion=_FUSION[fusion]),
-                query_filter=condition,
-                limit=limit,
-                offset=offset,
-                with_payload=True,
-            )
-        return [Hit(id=str(p.id), score=p.score, payload=p.payload or {}) for p in response.points]
+        if spec.dense_model is None or mode == "sparse":
+            return {"query": sparse_query, "using": SPARSE, "query_filter": condition}
+        depth = candidates or max(50, 5 * wanted)
+        prefetch = [
+            models.Prefetch(query=await self._dense(spec, query), using=DENSE, limit=depth),
+            models.Prefetch(query=sparse_query, using=SPARSE, limit=depth),
+        ]
+        return {
+            "prefetch": prefetch,
+            "query": models.FusionQuery(fusion=_FUSION[fusion]),
+            "query_filter": condition,
+        }
 
     async def lookup(self, filters: Filters, *, limit: int = 10_000) -> list[Hit]:
         """Returns the records that match the filters, in document order, with no scores.

@@ -63,9 +63,6 @@ _SCHEMAS: dict[Indexed, Any] = {
     ),
     Indexed.DATETIME: models.PayloadSchemaType.DATETIME,
     Indexed.BOOL: models.PayloadSchemaType.BOOL,
-    Indexed.TEXT: models.TextIndexParams(
-        type=models.TextIndexType.TEXT, tokenizer=models.TokenizerType.WORD, lowercase=True
-    ),
 }
 
 
