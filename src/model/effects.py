@@ -108,6 +108,24 @@ class Effect(BaseModel):
     affecting_provision_refs: list[ProvisionRef] = Field(default_factory=list)
     # The affecting item as free text, e.g. "1992 c. 012" or "1997 SI0135" (`affectingLegislation`).
     affecting_legislation: str | None = None
+    # The message that the site gives when it cannot name the item on one side of the effect
+    # (`Affected`, `Affecting`): "Affected legislation isn't present in database", "Affecting
+    # legislation isn't present in database", or "More than one possible item of affected
+    # legislation". None when the item is named.
+    affected_error: str | None = None
+    affecting_error: str | None = None
+    # `AffectingRoyalAssent`: the date of royal assent of the affecting Act. It is no longer
+    # given for new effects.
+    affecting_royal_assent: dt.date | None = None
+    # `AffectingCommencementSections`: the `/id/` URI of the provision of the affecting item that
+    # gives authority for the in-force dates, as `commencement_authority` does for a provision
+    # found in the effect's own `CommencementAuthority`.
+    affecting_commencement_sections: str | None = None
+    # `AffectedExtentSections` and `AffectingExtentSections`: the `/id/` URI of a provision of
+    # the affected or affecting item, as written. The editorial system generated them when the
+    # effects were loaded in bulk, and no longer uses them.
+    affected_extent_sections: str | None = None
+    affecting_extent_sections: str | None = None
 
     affected_extent: Extent | None = None
     affected_effects_extent: Extent | None = None
@@ -134,3 +152,8 @@ class Effect(BaseModel):
     modified: dt.datetime | None = None
     applied_modified: dt.datetime | None = None  # when `applied` last changed
     welsh_applied_modified: dt.datetime | None = None
+    # `New`: set by the editorial system while it loads effects, to say that the effect is not yet
+    # in its database and is to be left out of its update list. `NewRandomSeq`: an integer that
+    # the schema describes as no longer in use.
+    new: bool = False
+    new_random_seq: int | None = None

@@ -47,6 +47,8 @@ class ProvisionKind(StrEnum):
     # differs from the kind of the `Paragraph` block, because the two are told apart by `kind`.
     PARAGRAPH = "unnumbered_paragraph"
     SCHEDULE = "schedule"
+    # The summary of the schedules that precedes them (`Abstract`), as in an Appropriation Act.
+    ABSTRACT = "abstract"
     APPENDIX = "appendix"
     ATTACHMENT = "attachment"
     # A heading standing alone, such as the title above all the schedules; also the `Schedules`
@@ -55,6 +57,9 @@ class ProvisionKind(StrEnum):
     SIGNATURE = "signature"
     EXPLANATORY_NOTE = "explanatory_note"
     EARLIER_ORDERS = "earlier_orders"
+    # A reference to a fragment of another document that is to be included at this place
+    # (`Include`).
+    INCLUDE = "include"
     OTHER = "other"  # fallback kind for any unmodelled structural element
 
 
@@ -141,6 +146,30 @@ class Provision(BaseModel):
     # `content`), as inline runs. A provision inside a `P1group` takes the group's `Title`.
     # Empty for kind `PRELIMS`, whose title stays in `content`.
     title: list[Inline] = Field(default_factory=list)
+    # Attribute `Align` of the child `Number`: `inherit`, `left`, `centre`, `right` or `justify`.
+    # None means absent.
+    number_align: str | None = None
+    # Attribute `Align` of the `Title` that `title` is read from, as for `number_align`. A
+    # provision that takes the title of its group has none: the attribute is the group's.
+    title_align: str | None = None
+    # Attribute `Align` of the `TitleBlock` that holds the heading, as for `number_align`.
+    title_block_align: str | None = None
+    # Attribute `Layout` of a `P1group`: where the number of its first `P1` is shown in relation
+    # to the heading, `below` or `side`, or `default` for the layout that the document type
+    # implies, which is the same as the attribute being absent. None means absent.
+    layout: str | None = None
+    # Attribute `Type` of a `Division`, as written (`Preamble`, `Annotation`, `EUPart`...). The
+    # schema leaves its values open. None means absent.
+    division_type: str | None = None
+    # Attribute `FragmentRef` of an `Include`: the identifier of the fragment to include.
+    fragment_ref: str | None = None
+    # Attribute `NotesURI`: the URI of the explanatory notes for the provision, normalised.
+    notes_uri: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`) as written. The same attributes of the parts that have no node of
+    # their own come under the key `<Part>.<name>`: the `Title`, `TitleBlock`, `Number` or
+    # `Pnumber`.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
     # Attribute `RestrictExtent` when present; otherwise computed by inheriting the nearest
     # ancestor's. A value that names no region is kept with no regions and its text in `raw`, and

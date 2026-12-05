@@ -17,6 +17,7 @@ from lxml.etree import _Element
 
 from model.clml.xml import (
     attrs,
+    COMMON_ATTRIBUTES,
     build_node,
     check_attributes,
     check_children,
@@ -132,7 +133,11 @@ _INTERNAL_LINK = ("EndRef", "DocumentURI")
 _AMENDMENT = ("Status", "Mark")
 
 # The elements that mark up a span of text. Each becomes a `Marked` run whose `mark` is the
-# lower-cased element name.
+# lower-cased element name. `Definition` and `Proviso` mark the text of a definition and of a
+# proviso, or with `Mark` `Start` or `End` the point where one that spans several blocks begins or
+# ends. `Span` is a general-purpose container, which holds an `id` for a link to point at, the
+# language of its text, or the text that has alternative versions. `CitationListRef` links the
+# text it holds to a list of possible citations, by `Ref`.
 _MARKS = (
     "Emphasis",
     "Strong",
@@ -148,6 +153,10 @@ _MARKS = (
     "Abbreviation",
     "InlineAmendment",
     "InlineExtract",
+    "Definition",
+    "Proviso",
+    "Span",
+    "CitationListRef",
 )
 
 
@@ -156,7 +165,7 @@ class InlineParser:
 
     Each inline element is converted by the method that `handlers` gives for its name:
 
-    * The names in `_MARKS` (`Emphasis`, `Strong`, `Term`, `InlineAmendment` and so on) become
+    * The names in `_MARKS` (`Emphasis`, `Strong`, `Term`, `Definition`, `Span` and so on) become
       `Marked` runs.
     * `Citation` and `CitationSubRef` become `Citation` runs.
     * `InternalLink` and `ExternalLink` become `Link` runs.
@@ -403,13 +412,14 @@ class InlineParser:
             note: The kind of note that the element refers to.
             element: The marker element.
         """
-        check_attributes(element, ("Ref",), self.drift)
+        check_attributes(element, {"Ref", "id"} | COMMON_ATTRIBUTES, self.drift)
         ref = element.get("Ref")
         if ref is None:
             self.drift.bad_value(local(element), "Ref", "")
             return []
         self.parser.note_refs.append((note, ref))
-        return [NoteRef(note=note, ref=ref)]
+        other = {k: v for k, v in attrs(element).items() if k != "Ref"}
+        return [NoteRef(note=note, ref=ref, attrs=other)]
 
     def _parse_character(self, element: _Element) -> list[Inline]:
         """Converts a `Character` into `Text` holding the character that its `Name` stands for.

@@ -22,6 +22,7 @@ from model.clml.inline import InlineParser
 from model.clml.metadata import MetadataParser, class_metadata, english_text, ukm_value
 from model.clml.provisions import CLASS_CONTAINERS, ProvisionParser
 from model.clml.xml import (
+    COMMON_ATTRIBUTES,
     DC,
     LEGISLATION,
     UKM,
@@ -31,9 +32,11 @@ from model.clml.xml import (
     element_text,
     find_first,
     local,
+    attrs as attributes,
     parse_date,
     parse_extent,
     parse_value,
+    part_attrs,
 )
 from model.extent import Extent
 from model.identity import LegislationId, normalise_uri
@@ -56,6 +59,7 @@ _ROOT_CHILD_READ = {
     "MarginNotes",  # the margin notes that `MarginNoteRef` runs refer to
     "Versions",  # alternative versions of provisions, which hold the concurrent variants
     "Resources",  # images and other files that `Image` and `IncludedDocument` refer to
+    "CitationLists",  # lists of citations that `CitationListRef` runs refer to
 }
 # Known children that are not converted.
 _ROOT_CHILD_SKIPPED = {
@@ -74,9 +78,22 @@ _ROOT_ATTR_READ = {
     "TerritorialApplication",  # the territorial application of the version as a whole
     "Status",  # why the version as a whole is not in force, e.g. repealed
 }
+# Attributes of the root that are kept in `LegislationMetadata.attrs`, by name.
+_ROOT_ATTR_KEPT = {
+    "AltDates",  # the dates at which amendments were applied
+    "ValidDates",  # the dates on which the text was valid
+    "ConfersPower",
+    "BlanketAmendment",
+    *(COMMON_ATTRIBUTES - {"lang"}),  # the language comes from `dc:language`
+    "id",
+}
 # Known attributes that are left out on purpose.
 _ROOT_ATTR_SKIPPED = {
+    "Concurrent",  # whether the fragment served is a concurrent variant, which a document is not
+    "FragmentId",  # the fragment that the site served, which a document is not
+    "Version",  # the version that the site served
     "NumberOfProvisions",  # a count that the site derives from the text
+    "Match",  # whether the version is in force, added by the site when it serves a page
     "schemaLocation",  # the namespace of the schema
     "lang",  # the language comes from `dc:language`
 }
@@ -100,7 +117,8 @@ class Parser:
         provisions: Converts the structural tree.
         blocks: Converts block content.
         inline: Converts inline content.
-        annotations: Converts the commentaries, footnotes, margin notes and resources.
+        annotations: Converts the commentaries, footnotes, margin notes, resources and citation
+            lists.
         work: The identity of the document being converted. It is read from the root `IdURI`,
             else from the metadata `dc:identifier`.
         root_extent: The overall extent of the document, from the root `RestrictExtent`.
@@ -148,7 +166,7 @@ class Parser:
            `Secondary` or `EURetained`).
         4. Index the `Versions` block.
         5. Convert the class container into the provision tree.
-        6. Read the commentaries, footnotes, margin notes and resources.
+        6. Read the commentaries, footnotes, margin notes, resources and citation lists.
         7. Report every reference met on the way that names a note or resource that was not read.
         8. Assemble the `Legislation`.
 
@@ -175,10 +193,14 @@ class Parser:
             return Legislation(**dict(metadata))
         self._index_versions(root)
         body = self.provisions.parse_class_container(container)
-        commentaries = self.annotations.parse_commentaries(root)
-        footnotes = self.annotations.parse_footnotes(root)
-        margin_notes = self.annotations.parse_margin_notes(root)
-        resources = self.annotations.parse_resources(root)
+        attrs = {**metadata.attrs, **part_attrs(container, {"id"} | COMMON_ATTRIBUTES)}
+        commentaries = self.annotations.parse_commentaries(root, attrs)
+        footnotes = self.annotations.parse_footnotes(root, attrs)
+        margin_notes = self.annotations.parse_margin_notes(root, attrs)
+        resources = self.annotations.parse_resources(root, attrs)
+        citation_lists = self.annotations.parse_citation_lists(root)
+        if (versions := root.find(LEGISLATION + "Versions")) is not None:
+            attrs |= part_attrs(versions, {"id"} | COMMON_ATTRIBUTES)
         # A table defines its footnotes in its cells, and the `Footnotes` block does not hold them.
         in_text = dict.fromkeys(e.get("id") for e in container.iter(LEGISLATION + "Footnote"))
         self._check_references(
@@ -190,12 +212,13 @@ class Parser:
             }
         )
         return Legislation(
-            **dict(metadata),
+            **{**dict(metadata), "attrs": attrs},
             body=body,
             commentaries=commentaries,
             footnotes=footnotes,
             margin_notes=margin_notes,
             resources=resources,
+            citation_lists=citation_lists,
         )
 
     def parse_metadata(self, xml: bytes) -> LegislationMetadata:
@@ -285,7 +308,7 @@ class Parser:
             raise ValueError("document has no ukm:Metadata")
         metadata = self.metadata
         source = self.source
-        check_attributes(root, _ROOT_ATTR_READ | _ROOT_ATTR_SKIPPED, self.drift)
+        check_attributes(root, _ROOT_ATTR_READ | _ROOT_ATTR_KEPT | _ROOT_ATTR_SKIPPED, self.drift)
         class_block = class_metadata(block)
         metadata.check_vocabulary(block, class_block)
         classification = metadata.parse_classification(class_block)
@@ -317,9 +340,13 @@ class Parser:
             related=metadata.parse_related(block, class_block),
             associated=metadata.parse_associated(block),
             unapplied_effects=metadata.parse_unapplied_effects(class_block),
+            cited_by=metadata.parse_cited_by(class_block),
+            confers_power=metadata.parse_provision_links(block, "ConfersPower"),
+            blanket_amendments=metadata.parse_provision_links(block, "BlanketAmendment"),
             eu=metadata.parse_eu(block),
             current_status=metadata.parse_current_status(class_block),
             dublin_core=metadata.parse_dublin_core(block),
+            attrs={n: v for n, v in attributes(root).items() if n in _ROOT_ATTR_KEPT},
             source=source,
             has_text=_find_class_container(root) is not None,
         )
@@ -354,6 +381,7 @@ class Parser:
         versions = root.find(LEGISLATION + "Versions")
         if versions is None:
             return
+        check_attributes(versions, {"id"} | COMMON_ATTRIBUTES, self.drift)
         for version in children(versions):
             if ident := version.get("id"):
                 self.versions[ident] = version

@@ -41,14 +41,20 @@ class Text(_Node):
 class Marked(_Node):
     """Text with a presentational or semantic mark.
 
-    The mark may be emphasis, strong, small caps, superscript, subscript, a defined term or
-    similar. The marked content is in `children`, which may hold further marks.
+    The mark may be emphasis, strong, small caps, superscript, subscript, a defined term, the
+    definition of a term, a proviso, a general-purpose span or similar. The marked content is in
+    `children`, which may hold further marks. A definition or proviso that has `Mark` `Start` or
+    `End` is empty: it marks where a definition or proviso that spans several blocks begins or
+    ends.
     """
 
     kind: Literal["marked"] = "marked"
-    mark: str  # CLML element name in lower case, e.g. "emphasis", "term"
-    id: str | None = None  # present on defined terms
-    attrs: dict[str, str] = Field(default_factory=dict)  # e.g. `Expansion` of an acronym
+    mark: str  # CLML element name in lower case, e.g. "emphasis", "term", "definition"
+    id: str | None = None  # present on defined terms, and on a `Span` that a link targets
+    # The attributes that have no field above, as written: `Expansion` of an acronym, `TermRef` of
+    # a definition (the `id` of the term it defines), `Mark` of a definition or proviso that only
+    # marks the start or end of its text (`Start` or `End`), `lang` of a span.
+    attrs: dict[str, str] = Field(default_factory=dict)
     children: list[Inline]
 
 
@@ -128,6 +134,9 @@ class NoteRef(_Node):
     kind: Literal["note_ref"] = "note_ref"
     note: NoteKind
     ref: str
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
 
 class Elision(_Node):
@@ -168,6 +177,9 @@ class Image(_Node):
     description: str | None = None
     width: str | None = None
     height: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
 
 class FallbackInline(_Node):
@@ -200,15 +212,30 @@ class Paragraph(_Node):
 
     kind: Literal["paragraph"] = "paragraph"
     id: str | None = None
+    # `Align` of a `Text`: `inherit`, `left`, `centre`, `right` or `justify`; None if absent.
+    align: str | None = None
+    # `Hanging` of a `Text`: `hanging` for a hanging indent, `indented` for an indented first
+    # line; None if absent.
+    hanging: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     runs: list[Inline]
 
 
 class ListItem(_Node):
-    """One item of a list, holding blocks and so possibly a nested list."""
+    """One item of a list, holding blocks and so possibly a nested list.
+
+    The content is converted as the content of a table cell is, so an item can hold child
+    provisions (a `Division`, for example) as well as blocks.
+    """
 
     id: str | None = None
     number_override: str | None = None  # label as written, when the source gives one
-    blocks: list[Block]
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
+    blocks: list[Content]
 
 
 class ListBlock(_Node):
@@ -220,18 +247,22 @@ class ListBlock(_Node):
     """
 
     kind: Literal["list"] = "list"
+    id: str | None = None
     ordered: bool
     list_type: str | None = None  # CLML `Type`: alpha, roman, arabic, ...
     decoration: str | None = None  # CLML `Decoration`: parens, none, ...
     start: int | None = None
     css_class: str | None = None  # CLML `Class`, e.g. "Definition"
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     items: list[ListItem]
 
 
 class _TablePart(_Node):
     """Base class of a table and its parts: an `id` and the attributes that have no field."""
 
-    id: str | None = None  # `id`, in the format t00000
+    id: str | None = None  # `id`
     # The other attributes by local name, as written, so `fo:border-top-style` is
     # `border-top-style`. They are the borders, colours, sizes, alignment and the like. A table
     # element that has two attributes with the same local name is reported to drift.
@@ -298,6 +329,14 @@ class Table(_TablePart):
     body: list[RowGroup] = Field(default_factory=list)  # `tbody`, which may repeat
     footer: RowGroup | None = None  # `tfoot`
     landscape: bool = False  # the `Orientation` of the CLML `Tabular` that holds the table
+    # The `id` (in the format t00000) and `IdURI` of the `Tabular` that holds the table. They are
+    # not the table's own `id`, which is in `id`.
+    tabular_id: str | None = None
+    tabular_uri: str | None = None
+    # The attributes of the `Tabular` that have no field of their own, as written: `lang`, `space`,
+    # `base`, `AltVersionRefs`, `NotesURI`, `AltDates`, `ValidDates`, `ConfersPower` and
+    # `BlanketAmendment`.
+    tabular_attrs: dict[str, str] = Field(default_factory=dict)
     # The attributes of the `Tabular`, which say where and when the tables apply. None, or empty
     # for `status`, means that the `Tabular` does not state them. `extent` is not inherited from
     # the enclosing provision.
@@ -320,6 +359,9 @@ class Figure(_Node):
     id: str | None = None
     orientation: str | None = None
     layout: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     blocks: list[Block] = Field(default_factory=list)
 
 
@@ -333,6 +375,9 @@ class IncludedDocument(_Node):
     kind: Literal["included_document"] = "included_document"
     id: str | None = None
     resource: str  # CLML `ResourceRef`
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     runs: list[Inline] = Field(default_factory=list)
 
 
@@ -347,6 +392,9 @@ class Form(_Node):
     kind: Literal["form"] = "form"
     id: str | None = None
     orientation: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     content: list[Content] = Field(default_factory=list)
 
 
@@ -354,6 +402,9 @@ class KeyListItem(_Node):
     """One entry of a key list: the key, and the text that defines it."""
 
     id: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
     key: list[Inline]
     definition: ListItem
 
@@ -407,6 +458,10 @@ class ResourceVersion(BaseModel):
     width: str | None = None
     height: str | None = None
     data: str | None = None
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written. The `BinaryContent` or `XMLcontent` of an internal
+    # version gives its own under `BinaryContent.` or `XMLcontent.`.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
 
 class Resource(BaseModel):
@@ -422,6 +477,7 @@ class Resource(BaseModel):
     id: str
     group: str | None = None
     versions: list[ResourceVersion] = Field(default_factory=list)
+    attrs: dict[str, str] = Field(default_factory=dict)  # as for `ResourceVersion.attrs`
 
     @property
     def uri(self) -> str | None:
@@ -484,6 +540,10 @@ class QuotedAmendment(_Node):
     # The quoted text and provisions in document order (`Content` is defined in model.provision).
     content: list[Content] = Field(default_factory=list)
     append_text: list[Inline] = Field(default_factory=list)  # text that runs on after the quote
+    # The attributes that any element may have and that have no field here (`id`, `lang`, `space`,
+    # `base`, `AltVersionRefs`), as written, and those of the `AppendText` under the key
+    # `AppendText.<name>`.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
 
 # Any block. The `kind` field says which class a value is.

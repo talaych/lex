@@ -15,11 +15,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from model.content import Block, Resource
+from model.content import Block, Citation, Resource
 from model.effects import Effect
 from model.extent import Extent
 from model.identity import LegislationId
-from model.provision import Provision, Status
+from model.provision import Content, Provision, Status
 from model.registry import Category
 
 
@@ -246,6 +246,9 @@ class AssociatedDocument(BaseModel):
     department: str | None = None
     year: str | None = None
     number: str | None = None
+    # `Type` of an `OtherDocument`, as written. The schema does not define it. It is `signlang`
+    # for a video in British Sign Language.
+    type: str | None = None
 
 
 class CommentaryType(StrEnum):
@@ -273,16 +276,23 @@ class Commentary(BaseModel):
     raw_type: str | None = None  # the `Type` as written, when it is not a `CommentaryType`
     source: str | None = None  # CLML `Source`: where the note comes from, e.g. "EU"
     content: list[Block] = Field(default_factory=list)
+    # The attributes that any element may have and that have no field here (`lang`, `space`,
+    # `base`, `AltVersionRefs`), as written.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
 
 class Footnote(BaseModel):
-    """A footnote, held once in `Legislation.footnotes` and referred to by id from the text."""
+    """A footnote, held once in `Legislation.footnotes` and referred to by id from the text.
+
+    Its content is blocks. A `Division` that it holds, which the schema allows, is a provision.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     id: str
     number: str | None = None
-    content: list[Block] = Field(default_factory=list)
+    content: list[Content] = Field(default_factory=list)
+    attrs: dict[str, str] = Field(default_factory=dict)  # as for `Commentary.attrs`
 
 
 class MarginNote(BaseModel):
@@ -295,6 +305,7 @@ class MarginNote(BaseModel):
 
     id: str
     content: list[Block] = Field(default_factory=list)
+    attrs: dict[str, str] = Field(default_factory=dict)  # as for `Commentary.attrs`
 
 
 class InForceStatus(StrEnum):
@@ -386,6 +397,29 @@ class EUMetadata(BaseModel):
     raw_notice_xml: str | None = None  # the EUR-Lex document notice, unparsed
 
 
+class CitingItem(BaseModel):
+    """An item that cites this one, with the commentaries that say how.
+
+    The site adds this to the metadata of an item that it does not hold, to list the items that
+    cite it. A `Commentary` here has its `Ref` as `id` and holds no `source`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    uri: str  # CLML `Citation/@URI`
+    title: str  # CLML `Citation/@Title`
+    commentaries: list[Commentary] = Field(default_factory=list)
+
+
+class ProvisionLink(BaseModel):
+    """A provision that the metadata lists by URI, with its title when the metadata gives one."""
+
+    model_config = ConfigDict(frozen=True)
+
+    uri: str  # the `/id/` URI of the provision
+    title: str | None = None
+
+
 class LegislationMetadata(BaseModel):
     """Everything about a document except its text.
 
@@ -427,6 +461,18 @@ class LegislationMetadata(BaseModel):
     # CLML Dublin Core elements (`dc:`, `dct:`) not read into another field, such as `publisher`,
     # `creator`, `contributor`, `date`, `source`, `rights`, `type` and `format`: texts by local name.
     dublin_core: dict[str, list[str]] = Field(default_factory=dict)
+    # CLML `Citations`: the items that cite this one, which the site lists for an item that it does
+    # not hold.
+    cited_by: list[CitingItem] = Field(default_factory=list)
+    # CLML `ConfersPower` and `BlanketAmendment`: the provisions that confer power to make
+    # secondary legislation and that make a blanket amendment. The provisions carry the same flags.
+    confers_power: list[ProvisionLink] = Field(default_factory=list)
+    blanket_amendments: list[ProvisionLink] = Field(default_factory=list)
+    # Attributes of the root element, and of the elements that hold the text and the notes, that
+    # have no field here, as written. The root's are by name (`AltDates`, `ValidDates`,
+    # `ConfersPower`, `BlanketAmendment`, `AltVersionRefs`, `id`, `space`, `base`). The others
+    # have the name of the element in front, such as `Primary.id` or `Footnotes.lang`.
+    attrs: dict[str, str] = Field(default_factory=dict)
 
     source: Source
     has_text: bool  # false when the source holds metadata only (e.g. a PDF-only item)
@@ -436,7 +482,7 @@ class Legislation(LegislationMetadata):
     """One version of an item of legislation, with its text.
 
     It adds to the metadata the provision tree (`body`) and the commentaries, footnotes, margin
-    notes and resources that the text refers to by id.
+    notes, resources and citation lists that the text refers to by id.
     """
 
     # Top-level provisions in document order (prelims, body, schedules, appendices, notes).
@@ -446,6 +492,10 @@ class Legislation(LegislationMetadata):
     margin_notes: dict[str, MarginNote] = Field(default_factory=dict)
     # The files that images and included documents in the text refer to, by id.
     resources: dict[str, Resource] = Field(default_factory=dict)
+    # The lists of citations (`CitationList`) by id. They come from the `CitationLists` block,
+    # which the schema keeps although the guide calls it defunct. A run in the text that holds
+    # `Ref` to a list is a `Marked` run with the mark `citationlistref`.
+    citation_lists: dict[str, list[Citation]] = Field(default_factory=dict)
 
     def walk(self, *, variants: bool = True) -> Iterator[Provision]:
         """Yields every provision of the document in document order.

@@ -45,7 +45,7 @@ from model.clml.xml import (
 )
 from model.effects import Effect, InForce, ProvisionRef, RefKind
 from model.extent import Extent
-from model.identity import LegislationId
+from model.identity import LegislationId, normalise_uri
 from model.legislation import (
     AlternativeName,
     AlternativeNumber,
@@ -53,6 +53,7 @@ from model.legislation import (
     AssociatedKind,
     AttachedTo,
     Classification,
+    CitingItem,
     Creator,
     CurrentStatus,
     Dates,
@@ -63,6 +64,7 @@ from model.legislation import (
     LaidBefore,
     MinorType,
     Moment,
+    ProvisionLink,
     Related,
     Relation,
     Subject,
@@ -114,8 +116,8 @@ _METADATA_KNOWN = {
     "Supersedes",
     "SupersededBy",
     "Correction",
-    "ConfersPower",  # per-provision flags, also carried on the provisions themselves
-    "BlanketAmendment",
+    "ConfersPower",  # the provisions that confer power
+    "BlanketAmendment",  # the provisions that make a blanket amendment
     "Statistics",  # counts that the site derives from the text
 }
 _CLASS_KNOWN = {
@@ -133,6 +135,7 @@ _CLASS_KNOWN = {
     "RoyalPresence",
     "UnappliedEffects",
     "Correction",
+    "Citations",
     "DepartmentCode",
     "DocumentCurrentStatus",
     "EURLexIdentifiers",
@@ -180,6 +183,7 @@ _SAME_AS_AFFECTED = "sameasaffected"
 _SUPERSEDED_CHILDREN = {"title", "DocumentMainType", "Year", "Number", "ISBN", "AlternativeNumber"}
 
 # Attributes of an associated document that are read. `TitleWelsh`, the Welsh title, is left out.
+# An `OtherDocument` may also have a `Type`, which the schema does not define.
 _DOCUMENT_READ = {
     "URI",
     "Title",
@@ -200,7 +204,9 @@ _WELSH = "cy"
 # Attributes of `UnappliedEffect` that are read (`_EFFECT_READ`) and that are left out on purpose
 # (`_EFFECT_SKIPPED`). The class, year and number of each item are parts of its URI. `URI` holds
 # an earlier effect id and is not the identifier of the effect. `Row` and `Index` locate the
-# effect in the spreadsheet it was loaded from.
+# effect in the spreadsheet it was loaded from. `Affected` and `Affecting` hold the message that
+# the site gives when it cannot name an item. The schema defines `Affected` in the error
+# namespace, but documents write both without a prefix.
 _EFFECT_READ = {
     "EffectId",
     "Type",
@@ -222,10 +228,18 @@ _EFFECT_READ = {
     "AppendedCommentary",
     "SuggestedCommentary",
     "affectingLegislation",
+    "Affected",
+    "Affecting",
+    "AffectingRoyalAssent",
+    "AffectingCommencementSections",
+    "AffectedExtentSections",
+    "AffectingExtentSections",
     "Created",
     "Modified",
     "AppliedModified",
     "WelshAppliedModified",
+    "New",
+    "NewRandomSeq",
 }
 _EFFECT_SKIPPED = {
     "URI",
@@ -414,6 +428,72 @@ class MetadataParser:
             except ValueError:
                 self.drift.bad_value(tag, "Status", token)
         return frozenset(found)
+
+    def parse_cited_by(self, class_element: _Element | None) -> list[CitingItem]:
+        """Parses the `Citations` of the class element: the items that cite this one.
+
+        Each `Citation` keeps its `URI` and `Title` and the commentaries that it holds. A
+        `Citation` without a `URI` is reported to drift and skipped, as is a child of `Citations`
+        that is not a `Citation`.
+
+        Args:
+            class_element: The class element, or None.
+
+        Returns:
+            The citing items, in document order.
+        """
+        block = None if class_element is None else class_element.find(UKM + "Citations")
+        if block is None:
+            return []
+        check_attributes(block, (), self.drift)
+        out: list[CitingItem] = []
+        for node in children(block):
+            if local(node) != "Citation":
+                self.drift.unknown_element(local(node), "Citations")
+                continue
+            check_attributes(node, ("URI", "Title"), self.drift)
+            uri = node.get("URI")
+            if not uri:
+                self.drift.bad_value("Citation", "URI", "")
+                continue
+            commentaries = []
+            for child in children(node):
+                if local(child) == "Commentary" and child.tag.startswith(UKM):
+                    commentaries.append(
+                        self.parser.annotations.parse_commentary(child, {"Ref": "id"})
+                    )
+                else:
+                    self.drift.unknown_element(local(child), "Citation")
+            out.append(
+                CitingItem(
+                    uri=normalise_uri(uri), title=node.get("Title") or "", commentaries=commentaries
+                )
+            )
+        return out
+
+    def parse_provision_links(self, metadata: _Element, name: str) -> list[ProvisionLink]:
+        """Parses the `ConfersPower` or `BlanketAmendment` elements of `Metadata`.
+
+        Each names a provision by its `IdURI` and may give its `title`. One without an `IdURI` is
+        reported to drift and skipped.
+
+        Args:
+            metadata: The `ukm:Metadata` element.
+            name: The element name, `ConfersPower` or `BlanketAmendment`.
+
+        Returns:
+            The provisions, in document order.
+        """
+        out: list[ProvisionLink] = []
+        for node in metadata.iterchildren(UKM + name):
+            check_attributes(node, ("IdURI", "title"), self.drift)
+            check_children(node, (), self.drift)
+            uri = node.get("IdURI")
+            if not uri:
+                self.drift.bad_value(name, "IdURI", "")
+                continue
+            out.append(ProvisionLink(uri=normalise_uri(uri), title=node.get("title") or None))
+        return out
 
     def parse_current_status(self, class_element: _Element | None) -> CurrentStatus | None:
         """Parses the `DocumentCurrentStatus` of the class element.
@@ -751,6 +831,18 @@ class MetadataParser:
                     affecting_provisions=node.get("AffectingProvisions") or "",
                     affecting_provision_refs=self._read_provisions(node, "AffectingProvisions"),
                     affecting_legislation=node.get("affectingLegislation") or None,
+                    affected_error=node.get("Affected") or None,
+                    affecting_error=node.get("Affecting") or None,
+                    affecting_royal_assent=parse_date(
+                        node.get("AffectingRoyalAssent"),
+                        "UnappliedEffect",
+                        "AffectingRoyalAssent",
+                        self.drift,
+                    ),
+                    affecting_commencement_sections=node.get("AffectingCommencementSections")
+                    or None,
+                    affected_extent_sections=node.get("AffectedExtentSections") or None,
+                    affecting_extent_sections=node.get("AffectingExtentSections") or None,
                     affected_extent=self._read_extent(node, "AffectedExtent"),
                     affected_effects_extent=affected_effects_extent,
                     affected_effects_same_as_affected=affected_same,
@@ -779,6 +871,10 @@ class MetadataParser:
                     modified=self._read_timestamp(node, "Modified"),
                     applied_modified=self._read_timestamp(node, "AppliedModified"),
                     welsh_applied_modified=self._read_timestamp(node, "WelshAppliedModified"),
+                    new=flag(node.get("New"), "UnappliedEffect", "New", self.drift),
+                    new_random_seq=parse_value(
+                        int, node.get("NewRandomSeq"), "UnappliedEffect", "NewRandomSeq", self.drift
+                    ),
                 )
             )
         return effects
@@ -890,7 +986,8 @@ class MetadataParser:
         if not uri:
             self.drift.bad_value(tag, "URI", "")
             return None
-        check_attributes(node, _DOCUMENT_READ | {"TitleWelsh"}, self.drift)
+        known = _DOCUMENT_READ | {"TitleWelsh"} | ({"Type"} if tag == "OtherDocument" else set())
+        check_attributes(node, known, self.drift)
         language = node.get("Language")
         if language not in (None, "Mixed"):
             self.drift.bad_value(tag, "Language", language)
@@ -908,6 +1005,7 @@ class MetadataParser:
             department=node.get("Department"),
             year=node.get("Year"),
             number=node.get("Number"),
+            type=node.get("Type") if tag == "OtherDocument" else None,
         )
 
     def _parse_note(self, node: _Element) -> AssociatedDocument | None:

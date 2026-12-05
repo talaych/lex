@@ -16,12 +16,15 @@ from typing import TYPE_CHECKING, Any
 from lxml.etree import _Element
 
 from model.clml.xml import (
+    COMMON_ATTRIBUTES,
+    attrs as attributes,
     check_attributes,
     children,
     flag,
     local,
     parse_date,
     parse_extent,
+    part_attrs,
 )
 from model.content import Amendment, Block, Elision, Image, Inline, NoteRef, Text
 from model.extent import Extent
@@ -60,12 +63,14 @@ STRUCTURAL_KINDS: Mapping[str, ProvisionKind] = {
     "P3group": ProvisionKind.GROUP,
     **{f"P{n}": ProvisionKind.PROVISION for n in range(1, 8)},
     "Schedule": ProvisionKind.SCHEDULE,
+    "Abstract": ProvisionKind.ABSTRACT,
     "Appendix": ProvisionKind.APPENDIX,
     "Attachment": ProvisionKind.ATTACHMENT,
     "AttachmentGroup": ProvisionKind.ATTACHMENT,
     "SignedSection": ProvisionKind.SIGNATURE,
     "ExplanatoryNotes": ProvisionKind.EXPLANATORY_NOTE,
     "EarlierOrders": ProvisionKind.EARLIER_ORDERS,
+    "Include": ProvisionKind.INCLUDE,
 }
 
 # The elements that hold a provision's number. The first such child of an element is read into
@@ -84,12 +89,14 @@ PARA_WRAPPERS = frozenset(
 CLASS_CONTAINERS = frozenset({"Primary", "Secondary", "EURetained"})
 
 # Elements that group provisions of one kind without being a provision themselves. Each child is
-# a top-level provision. The element is also kept as a provision of kind `HEADING`, placed before
-# its children, when it has a heading or an attribute that the model keeps (see `_GROUP_KEPT`).
-_GROUPS = frozenset({"Schedules", "Attachments"})
+# a provision of its own, at the top level of the document or of a quotation. The element is also
+# kept as a provision of kind `HEADING`, placed before its children, when it has a heading or an
+# attribute that the model keeps (see `_GROUP_KEPT`).
+GROUPS = frozenset({"Schedules", "Attachments"})
 
-# The fields of an element of `_GROUPS` that make it a provision of its own when any is set. They
-# are the heading, and the extent, dates, status, flags and note references that it carries.
+# The fields of an element of `GROUPS` that make it a provision of its own when any is set. They
+# are the heading, and the extent, dates, status, flags, note references and other attributes that
+# it carries.
 _GROUP_KEPT = (
     "number",
     "title",
@@ -104,6 +111,8 @@ _GROUP_KEPT = (
     "blanket_amendment",
     "commentary_refs",
     "footnote_refs",
+    "notes_uri",
+    "attrs",
 )
 
 # Attributes of a structural element that are accepted without being kept. `Provision` explains
@@ -122,9 +131,13 @@ _UNKEPT_ATTRIBUTES = frozenset(
     }
 )
 
-# The only attribute a `Title` may have. It is a generic identifier that nothing refers to, so it
-# is not kept.
-_TITLE_ATTRIBUTES = frozenset({"id"})
+# The attributes a `Title` or `TitleBlock` may have. The `id` of a `Title` is a generic identifier
+# that nothing refers to, so it is not kept. `Align` is read, and the attributes that every
+# element may have are kept in `Provision.attrs` under the name of the part (see `_part_attrs`).
+_TITLE_ATTRIBUTES = frozenset({"id", "Align"}) | COMMON_ATTRIBUTES
+_TITLE_BLOCK_ATTRIBUTES = frozenset({"Align"}) | COMMON_ATTRIBUTES
+# The attributes of a `Pnumber` or `Number`. Only a `Number` may have an `Align`.
+_NUMBER_ATTRIBUTES = frozenset({"PuncBefore", "PuncAfter", "id"}) | COMMON_ATTRIBUTES
 
 # Every attribute that a structural element may have without being reported to drift: those that
 # are not kept, and those that are read into fields of the `Provision`.
@@ -142,8 +155,20 @@ _PROVISION_ATTRIBUTES = _UNKEPT_ATTRIBUTES | frozenset(
         "FootnoteRef",
         "AltDates",
         "ValidDates",
+        "NotesURI",
+        "lang",
+        "space",
+        "base",
     }
 )
+
+# Attributes that the schema defines for one kind of structural element only, by element name. They
+# are accepted on that element, and read into fields of the `Provision`.
+_ELEMENT_ATTRIBUTES: Mapping[str, frozenset[str]] = {
+    "P1group": frozenset({"Layout"}),
+    "Division": frozenset({"Type"}),
+    "Include": frozenset({"FragmentRef"}),
+}
 
 # Values of the `Language` attribute of a `Version` that keep the version. An absent attribute
 # means the language of the document, which is English. Any other language is not captured.
@@ -192,12 +217,17 @@ class ProvisionParser:
         Returns:
             The top-level provisions.
         """
-        check_attributes(container, (), self.drift)
+        top = container.getparent()
+        check_attributes(
+            container,
+            {"id"} | COMMON_ATTRIBUTES if top is not None and local(top) == "Legislation" else (),
+            self.drift,
+        )
         parent = extent if extent is not None else self.parser.root_extent
         out: list[Provision] = []
         for child in children(container):
-            if local(child) in _GROUPS:
-                out.extend(self._parse_group(child, parent))
+            if local(child) in GROUPS:
+                out.extend(self.parse_group(child, parent))
             else:
                 out.append(self.parse_provision(child, parent))
         return out
@@ -287,11 +317,12 @@ class ProvisionParser:
                 self.parser.resolving.discard(ref)
         return out
 
-    def _parse_group(self, element: _Element, parent_extent: Extent | None) -> list[Provision]:
+    def parse_group(self, element: _Element, parent_extent: Extent | None) -> list[Provision]:
         """Parses a `Schedules` or `Attachments` element into a list of provisions.
 
         The list starts with the element's own `HEADING` provision, if it has one, and continues
-        with its children as provisions.
+        with its children as provisions. The element is found in the class container, and in a
+        quotation of such a container.
         """
         fields, extent, skip, lead = self._read_fields(element, parent_extent)
         out: list[Provision] = []
@@ -337,7 +368,9 @@ class ProvisionParser:
         """
         name = local(element)
         inline = self.parser.inline
-        check_attributes(element, _PROVISION_ATTRIBUTES, self.drift)
+        specific = _ELEMENT_ATTRIBUTES.get(name, frozenset())
+        check_attributes(element, _PROVISION_ATTRIBUTES | specific, self.drift)
+        extra = {n: v for n, v in attributes(element).items() if n in ("lang", "space", "base")}
         own = self._read_extent(element.get("RestrictExtent"), name, "RestrictExtent")
         extent = own if own is not None else parent_extent
         inherited = own if own is not None and own.regions else parent_extent
@@ -351,7 +384,7 @@ class ProvisionParser:
             skip += refs
             commentary += _note_ids(inline.parse_items(refs, name))[0]
 
-        number = punc_before = punc_after = None
+        number = punc_before = punc_after = number_align = None
         number_runs: list[Inline] = []
         if not prelims and (number_el := _first(element, *NUMBER_ELEMENTS)) is not None:
             skip.append(number_el)
@@ -365,17 +398,27 @@ class ProvisionParser:
             number_commentary, number_footnotes = _note_ids(runs)
             commentary += number_commentary
             footnotes += number_footnotes
-            check_attributes(number_el, ("PuncBefore", "PuncAfter"), self.drift)
+            aligned = local(number_el) == "Number"
+            check_attributes(
+                number_el, _NUMBER_ATTRIBUTES | ({"Align"} if aligned else set()), self.drift
+            )
             punc_before, punc_after = number_el.get("PuncBefore"), number_el.get("PuncAfter")
+            number_align = number_el.get("Align") if aligned else None
+            extra |= part_attrs(number_el, {"id"} | COMMON_ATTRIBUTES)
 
         title: list[Inline] = []
+        title_align = title_block_align = None
         lead: list[Block] = []
         heading = None if prelims else self._find_heading(element)
         if heading is not None:
             title_el: _Element | None = heading[0]
             skip.append(heading[1])
+            title_align = title_el.get("Align")
+            extra |= part_attrs(title_el, COMMON_ATTRIBUTES)
             if heading[1] is not title_el:
                 lead = self.parser.blocks.parse_blocks(heading[1], skip=[title_el])
+                title_block_align = heading[1].get("Align")
+                extra |= part_attrs(heading[1], COMMON_ATTRIBUTES)
         else:
             title_el = None if prelims else _group_title(element)
         if title_el is not None:
@@ -391,6 +434,14 @@ class ProvisionParser:
             "punc_before": punc_before,
             "punc_after": punc_after,
             "title": title,
+            "number_align": number_align,
+            "title_align": title_align,
+            "title_block_align": title_block_align,
+            "layout": element.get("Layout") if "Layout" in specific else None,
+            "division_type": element.get("Type") if "Type" in specific else None,
+            "fragment_ref": element.get("FragmentRef") if "FragmentRef" in specific else None,
+            "notes_uri": normalise_uri(uri) if (uri := element.get("NotesURI")) else None,
+            "attrs": extra,
             "extent": extent,
             "extent_explicit": own is not None,
             "territorial_application": self._read_extent(
@@ -430,7 +481,7 @@ class ProvisionParser:
             return title, title
         block = _first(element, "TitleBlock")
         if block is not None and (title := _first(block, "Title")) is not None:
-            check_attributes(block, (), self.drift)
+            check_attributes(block, _TITLE_BLOCK_ATTRIBUTES, self.drift)
             check_attributes(title, _TITLE_ATTRIBUTES, self.drift)
             return title, block
         return None

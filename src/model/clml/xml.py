@@ -26,6 +26,11 @@ DC = "{http://purl.org/dc/elements/1.1/}"
 DCT = "{http://purl.org/dc/terms/}"
 ATOM = "{http://www.w3.org/2005/Atom}"
 
+# The attributes that the schema gives to every element (`CommonAttributes`), by local name:
+# `xml:lang`, `xml:space`, `xml:base` and `AltVersionRefs`. `id` is the fourth, and is read as a
+# field wherever the node has one.
+COMMON_ATTRIBUTES = frozenset({"lang", "space", "base", "AltVersionRefs"})
+
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _T = TypeVar("_T")
 _N = TypeVar("_N", bound=BaseModel)
@@ -218,6 +223,19 @@ def flag(raw: str | None, tag: str, attribute: str, drift: Drift) -> bool:
 # ---- Nodes ----------------------------------------------------------------------------------
 
 
+def part_attrs(element: _Element, names: Collection[str] | None = None) -> dict[str, str]:
+    """Returns the attributes of an element that has no node of its own, keyed `Part.name`.
+
+    The attributes are kept in the `attrs` of the node that holds the part. `names` limits them
+    to those it lists, by local name; by default every attribute is returned.
+    """
+    return {
+        f"{local(element)}.{name}": value
+        for name, value in attrs(element).items()
+        if names is None or name in names
+    }
+
+
 def build_node(
     cls: type[_N],
     element: _Element,
@@ -240,7 +258,9 @@ def build_node(
         read: Attributes that the caller reads itself, so they are neither collected nor
             reported.
         keep_rest: If true, the attributes not in `mapping` or `read` are collected in the
-            node's `attrs` field. Otherwise they are reported to drift.
+            node's `attrs` field. Otherwise they are reported to drift, except the attributes
+            that every element may have (`COMMON_ATTRIBUTES`, and `id` where the node has no `id`
+            field): when the node has an `attrs` field they are collected there.
         known: Attributes that are expected among the rest. When given, any other attribute among
             the rest is reported to drift, and is still collected if `keep_rest` is true. When
             omitted, no attribute is reported if `keep_rest` is true.
@@ -257,6 +277,9 @@ def build_node(
         rest.pop(name, None)
     if keep_rest:
         fields["attrs"] = rest
+    elif "attrs" in cls.model_fields:
+        common = COMMON_ATTRIBUTES | ({"id"} if "id" not in cls.model_fields else set())
+        fields["attrs"] = {name: rest.pop(name) for name in list(rest) if name in common}
     node = cls(**values, **fields)
     if known is not None or not keep_rest:
         for name in rest:

@@ -15,9 +15,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from lxml.etree import _Element
 
-from model.clml.provisions import CLASS_CONTAINERS, PARA_WRAPPERS, STRUCTURAL_KINDS
+from model.clml.provisions import CLASS_CONTAINERS, GROUPS, PARA_WRAPPERS, STRUCTURAL_KINDS
 from model.clml.xml import (
     attrs,
+    COMMON_ATTRIBUTES,
     build_node,
     check_attributes,
     check_children,
@@ -26,6 +27,7 @@ from model.clml.xml import (
     parse_date,
     parse_extent,
     parse_value,
+    part_attrs,
 )
 from model.content import (
     Block,
@@ -49,6 +51,7 @@ from model.content import (
     Tagged,
 )
 from model.extent import Extent
+from model.identity import normalise_uri
 from model.provision import Content, Status
 
 if TYPE_CHECKING:
@@ -71,15 +74,44 @@ class _Walk:
 # A handler converts one child element and adds the result to `walk.out`.
 Handler = Callable[[_Element, _Walk], None]
 
+# The elements of a table of contents: `Contents` and the entries in it. A schedule, an appendix
+# or a quotation can hold one, in the form that the arrangement of the document was written in.
+_CONTENTS = (
+    "Contents",
+    "ContentsGroup",
+    "ContentsPart",
+    "ContentsChapter",
+    "ContentsPblock",
+    "ContentsPsubBlock",
+    "ContentsItem",
+    "ContentsSubItem",
+    "ContentsSchedules",
+    "ContentsSchedule",
+    "ContentsAppendix",
+    "ContentsAttachments",
+    "ContentsAttachmentGroup",
+    "ContentsAttachment",
+    "ContentsDivision",
+    "ContentsEUPart",
+    "ContentsEUTitle",
+    "ContentsEUChapter",
+    "ContentsEUSection",
+    "ContentsEUSubsection",
+    "ContentsNumber",
+    "ContentsTitle",
+)
+
 # Named elements of the front matter, signatures and notes that are kept as `Tagged` blocks:
-# the headings and dates of the prelims, the text of the preamble, signatories and their details,
-# explanatory notes, and the labels of schedules. `Title`, `Number` and `TitleBlock` are here for
-# headings that the enclosing provision did not read as its own: the `Number` and `Title` of
-# the prelims, and a second heading. `FragmentNumber` and `FragmentTitle` are the number and
-# heading that a `BlockAmendment` quotes on their own, and `ListItem` is a list item that it
-# quotes outside a list. `Footnote` is a footnote that a table cell defines in place.
+# the headings and dates of the prelims, the headnotes about the laying and correction of the
+# document, the text of the preamble, signatories and their details, explanatory notes, the
+# labels of schedules, and the elements of a table of contents. `Title`, `Number` and
+# `TitleBlock` are here for headings that the enclosing provision did not read as its own: the
+# `Number` and `Title` of the prelims, and a second heading. `FragmentNumber` and `FragmentTitle`
+# are the number and heading that a `BlockAmendment` quotes on their own, and `ListItem` is a list
+# item that it quotes outside a list. `Footnote` is a footnote that a table cell defines in place.
 TAGGED_BLOCKS = frozenset(
     {
+        *_CONTENTS,
         "Title",
         "Subtitle",
         "Number",
@@ -98,6 +130,8 @@ TAGGED_BLOCKS = frozenset(
         "Subject",
         "Approved",
         "Draft",
+        "Correction",
+        "LaidDraft",
         "RoyalPresence",
         "Resolution",
         "IntroductoryText",
@@ -118,6 +152,12 @@ TAGGED_BLOCKS = frozenset(
         "FragmentTitle",
         "ListItem",
         "Footnote",
+        "Notes",
+        "Subtable",
+        "DecoratedGroup",
+        "GroupItem",
+        "GroupItemRef",
+        "Pnumber",
     }
 )
 
@@ -150,9 +190,13 @@ _CELL_ATTRIBUTES = (
 )
 _POSITIVE_INTEGER = re.compile(r"\+?[0-9]+")
 
-# The attributes of a `Tabular` that are read into the fields of its `Table` blocks.
+# The attributes of a `Tabular` that are read into the fields of its `Table` blocks. `DocumentURI`,
+# the page form of `IdURI`, is accepted and not kept.
 _TABULAR_ATTRIBUTES = frozenset(
     {
+        "id",
+        "IdURI",
+        "DocumentURI",
         "Orientation",
         "RestrictExtent",
         "TerritorialApplication",
@@ -160,6 +204,18 @@ _TABULAR_ATTRIBUTES = frozenset(
         "RestrictEndDate",
         "Status",
     }
+)
+# The other attributes that the schema gives a `Tabular`. Those in `_TABULAR_KEPT` are kept in
+# `Table.tabular_attrs`. The rest are accepted and not kept, as on a provision.
+_TABULAR_KEPT = COMMON_ATTRIBUTES | {
+    "NotesURI",
+    "AltDates",
+    "ValidDates",
+    "ConfersPower",
+    "BlanketAmendment",
+}
+_TABULAR_UNKEPT = frozenset(
+    {"Match", "NumberOfProvisions", "Concurrent", "FragmentId", "Version", "shortId"}
 )
 
 # The attributes that a wrapper element such as `Para` may have. `IdURI`, `DocumentURI` and
@@ -175,15 +231,17 @@ class BlockParser:
 
     1. A wrapper in `PARA_WRAPPERS` (such as `P2para`) is replaced by its content.
     2. When provisions are wanted, a structural element is converted by
-       `ProvisionParser.parse_provision`, and a class container by
-       `ProvisionParser.parse_class_container`.
+       `ProvisionParser.parse_provision`, a class container by
+       `ProvisionParser.parse_class_container` and `Schedules` or `Attachments` by
+       `ProvisionParser.parse_group`.
     3. Any other name is looked up in `handlers`.
     4. A name that is in none of these is kept as a `FallbackBlock` and reported to drift.
 
     The table in `handlers` has these entries:
 
     * `Text` becomes a `Paragraph`.
-    * `OrderedList` and `UnorderedList` become a `ListBlock`.
+    * `OrderedList` and `UnorderedList` become a `ListBlock`. The content of a list item is
+      converted like the content of a provision.
     * `Tabular` becomes the `Table` blocks it holds, each with the attributes of the `Tabular`,
       and its number, title, subtitles and text as `Tagged` blocks.
     * `table` becomes a `Table` of rows and cells. The content of a cell is converted like the
@@ -332,6 +390,8 @@ class BlockParser:
             walk.out.append(self.parser.provisions.parse_provision(child, walk.extent))
         elif walk.structural and name in CLASS_CONTAINERS:
             walk.out.extend(self.parser.provisions.parse_class_container(child, walk.extent))
+        elif walk.structural and name in GROUPS:
+            walk.out.extend(self.parser.provisions.parse_group(child, walk.extent))
         else:
             self.handlers.get(name, self._handle_fallback)(child, walk)
 
@@ -351,8 +411,14 @@ class BlockParser:
         The wrappers are `Para`, `FootnoteText` and the wrappers in `PARA_WRAPPERS` such as
         `P1para`. The `id` of the wrapper passes to its first paragraph, if that has none. When
         there is no such paragraph, the `id` is reported to drift.
+
+        A wrapper that has any other attribute (`Align`, `xml:lang`, `NotesURI`...) is kept as a
+        `Tagged` block under its own name, with its attributes, so that they are not lost. A
+        provision that it holds is then a child of that block.
         """
-        check_attributes(element, _WRAPPER_ATTRIBUTES, self.drift)
+        if any(name not in _WRAPPER_ATTRIBUTES for name in attrs(element)):
+            walk.out.append(self._parse_named_block(element, Tagged, walk.structural, walk.extent))
+            return
         blocks = self._parse_children(element, walk.structural, walk.extent, ())
         node_id = element.get("id")
         if node_id:
@@ -371,9 +437,12 @@ class BlockParser:
         """
         last = walk.out[-1] if walk.out else None
         if isinstance(last, QuotedAmendment) and not last.append_text:
-            check_attributes(element, (), self.drift)
+            check_attributes(element, {"id"} | COMMON_ATTRIBUTES, self.drift)
             walk.out[-1] = last.model_copy(
-                update={"append_text": self.parser.inline.parse_inline(element)}
+                update={
+                    "append_text": self.parser.inline.parse_inline(element),
+                    "attrs": {**last.attrs, **part_attrs(element)},
+                }
             )
         else:
             walk.out.append(self._parse_fallback_block(element, walk.parent))
@@ -397,7 +466,7 @@ class BlockParser:
     # ---- Block converters -------------------------------------------------------------------
 
     def _parse_text_block(self, element: _Element) -> list[Block]:
-        """Converts a `Text` into one paragraph that keeps its `id`.
+        """Converts a `Text` into one paragraph that keeps its `id`, `Align` and `Hanging`.
 
         A `Text` with no content and no `id` gives no paragraph.
         """
@@ -405,7 +474,7 @@ class BlockParser:
             Paragraph,
             element,
             self.drift,
-            {"id": "id"},
+            {"id": "id", "Align": "align", "Hanging": "hanging"},
             runs=self.parser.inline.parse_inline(element),
         )
         return [node] if node.runs or node.id else []
@@ -413,7 +482,12 @@ class BlockParser:
     def _parse_list(self, element: _Element) -> list[Block]:
         """Converts an `OrderedList` or `UnorderedList` into a `ListBlock`."""
         name = local(element)
-        mapping = {"Type": "list_type", "Decoration": "decoration", "Class": "css_class"}
+        mapping = {
+            "id": "id",
+            "Type": "list_type",
+            "Decoration": "decoration",
+            "Class": "css_class",
+        }
         return [
             build_node(
                 ListBlock,
@@ -428,7 +502,11 @@ class BlockParser:
         ]
 
     def _parse_list_item(self, element: _Element, parent: str) -> ListItem:
-        """Converts a `ListItem`. Any other child of a list becomes a fallback block in an item."""
+        """Converts a `ListItem`. Any other child of a list becomes a fallback block in an item.
+
+        The content is converted by `_parse_children` with provisions wanted, as for a table
+        cell, so an item may hold child provisions. They inherit no extent.
+        """
         if local(element) != "ListItem":
             return ListItem(blocks=[self._parse_fallback_block(element, parent)])
         mapping = {"id": "id", "NumberOverride": "number_override"}
@@ -437,7 +515,7 @@ class BlockParser:
             element,
             self.drift,
             mapping,
-            blocks=self._parse_children(element, False, None, ()),
+            blocks=self._parse_children(element, True, None, ()),
         )
 
     def _parse_tabular(self, element: _Element) -> list[Block]:
@@ -445,20 +523,28 @@ class BlockParser:
 
         Its `Number`, `Title`, `Subtitle` and `TableText` become `Tagged` blocks. Each `table`
         becomes a `Table` that takes the landscape flag and the restrictions (extent, dates and
-        status) of the `Tabular`. Any other child is kept as a fallback block.
+        status) of the `Tabular`, and its `id` and `IdURI`. Any other child is kept as a fallback
+        block.
         """
-        check_attributes(element, _TABULAR_ATTRIBUTES, self.drift)
+        check_attributes(element, _TABULAR_ATTRIBUTES | _TABULAR_KEPT | _TABULAR_UNKEPT, self.drift)
         orientation = element.get("Orientation", "portrait")
         if orientation not in ("portrait", "landscape"):
             self.drift.bad_value("Tabular", "Orientation", orientation)
-        restrictions = self._read_restrictions(element)
+        restrictions = {
+            **self._read_restrictions(element),
+            "tabular_id": element.get("id"),
+            "tabular_uri": normalise_uri(uri) if (uri := element.get("IdURI")) else None,
+            "tabular_attrs": {k: v for k, v in attrs(element).items() if k in _TABULAR_KEPT},
+        }
         blocks: list[Block] = []
         for child in children(element):
             name = local(child)
             if name == "table":
                 table = self._parse_table(child, orientation == "landscape")
                 blocks.append(table.model_copy(update=restrictions))
-            elif name in ("Number", "Title", "Subtitle", "TableText"):
+            elif name == "TableText":
+                blocks.append(self._parse_named_block(child, Tagged, True))
+            elif name in ("Number", "Title", "Subtitle", "Subtable"):
                 blocks.append(self._parse_named_block(child, Tagged))
             else:
                 blocks.append(self._parse_fallback_block(child, "Tabular"))
@@ -538,12 +624,15 @@ class BlockParser:
         inline = self.parser.inline
         equation: list[Inline] = []
         where: list[Block] = []
+        parts: dict[str, str] = {}
         items: list[str | _Element] = [element.text] if element.text else []
         for child in element:
             if isinstance(child.tag, str):
                 name = local(child)
                 if name in ("equationNumber", "Where"):
-                    check_attributes(child, (), self.drift)
+                    known = {"Align", "id"} | COMMON_ATTRIBUTES if name == "Where" else ()
+                    check_attributes(child, known, self.drift)
+                    parts |= part_attrs(child)
                     if name == "equationNumber":
                         equation += inline.parse_inline(child)
                     else:
@@ -552,20 +641,19 @@ class BlockParser:
                     items.append(child)
             if child.tail:
                 items.append(child.tail)
-        return [
-            build_node(
-                Formula,
-                element,
-                self.drift,
-                {"ID": "id"},
-                read=("AltVersionRefs",),
-                keep_rest=True,
-                alt_version_refs=(element.get("AltVersionRefs") or "").split(),
-                equation_number=equation,
-                runs=inline.parse_items(items, "Formula"),
-                where=where,
-            )
-        ]
+        formula = build_node(
+            Formula,
+            element,
+            self.drift,
+            {"ID": "id"},
+            read=("AltVersionRefs",),
+            keep_rest=True,
+            alt_version_refs=(element.get("AltVersionRefs") or "").split(),
+            equation_number=equation,
+            runs=inline.parse_items(items, "Formula"),
+            where=where,
+        )
+        return [formula.model_copy(update={"attrs": {**formula.attrs, **parts}})]
 
     def _parse_key_list(self, element: _Element) -> list[Block]:
         """Converts a `KeyList` into a `KeyList`."""
@@ -594,8 +682,8 @@ class BlockParser:
             if child is not key and child is not item
         ]
         if key is not None:
-            check_attributes(key, (), self.drift)
-        return build_node(
+            check_attributes(key, {"Align", "id"} | COMMON_ATTRIBUTES, self.drift)
+        node = build_node(
             KeyListItem,
             element,
             self.drift,
@@ -603,6 +691,9 @@ class BlockParser:
             key=[] if key is None else self.parser.inline.parse_inline(key),
             definition=definition.model_copy(update={"blocks": [*definition.blocks, *extra]}),
         )
+        if key is None:
+            return node
+        return node.model_copy(update={"attrs": {**node.attrs, **part_attrs(key)}})
 
     def _parse_quoted(self, element: _Element) -> list[Block]:
         """Converts a `BlockAmendment` or `BlockExtract` into a `QuotedAmendment`.

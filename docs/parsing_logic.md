@@ -8,7 +8,7 @@ It is written for maintainers who must decide whether a rule is safe to change o
 
 The converter code was last reviewed against commit `0acfed5074bf5ff2ec4d33360cb196c5c4a993ca`.
 
-There are 142 entries and 200 premises in the register that are Observed, Unverified or Contradicted. The Summary table lists the entries with their rating and status. The Decisions needed and Deferred sections list what waits for the maintainer. The Concerns section lists the entries that are not Closed, ranked by rating. The Assumptions register lists the premises.
+There are 150 entries and 207 premises in the register that are Observed, Unverified or Contradicted. The Summary table lists the entries with their rating and status. The Decisions needed and Deferred sections list what waits for the maintainer. The Concerns section lists the entries that are not Closed, ranked by rating. The Assumptions register lists the premises.
 
 ### How entries are classified
 
@@ -64,8 +64,8 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | M-01 | Metadata | Reject input that is not XML, has no `Legislation` root, no readable identity, names a part of an item, or has no `Metadata`. Everything else is drift. | C | Conditional | Part open: `huge_tree` undecided |
 | M-02 | Metadata | The work identity is the root `IdURI`, else `dc:identifier`. | B | Conditional | Open: no fallback when `IdURI` is unreadable |
 | M-03 | Metadata | An identity is `type/YYYY/number`, `type/reign/years/number` (any letter-initial reign) or `type/name`, after the type check. | B, D | Conditional | Open: year pattern is `\d{4}`, not `[0-9]{4}` |
-| M-04 | Metadata | Read eight root attributes, skip three, report the rest. Root `Status` is read. | C | Conditional | Open: `xml:lang` not read as a language source |
-| M-05 | Metadata | Read `Commentaries`, `Footnotes`, `MarginNotes`, `Versions`, `Resources`. Skip `Contents`. Report other root children in `parse` only. | C | Conditional | Open: foreign-namespace children not reported |
+| M-04 | Metadata | Read eight root attributes, keep eight in `attrs`, skip seven, report the rest. Root `Status` is read. | C | Conditional | Open: `xml:lang` not read as a language source |
+| M-05 | Metadata | Read `Commentaries`, `Footnotes`, `MarginNotes`, `Versions`, `Resources`, `CitationLists`. Skip `Contents`. Report other root children in `parse` only. | C | Conditional | Open: foreign-namespace children not reported |
 | M-07 | Metadata | Fill the source's schema version from the root `SchemaVersion`. | C | Sound | Closed |
 | M-08 | Metadata | Year is `Year/@Value` if `\d{4}`, else the id year, else `None`. | C, D | Conditional | Open: pattern and mismatch report |
 | M-09 | Metadata | Number is `Number/@Value`, else the number in the id. | C | Conditional | Open: mismatch report and draft meaning |
@@ -74,9 +74,9 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | M-12 | Metadata | Index `Versions` children by id (last wins). Report references to notes and resources that are absent. | C | Conditional | Open: duplicate and missing `Version` ids |
 | M-13 | Metadata | The class element is the first of the three metadata variants. `eu` is filled from `EUMetadata`. | B, C | Conditional | Open: derive `eu` from the chosen element, report a second one |
 | M-14 | Metadata | Report unknown `ukm:` children of `Metadata` and the class element. Names inside list containers and Atom relations are not checked. | C | Weak | Open: check list-container names and Atom relations |
-| M-15 | Metadata | `ConfersPower`, `BlanketAmendment` and `Statistics` are not read. | A, B | Conditional | Open: document the body-less loss and the ancestor rule |
+| M-15 | Metadata | `ConfersPower` and `BlanketAmendment` are kept as lists of provisions. `Statistics` is not read. | A | Conditional | Closed |
 | M-16 | Metadata | `DocumentCurrentStatus` is read into a `CurrentStatus` record. | A, C | Sound | Closed |
-| M-17 | Metadata | `DepartmentCode` is read. `Citations` is reported. The extraction timestamps are not read. | A, C | Conditional | Open: model `Citations` if one appears |
+| M-17 | Metadata | `DepartmentCode` and `Citations` are read. The extraction timestamps are not read. | A, C | Conditional | Closed |
 | M-18 | Metadata | Title and description are the first English element, a missing title is reported. Subjects lose `scheme` and are not language-filtered. | C | Weak | Open: subject `scheme` and Welsh filter |
 | M-19 | Metadata | Language is `dc:language`, else `en`. Nothing enforces English only. | C | Conditional | Open: state English only, read `xml:lang` |
 | M-20 | Metadata | Read the classification enums. `DocumentMainType` is kept raw and reported if unregistered. The CLML category is carried. | A, B, C | Conditional | Closed |
@@ -93,13 +93,13 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | M-31 | Metadata | `Notes/Alternatives`, `CorrectionSlips` and each `Note` are listed. | A, B, C | Conditional | Closed |
 | M-32 | Metadata | An unknown `ukm:` list whose children all carry `URI` is read as `OTHER` documents. | D | Weak | Open: require `Date` as well as `URI` |
 | M-33 | Metadata | Skip associated documents with `Language` exactly `Welsh`. `Mixed` sets `bilingual`. | D | Conditional | Open: match `welsh` and `cy` case-insensitively |
-| M-34 | Metadata | A fixed set of attributes is read for every associated document. `Size` is bytes. | C | Conditional | Open: report a negative size |
+| M-34 | Metadata | A fixed set of attributes is read for every associated document, and `Type` for an `OtherDocument`. `Size` is bytes. | C | Conditional | Open: report a negative size |
 | M-35 | Metadata | An effect with no `EffectId`, `AffectedURI` or `AffectingURI` is reported and skipped. | C | Conditional | Open: decide on id-less effects if they occur |
 | M-36 | Metadata | Flags default to false, empty strings become `None`, `Type` defaults to `""`. | C | Conditional | Open: make `RequiresApplied` and `Applied` optional |
 | M-37 | Metadata | "Same as affected", in any spelling by its letters, is a flag on either effects extent. | A, B | Conditional | Closed |
 | M-38 | Metadata | English text is the first element not tagged exactly `cy`. | D | Conditional | Open: compare on the language subtag |
 | M-39 | Metadata | Effect provisions are `ProvisionRef` records of kind section, range start, range end or citation. | C | Weak | Open: deferred until worked examples are reviewed (container text) |
-| M-40 | Metadata | Fixed read and skipped sets for effect attributes and children. `Affecting` is reported. | C | Conditional | Open: undecided whether to keep `Affecting` |
+| M-40 | Metadata | Fixed read and skipped sets for effect attributes and children. `New` and `NewRandomSeq` are read. | C | Conditional | Closed |
 | M-41 | Metadata | Timestamps use `datetime.fromisoformat`. A zone is neither required nor normalised. | D | Weak | Open: normalise timestamps with no zone |
 | M-42 | Metadata | EU identifiers, treaties, creators, subjects and alternative names are records that keep code, URI, label and scheme. | C | Conditional | Closed |
 | M-43 | Metadata | The EUR-Lex notice is kept as an XML string. | C | Sound | Closed |
@@ -107,17 +107,18 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | M-46 | Metadata | Every unread Dublin Core element is kept by local name, except blank and Welsh-tagged ones. | C | Conditional | Part open: blank, Welsh-tagged elements and `scheme` undecided |
 | M-47 | Metadata | The missing and found flags of a range are folded into its end sections. | C | Conditional | Open: separate field for the origin undecided |
 | M-50 | Metadata | An optional boolean is `None` when absent and read by `flag` when present, so an unreadable one is false. | C | Conditional | Open: return `None` for an unreadable value |
-| P-01 | Provisions | Element names collapse into 17 `ProvisionKind` values. The original name stays in `tag` and the digit in `level`. | C | Conditional | Part open: say that depth is in `tag` and `level`. Separate `Group` kind undecided. |
+| M-51 | Metadata | `Affected` and `Affecting` are kept as messages. The royal-assent date and three section attributes of an effect are kept in fields of their own. | B, C | Conditional | Closed |
+| P-01 | Provisions | Element names collapse into 18 `ProvisionKind` values. The original name stays in `tag` and the digit in `level`. | C | Conditional | Part open: say that depth is in `tag` and `level`. Separate `Group` kind undecided. |
 | P-02 | Provisions | An unlisted element in a provision position becomes an OTHER provision, with drift. | C | Conditional | Closed |
-| P-03 | Provisions | `Abstract`, `Include` and `Contents` are missing from the kind table and are reported as unknown. | C | Weak | Open: add `Abstract`. Decide `Include` and `Contents`. |
+| P-03 | Provisions | `Include` is a provision of kind `include` that keeps its `FragmentRef`. | C | Conditional | Closed |
 | P-04 | Provisions | The first `Pnumber` or `Number` child is the number. | C | Sound | Closed |
 | P-05 | Provisions | Prelims read no number, title or direct `CommentaryRef`. Their items stay as content in source order. | C | Sound | Closed |
-| P-07 | Provisions | The class container is flattened. Children inherit the root extent. Any container attribute is reported. | A, C | Weak | Open: accept `CommonAttributes` on the container. |
+| P-07 | Provisions | The class container is flattened. Children inherit the root extent. The container's attributes are kept in `attrs`. | A, C | Conditional | Closed |
 | P-08 | Provisions | `Schedules` and `Attachments` are lifted. A HEADING is made only if a kept field is set. | C | Weak | Open: add `id` and `uri` to the kept fields. Report `AltVersionRefs`. |
 | P-09 | Provisions | `Match` is accepted and not kept. | C | Conditional | Open: report `Match="false"` with neither `Status` nor an end date. |
 | P-10 | Provisions | `AltDates` and `ValidDates` are kept as the whitespace-separated tokens written. | C | Sound | Open: typed form undecided until first read. |
 | P-11 | Provisions | Eight further attributes are accepted and not kept. | C | Weak | Open: keep or report `Concurrent`. Correct the `Provision` docstring. |
-| P-12 | Provisions | One union allow-list of attributes applies to every structural element. | C | Weak | Open: add `lang`, `space`, `base`, `Layout`, `NotesURI` and `Type`. |
+| P-12 | Provisions | One union allow-list of attributes applies to every structural element, with `Layout`, `Type` and `FragmentRef` added for their elements. | C | Weak | Part open: a per-element table is not made |
 | P-13 | Provisions | An unreadable extent is kept as an empty `Extent` with its raw text, marked explicit. Children skip it. | C | Conditional | Closed |
 | P-14 | Provisions | `TerritorialApplication` is the element's own value and is not inherited. | C | Conditional | Open: document non-inheritance. Semantics unconfirmed. |
 | P-15 | Provisions | `RestrictStartDate` and `RestrictEndDate` are read as written and not inherited. | C | Sound | Closed |
@@ -135,25 +136,26 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | P-29 | Provisions | A `Version` whose `Language` is set and is not English is skipped, silently. | C | Conditional | Part open: report each skip. |
 | P-30 | Provisions | A version already being converted is not converted again. | C | Sound | Open: report the skip to drift. |
 | P-31 | Provisions | A variant with no `RestrictExtent` takes the extent of the main provision's parent. | A, C | Conditional | Open: report a variant with no `RestrictExtent`. |
-| P-32 | Provisions | Every `P` is a child provision of kind `PARAGRAPH`. `walk_blocks` reads through it. | C | Conditional | Open: reach into blocks deferred by the maintainer. A `P` in a note, list item or figure waits for a case in the data. |
+| P-32 | Provisions | Every `P` is a child provision of kind `PARAGRAPH`. `walk_blocks` reads through it. | C | Conditional | Open: reach into blocks deferred by the maintainer. A `P` in a note or figure waits for a case in the data. |
 | P-33 | Provisions | A provision's extent is its own, else its parent's. Quotations and table cells start from none. | A, C | Weak | Open: pass the enclosing extent to table cells. |
+| P-34 | Provisions | `Align`, `Layout` and `Type` are read into fields on the elements that carry them, and only where the document states them. | A | Sound | Closed |
 | T-01 | Text | Runs of ASCII whitespace collapse to one space. `xml:space` is ignored. | C | Conditional | Open: document `xml:space` or honour `preserve` |
 | T-02 | Text | A paragraph is one flow. A leading space after a flow that ends in one is dropped, and the ends are stripped. Note references, elisions and images count as content. Empty marks are dropped. | C | Conditional | Open: count a `Math` run with no token text as content, if such formulae are seen |
 | T-03 | Text | Non-ASCII spaces are content and are not collapsed. | C | Conditional | Open: one definition of whitespace in every helper |
 | T-04 | Text | A bounded run of three or more dots becomes an `Elision`. | D | Weak | Open: document as a heuristic. Normalise elision whitespace. Reword the `Elision` docstring |
 | T-05 | Text | A run of exactly four dots is an `Elision` of three plus a full stop. | B | Conditional | Open: document the four-dot split as an interpretation |
 | T-06 | Text | `DotPadding`, `LinePadding` and `BoxPadding` become one space. | A, C | Conditional | Open: distinct runs for `BoxPadding` and `DotPadding` (optional) |
-| T-07 | Text | Fourteen inline elements become `Marked` runs named by the lower-cased tag. | C | Sound | Closed |
+| T-07 | Text | Eighteen inline elements become `Marked` runs named by the lower-cased tag. | C | Sound | Closed |
 | T-08 | Text | Typed fields for chosen attributes of citations, links and amendments. The rest are kept in `attrs`, and the unknown ones are reported. | B, C | Sound | Open: reading of a retained `Repeal` beside an `Addition` in body text is undecided |
 | T-09 | Text | Note markers become `NoteRef` and their content is ignored. Dangling references are reported and kept. | A, C | Sound | Closed |
 | T-10 | Text | Unknown inline elements become `FallbackInline`. Handlers match on local name. | C | Conditional | Open: namespace matching (optional) |
-| T-11 | Text | An element is inline if its name is in the inline handler table. | C | Weak | Open: add `Span` to the inline set |
+| T-11 | Text | An element is inline if its name is in the inline handler table. | C | Sound | Closed |
 | T-12 | Text | Groups that normalise to no runs give no paragraph. | C | Sound | Closed |
 | T-13 | Text | Wrappers are replaced by their content. The `id` moves to the first paragraph, or is reported and lost. | C | Weak | Open: how to keep a wrapper `id` that cannot move is undecided |
-| T-14 | Text | Thirty-eight names become `Tagged` blocks. Other block elements are fallbacks. | B | Conditional | Closed |
+| T-14 | Text | Sixty-eight names become `Tagged` blocks. Other block elements are fallbacks. | B | Conditional | Closed |
 | T-15 | Text | List attributes are copied as strings. Labels are not stored. | A, C | Conditional | Open: validate `Start`. Document an empty `NumberOverride` |
 | T-16 | Text | A table is rows and cells. Each cell is converted like a provision's content. | A, C | Sound | Closed |
-| T-17 | Text | `Tabular` headings are `Tagged`. Its tables take its restrictions. `Orientation` defaults to portrait. | C | Conditional | Open: identity of a `Tabular` is undecided |
+| T-17 | Text | `Tabular` headings, `TableText` and `Subtable` are `Tagged`. Its tables take its restrictions, `id`, `IdURI` and other attributes. `Orientation` defaults to portrait. | C | Conditional | Part open: tables of a `Tabular` with no `id` share nothing |
 | T-18 | Text | `BlockAmendment` and `BlockExtract` are one `QuotedAmendment` with a `tag` and separate target and source classes. | A, C | Conditional | Closed |
 | T-19 | Text | `AppendText` attaches to the quotation before it, as normalised runs. | A, C | Weak | Open: keep the leading space of `append_text` |
 | T-20 | Text | An unreadable commentary `Type` is reported and kept raw, with `type` None. | C | Sound | Open: explicit unknown enum member is undecided |
@@ -167,14 +169,19 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | T-28 | Text | A date is the first `YYYY-MM-DD` at the start of the string. | B, C | Weak | Open: match the whole string |
 | T-30 | Text | `flag` reads `true`, `1`, `false` and `0`. Absent is false. | C | Conditional | Closed |
 | T-31 | Text | `build_node` maps attributes, keeps the rest and reports the unknown. It carries a two-attribute precedence that no caller uses. | C | Conditional | Open: remove the precedence or fix its empty-value handling |
-| T-33 | Text | A `Text` keeps `id` only. A list keeps a fixed set. The rest is reported and dropped. | C | Weak | Open: keep `Hanging`, `Align` and a list `id` |
+| T-33 | Text | A `Text` keeps `id`, `Align` and `Hanging`. A list keeps a fixed set. The rest is reported and dropped. | A, C | Conditional | Closed |
 | T-34 | Text | Table spans are ASCII positive integers that default to 1. Misplaced children are kept in a cell of their own. | A, C | Sound | Closed |
 | T-35 | Text | A footnote defined in a table cell stays in the cell as `Tagged`, unnumbered. | C | Conditional | Open: deferred until worked examples from legislation.gov.uk are reviewed |
-| T-36 | Text | MathML is a `Math` run. A `Formula` keeps its runs, number and legend. Alternative versions are ids only. | C | Conditional | Open: resolving the alternative versions is undecided |
+| T-36 | Text | MathML is a `Math` run. A `Formula` keeps its runs, number and legend. Alternative versions are ids only. | C | Conditional | Closed |
 | T-37 | Text | `Image` is a run, and a block only as a child of `Figure`. | A, C | Sound | Closed |
 | T-38 | Text | `Resources` are read into a store with external, binary and XML versions. | A, C | Conditional | Open: test a binary or XML version when one appears |
 | T-39 | Text | `Figure`, `Form`, `IncludedDocument` and `KeyList` are blocks that keep their children in order. | A, C | Sound | Closed |
 | T-40 | Text | A block may hold provisions. `walk` and `find` do not enter blocks. | C | Conditional | Open: deferred until worked examples from legislation.gov.uk are reviewed |
+| T-41 | Text | A table of contents, and the `Correction` and `LaidDraft` headnotes, are `Tagged` blocks. The table is left out of the text hash. | B, C | Conditional | Closed |
+| T-42 | Text | `CitationLists` is read into a store of lists of `Citation` runs by id. | A, C | Conditional | Closed |
+| T-43 | Text | `DecoratedGroup`, `GroupItem` and `GroupItemRef` are `Tagged` blocks. | A, C | Conditional | Closed |
+| T-44 | Text | Attributes of a part with no node of its own are kept in the holder's `attrs` as `Part.name`. | A, C | Conditional | Closed |
+| T-45 | Text | Attributes of the note and resource blocks and entries are kept. A footnote may hold provisions. | A, C | Conditional | Closed |
 | D-01 | Model | An extent is read through a table of spellings, all or nothing, and an unreadable value is None with one report. | A, B, C, D | Conditional | Closed |
 | D-02 | Model | A region is one of four codes, England and Wales are separate, and `all_regions` is the four-region extent. | A, C | Conditional | Closed |
 | D-03 | Model | An `Extent` carries `raw`, which is part of its equality and hash. | C | Weak | Open: exclude `raw` from equality and hash |
@@ -201,28 +208,29 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | D-41 | Model | The registry is a closed list of 36 rows, and an identity needs a registered code. | B, C | Conditional | Closed |
 | D-42 | Model | An exact-text table of known source errors reads as no extent without a report. | B, C | Conditional | Part open: per-source override is a later scraper concern |
 | D-43 | Model | An unreadable extent is an empty explicit extent on a provision and None elsewhere. | C | Weak | Open: choose one representation |
-| D-46 | Model | MathML is kept as XML text in `Math` runs inside typed `Formula` runs. | A, C | Conditional | Part open: how `alt_version_refs` resolve is undecided |
+| D-46 | Model | MathML is kept as XML text in `Math` runs inside typed `Formula` runs. | A, C | Conditional | Closed |
 | D-51 | Model | `Drift` logs the first occurrence of each description and counts all, and raises nothing. | C | Conditional | Part open: state the one-collector-per-document guidance |
+| D-52 | Model | Attributes that every element may have are kept in `attrs`, with no report. | A, C | Conditional | Closed |
 
 Entries by area and rating:
 
 | Area | Entries | Wrong | Weak | Conditional | Sound |
 |---|---|---|---|---|---|
-| Metadata and root | 46 | 0 | 6 | 37 | 3 |
-| Provision tree | 30 | 0 | 7 | 15 | 8 |
-| Text content | 38 | 0 | 7 | 22 | 9 |
-| Model and identity | 28 | 0 | 9 | 19 | 0 |
-| Total | 142 | 0 | 29 | 93 | 20 |
+| Metadata and root | 47 | 0 | 6 | 38 | 3 |
+| Provision tree | 31 | 0 | 5 | 17 | 9 |
+| Text content | 43 | 0 | 5 | 28 | 10 |
+| Model and identity | 29 | 0 | 9 | 20 | 0 |
+| Total | 150 | 0 | 25 | 103 | 22 |
 
 Entries by area and status:
 
 | Area | Entries | Closed | Part open | Open |
 |---|---|---|---|---|
-| Metadata and root | 46 | 13 | 2 | 31 |
-| Provision tree | 30 | 10 | 5 | 15 |
-| Text content | 38 | 10 | 1 | 27 |
-| Model and identity | 28 | 7 | 13 | 8 |
-| Total | 142 | 40 | 21 | 81 |
+| Metadata and root | 47 | 17 | 2 | 28 |
+| Provision tree | 31 | 13 | 6 | 12 |
+| Text content | 43 | 17 | 2 | 24 |
+| Model and identity | 29 | 8 | 13 | 8 |
+| Total | 150 | 55 | 23 | 72 |
 
 ### Entries that cover several IDs
 
@@ -296,9 +304,9 @@ No entry is rated Wrong.
 
 ### Rated Weak
 
-There are 29 Weak entries, and each is Part open or Open. They fall into four groups, in the order of the damage they do.
+There are 25 Weak entries, and each is Part open or Open. They fall into three groups, in the order of the damage they do.
 
-**Data that the document holds is lost, misread or unreachable** (15 entries).
+**Data that the document holds is lost, misread or unreachable** (14 entries).
 
 - **D-29** (A-179, A-180) `walk`: order and scope. Open: Deferred until worked examples are reviewed.
 - **P-33** (A-122) A provision's extent is its own `RestrictExtent`, else the enclosing provision's. Open: Pass the enclosing extent to table cells.
@@ -308,7 +316,6 @@ There are 29 Weak entries, and each is Part open or Open. They fall into four gr
 - **M-28** Alternative numbers. Open: Report a skipped entry.
 - **M-18** (A-023, A-027, A-028, A-029, A-030) Descriptive fields: title, description, subjects, modified and the Atom links. Open: Subject `scheme` and Welsh filter.
 - **T-19** (A-143, A-144) `AppendText` attaches to the quotation before it. Open: Keep the leading space of `append_text`.
-- **T-33** (A-158) Only `id` is kept from a `Text`, and lists keep a fixed set. Open: Keep `Hanging`, `Align` and a list `id`.
 - **T-13** (A-134, A-135, A-136) Wrappers are replaced by their content, and the wrapper's `id` moves to the first paragraph. Open: How to keep a wrapper `id` that cannot move is undecided.
 - **P-20** (A-103, A-104) The heading is the first `Title`, or the first `Title` of the first `TitleBlock`. Open: Decide whether `title` joins several titles.
 - **D-30** (A-179, A-181, A-182) `find`: first match, no variants. Open: Report repeated URIs or return all matches. Reach into blocks deferred.
@@ -316,7 +323,7 @@ There are 29 Weak entries, and each is Part open or Open. They fall into four gr
 - **D-03** (A-163, A-164) `raw` is part of an extent's identity. Open: Exclude `raw` from equality and hash.
 - **D-27** (A-178) `is_repealed`: the rule for containers. Part open: Say that it means all content repealed, or remove the clause.
 
-**The rule accepts more than the definition** (7 entries).
+**The rule accepts more than the definition** (8 entries).
 
 - **M-41** (A-067, A-068) Timestamps. Open: Normalise timestamps with no zone.
 - **T-28** (A-153) Dates are read from a prefix. Open: Match the whole string.
@@ -325,13 +332,8 @@ There are 29 Weak entries, and each is Part open or Open. They fall into four gr
 - **T-24** `find_first` takes the first of several names in order. Open: Pass a tuple. Report a second container.
 - **M-32** (A-052) The heuristic for an unfamiliar list of documents. Open: Require `Date` as well as `URI`.
 - **M-14** (A-023) The vocabulary check. Open: Check list-container names and Atom relations.
+- **P-12** (A-095) One allow-list of attributes is applied to every structural element. Part open: A per-element table is not made.
 
-**The rule is stricter than the definition** (4 entries).
-
-- **P-12** (A-094, A-095) One allow-list of attributes is applied to every structural element. Open: Add `lang`, `space`, `base`, `Layout`, `NotesURI` and `Type`.
-- **P-07** (A-085) Class container: flattened into top-level provisions, no attributes allowed. Open: Accept `CommonAttributes` on the container.
-- **P-03** `Abstract`, `Include` and `Contents` have no entry in the kind table. Open: Add `Abstract`. Decide `Include` and `Contents`.
-- **T-11** (A-133) The inline handler names decide what is inline. Open: Add `Span` to the inline set.
 
 **Fields with no consumer** (3 entries).
 
@@ -341,7 +343,7 @@ There are 29 Weak entries, and each is Part open or Open. They fall into four gr
 
 ### Conditional on an Unverified premise
 
-There are 55 entries. Each is sound only if an Unverified or Contradicted premise holds. A premise can be settled in one of two ways. Either check it against documents the converter has not seen, or make the converter report the case where it fails.
+There are 52 entries. Each is sound only if an Unverified or Contradicted premise holds. A premise can be settled in one of two ways. Either check it against documents the converter has not seen, or make the converter report the case where it fails.
 
 - **M-01** (A-002, A-003) Documents that are rejected with ValueError. Part open: `huge_tree` undecided.
 - **M-03** (A-007) Grammar of an identity. Open: Year pattern is `\d{4}`, not `[0-9]{4}`.
@@ -349,7 +351,6 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **M-09** (A-014) The number, with a fallback to the id. Open: Mismatch report and draft meaning.
 - **M-10** (A-016) What "has text" means. Open: Require a body-level child, report a second container.
 - **M-12** (A-020, A-021) Indexing `Versions` and reporting dangling references. Open: Duplicate and missing `Version` ids.
-- **M-15** (A-025) `ConfersPower`, `BlanketAmendment` and `Statistics` are skipped. Open: Document the body-less loss and the ancestor rule.
 - **M-19** (A-032) Language default and Welsh documents. Open: State English only, read `xml:lang`.
 - **M-25** (A-045) Interval end: the root end date, else a later `isReplacedBy` date. Open: Report a root end date not after the start.
 - **M-26** (A-046) The neighbour links. Open: Match on `hreflang`, strip `/welsh`.
@@ -360,7 +361,7 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **M-36** (A-058) Defaults and empty values for effects and in-force items. Open: Make `RequiresApplied` and `Applied` optional.
 - **M-38** (A-028) Choosing the English text of a repeated element. Open: Compare on the language subtag.
 - **M-46** (A-074, A-075, A-150) Dublin Core elements that no field reads are kept by local name. Part open: Blank, Welsh-tagged elements and `scheme` undecided.
-- **P-01** (A-081, A-082) The kind table collapses CLML elements into 17 kinds. Part open: Say that depth is in `tag` and `level`. Separate `Group` kind undecided.
+- **P-01** (A-081, A-082) The kind table collapses CLML elements into 18 kinds. Part open: Say that depth is in `tag` and `level`. Separate `Group` kind undecided.
 - **P-09** (A-089) `Match` is accepted and not kept. Open: Report `Match="false"` with neither `Status` nor an end date.
 - **P-14** (A-099) `TerritorialApplication` is not inherited. Open: Document non-inheritance. Semantics unconfirmed.
 - **P-19** (A-101, A-102) A provision's URI is `IdURI`, else a URI derived from a structural `id`. Open: Check premise 3 when such an element appears.
@@ -370,7 +371,7 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **P-28** (A-114) Concurrent variants are the children of the referenced `Version` that are marked `Concurrent`. Open: Report a version with no variant.
 - **P-29** (A-115, A-116, A-117) Versions in a language other than English are skipped by `Language`. Part open: Report each skip.
 - **P-31** (A-118) A variant inherits the extent of the main provision's parent unless it has its own. Open: Report a variant with no `RestrictExtent`.
-- **P-32** (A-119, A-120, A-192) Every `P` is a child provision of kind PARAGRAPH. Open: Reach into blocks deferred by the maintainer. A `P` in a note, list item or figure waits for a case in the data.
+- **P-32** (A-119, A-120, A-192) Every `P` is a child provision of kind PARAGRAPH. Open: Reach into blocks deferred by the maintainer. A `P` in a note or figure waits for a case in the data.
 - **T-01** (A-123) ASCII whitespace runs collapse to one space. Open: Document `xml:space` or honour `preserve`.
 - **T-02** (A-123) A paragraph is one flow: a space is dropped when the flow already ends in one, and the flow is stripped at both ends. Open: Count a `Math` run with no token text as content, if such formulae are seen.
 - **T-03** (A-126) Non-ASCII spaces are content. Open: One definition of whitespace in every helper.
@@ -378,7 +379,7 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **T-06** (A-131) Padding characters become a space. Open: Distinct runs for `BoxPadding` and `DotPadding` (optional).
 - **T-10** (A-132) Unknown inline elements become `FallbackInline`, and elements are matched by local name. Open: Namespace matching (optional).
 - **T-15** (A-139) Lists: labels are computed later, and the list attributes are copied. Open: Validate `Start`. Document an empty `NumberOverride`.
-- **T-17** (A-140) `Tabular` titles are `Tagged`, its tables take its restrictions, and `Orientation` defaults to portrait. Open: Identity of a `Tabular` is undecided.
+- **T-17** (A-140) `Tabular` titles are `Tagged`, its tables take its restrictions, and `Orientation` defaults to portrait. Part open: Tables of a `Tabular` with no `id` share nothing.
 - **T-21** (A-198) Notes and resources with no id are skipped, and the first of a repeated id is kept. Part open: Content of a skipped entry undecided.
 - **T-22** (A-146, A-147) Footnote numbers. Open: Count the provision `FootnoteRef` attribute, if it appears.
 - **T-23** (A-149) Attribute names lose their namespace. Open: Keep the `xml:` prefix. Report a collision everywhere.
@@ -386,7 +387,6 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **T-27** (A-152) Blank values are absent, with no report. Open: State per attribute whether blank means absent.
 - **T-31** (A-139) `build_node` precedence, empty values and unknown attributes. Open: Remove the precedence or fix its empty-value handling.
 - **T-35** (A-160) Footnotes that a table cell defines stay in the cell. Open: Deferred until worked examples from legislation.gov.uk are reviewed.
-- **T-36** (A-161) MathML is a `Math` run, and a `Formula` keeps its runs, number and legend. Open: Resolving the alternative versions is undecided.
 - **T-38** (A-079, A-197) `Resources` are a store of resources with their versions. Open: Test a binary or XML version when one appears.
 - **T-40** (A-120) A block may hold provisions, and `walk` and `find` do not enter blocks. Open: Deferred until worked examples from legislation.gov.uk are reviewed.
 - **D-07** (A-166) A registry `category` beside CLML's `DocumentCategory`. Part open: Report a category that differs from the type's.
@@ -396,21 +396,18 @@ There are 55 entries. Each is sound only if an Unverified or Contradicted premis
 - **D-34** (A-184) Metadata consolidation and the `OTHER` fallback. Part open: Keep the element name for `OTHER`. Confirm `CurrentStatus` placement.
 - **D-37** (A-185) Generic marks, merged links and merged citations. Part open: Mark sub-references.
 - **D-42** (A-189) A table of known source errors in extents. Part open: Per-source override is a later scraper concern.
-- **D-46** (A-195) Math runs, formulae and key lists. Part open: How `alt_version_refs` resolve is undecided.
 - **D-51** (A-199) The drift collector. Part open: State the one-collector-per-document guidance.
 
 ### Conditional on an Observed premise
 
-There are 14 entries. They hold for the documents seen, or by a definition that the code does not enforce. The fix for each is the one in its entry, mostly to report a violation to drift or to assert the invariant.
+There are 12 entries. They hold for the documents seen, or by a definition that the code does not enforce. The fix for each is the one in its entry, mostly to report a violation to drift or to assert the invariant.
 
 - **M-02** (A-004, A-005) Where the work identity comes from. Open: No fallback when `IdURI` is unreadable.
 - **M-04** (A-008, A-009) Which root attributes are read, left out and reported. Open: `xml:lang` not read as a language source.
 - **M-08** (A-011) The metadata year, with a fallback to the id. Open: Pattern and mismatch report.
 - **M-13** (A-022) Choosing the class element, and deciding the document is EU. Open: Derive `eu` from the chosen element, report a second one.
-- **M-17** (A-026) `DepartmentCode`, `Citations` and the extraction timestamps. Open: Model `Citations` if one appears.
-- **M-34** (A-055) Which attributes of an associated document are read. Open: Report a negative size.
+- **M-34** (A-055, A-201) Which attributes of an associated document are read. Open: Report a negative size.
 - **M-35** (A-056) An effect without an `EffectId` is skipped. Open: Decide on id-less effects if they occur.
-- **M-40** (A-064, A-065, A-066) Which effect attributes and children are read, skipped and reported. Open: Undecided whether to keep `Affecting`.
 - **M-47** (A-076) Range flags are folded into the end sections of a range. Open: Separate field for the origin undecided.
 - **M-50** (A-080) An unreadable optional boolean is read as false. Open: Return `None` for an unreadable value.
 - **T-26** (A-151) `last_segment` is the last path segment of a URI. Open: Parse the URI.
@@ -429,7 +426,7 @@ There are 4 entries. Their rules follow from Defined premises. Each has a small 
 
 ## Assumptions register
 
-Every Observed, Unverified or Contradicted premise that an entry relies on, with duplicates merged. There are 200 premises: 82 Observed, 102 Unverified and 16 Contradicted.
+Every Observed, Unverified or Contradicted premise that an entry relies on, with duplicates merged. There are 207 premises: 93 Observed, 101 Unverified and 13 Contradicted.
 
 - **Observed**: true of the sample documents. It is evidence that the premise holds there and nothing more.
 - **Unverified**: assumed. Nothing in the converter or the definitions checks it.
@@ -449,7 +446,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-006 | Every item identifier has one of the three shapes, a reign is a letter-initial alphanumeric word and a number is letters and digits. | Observed | M-03 |
 | A-007 | The input to `LegislationId.parse` is an item identifier and no other path whose type is registered and whose shape fits. | Unverified | M-03 |
 | A-008 | The root `xml:lang` agrees with `dc:language` where both exist. | Observed | M-04, M-19 |
-| A-009 | Roots carry no other fragment attributes. | Observed | M-04 |
+| A-009 | Roots carry none of the fragment attributes `AltDates`, `ValidDates`, `ConfersPower`, `BlanketAmendment`, `Concurrent`, `FragmentId` or `Version`. | Observed | M-04 |
 | A-010 | The only root child outside the legislation namespace is `ukm:Metadata`. | Unverified | M-05 |
 | A-011 | The metadata year equals the year in a non-regnal id. | Observed | M-08 |
 | A-012 | The metadata number equals the number in the id for items other than drafts. | Observed | M-09 |
@@ -464,8 +461,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-021 | A document holds every commentary, footnote and margin note that it refers to, as the key references of the schema require. Three sample documents refer to commentaries that `Commentaries` lacks. | Contradicted | M-12, T-09 |
 | A-022 | A document is of EU origin exactly when it has `EUMetadata`, and `dct:alternative` occurs only on EU documents. | Observed | M-13, M-46 |
 | A-023 | An Atom link other than `replaces` and `isReplacedBy` carries nothing the model needs. | Unverified | M-14, M-18 |
-| A-024 | Every provision in a `ConfersPower` or `BlanketAmendment` list is flagged in the body, on itself or on an ancestor. | Observed | M-15 |
-| A-025 | A caller never needs the flag lists without the body. | Unverified | M-15 |
+| A-024 | The `ConfersPower` and `BlanketAmendment` lists occur in the metadata-only resource and not in the full document. | Observed | M-15 |
 | A-026 | No sample document has `DepartmentCode` or `Citations`. | Observed | M-17 |
 | A-027 | A document has a `dc:title`. | Observed | M-18 |
 | A-028 | Only the first English element of a repeated one matters. | Unverified | M-18, M-38 |
@@ -506,7 +502,6 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-063 | The mixed text in a provision container carries nothing that the references lack. The sentence after a citation in the `Commenced` of `aip/Geo2/13/8` and the words that open 42 `AffectedProvisions` and 50 `AffectingProvisions` are not in the references. | Contradicted | M-39 |
 | A-064 | The class, year and number of an effect agree with its URIs. | Observed | M-40 |
 | A-065 | `affectingLegislation` is free text. | Observed | M-40 |
-| A-066 | The schema's unread effect attributes do not occur in published data. | Observed | M-40 |
 | A-067 | Every timestamp has a zone suffix. | Contradicted | M-41 |
 | A-068 | The accepted forms are those of XML Schema. | Contradicted | M-41 |
 | A-069 | A treaty `Code` is an entry in the authority table and not always a URI. | Observed | M-42 |
@@ -522,6 +517,10 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-079 | Binary and XML resource versions behave as the schema says. None occurs in the data. | Unverified | T-38 |
 | A-080 | Each optional boolean attribute holds a valid `xsd:boolean`. | Observed | M-50 |
 | A-200 | A time that XML Schema allows can be read by `time.fromisoformat`. `24:00:00` is valid XML Schema and is rejected. | Contradicted | M-27 |
+| A-201 | `Type` of an `OtherDocument` is a short label (`signlang`), and no other kind of associated document has one. | Observed | M-34 |
+| A-202 | `Affected` and `Affecting` hold one of three messages that the site generates, and never name an item. | Observed | M-51 |
+| A-203 | Each of `AffectingCommencementSections`, `AffectedExtentSections` and `AffectingExtentSections` holds one `/id/` URI, and `AffectingRoyalAssent` a date. | Observed | M-51 |
+| A-204 | `AffectingCommencementSections` is not a copy of the `CommencementAuthority` child. | Observed | M-51 |
 
 ### Provision tree
 
@@ -531,7 +530,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-082 | Consumers that need depth use `tag` and `level`, not `kind`. | Unverified | P-01 |
 | A-083 | An unknown element in a provision position has the grammar of a structural element (a heading, then content). | Unverified | P-02 |
 | A-084 | Loose text and tails between the children of a container, `Schedules` or `Attachments` carry nothing. | Unverified | P-02, P-08 |
-| A-085 | The class container carries no data and no attribute of its own. | Contradicted | P-07 |
+| A-085 | No class container in the data has an attribute. | Observed | P-07 |
 | A-086 | The only information on `Schedules` and `Attachments` is a heading and the fragment attributes. | Unverified | P-08 |
 | A-087 | A `Schedules` carries no `id` or `IdURI` that identifies it. One carries a generated id. | Observed | P-08 |
 | A-088 | Every `Match="false"` has a non-empty `Status` or a `RestrictEndDate`. | Observed | P-09 |
@@ -540,7 +539,6 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-091 | `NumberFormat` is always `default`. | Observed | P-11 |
 | A-092 | `shortId` adds nothing to `id` and `IdURI`. | Unverified | P-11 |
 | A-093 | `Concurrent` is implied by `concurrent` being non-empty. | Contradicted | P-11 |
-| A-094 | One union allow-list covers every attribute the schema allows on every structural element. | Contradicted | P-12 |
 | A-095 | An attribute allowed on one structural element is harmless on another. | Unverified | P-12 |
 | A-096 | A consumer reads an extent with no regions as unreadable and not as "applies nowhere". | Unverified | P-13 |
 | A-097 | The nearest ancestor that names a region is the best estimate for the descendants of an unreadable extent. | Unverified | P-13 |
@@ -569,6 +567,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-120 | A consumer can reach provisions held in blocks by walking the blocks, and does not need them in `walk` and `find`. | Unverified | P-32, T-40 |
 | A-121 | The `P` elements of the sample carry restrictions and identifiers (249 extents, 248 starts, 149 ids), and a generated `P` id names no provision. | Observed | P-32 |
 | A-122 | A provision inside a table cell has no extent from its surroundings. | Contradicted | P-33 |
+| A-207 | No published document has an `Include`. | Observed | P-03 |
 
 ### Text content
 
@@ -584,14 +583,13 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-130 | The fourth dot of a four-dot run that is the first text of an amendment element, or sits in a contents title, is sentence punctuation. | Unverified | T-05 |
 | A-131 | Padding characters carry no content, and a box is not a blank to fill in. | Unverified | T-06 |
 | A-132 | No foreign-namespace element shares a local name with a handled CLML element. | Unverified | T-10 |
-| A-133 | Every inline element the schema allows is in the handler table. `Span` is not. | Contradicted | T-11 |
 | A-134 | A wrapper `id` is followed by a first block that is a free paragraph, and that block is the right target. The nine wrapper ids in the data meet it. | Observed | T-13 |
 | A-135 | `ScheduleBody` and the other bodies add no information beyond their position and `id`. | Unverified | T-13 |
 | A-136 | The boundary between sibling wrappers of one provision is not needed. | Unverified | T-13 |
 | A-137 | The `TAGGED_BLOCKS` list and the handlers cover the block elements that occur in the data. | Observed | T-14 |
 | A-138 | Unknown block elements hold only text and nested markup. | Unverified | T-14 |
 | A-139 | A list label can be computed from `Type`, `Start`, `Decoration` and `NumberOverride`, an empty `NumberOverride` means none, and an empty attribute can be stored as an empty string. | Unverified | T-15, T-31 |
-| A-140 | A `Tabular` needs no identity of its own in the model. | Unverified | T-17 |
+| A-140 | A `Tabular` that has no `id` needs no identity of its own in the model. | Unverified | T-17 |
 | A-141 | `Subtable` does not occur. | Observed | T-17 |
 | A-142 | `NumberFormat` on a quotation is a typesetting hint with no meaning. | Unverified | T-18 |
 | A-143 | `AppendText` never starts or ends with a meaningful space. One value, `" and"`, does. | Contradicted | T-19 |
@@ -600,7 +598,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-146 | Footnotes are numbered in the order of first reference. | Unverified | T-22 |
 | A-147 | A footnote is referred to by a `FootnoteRef` element, not by the provision attribute. No document uses the attribute. | Unverified | T-22 |
 | A-148 | No element has two attributes with the same local name. | Observed | T-23 |
-| A-149 | An unqualified `lang` and `xml:lang` need not be told apart. | Unverified | T-23 |
+| A-149 | An unqualified `lang` and `xml:lang` need not be told apart. | Unverified | T-23, D-52 |
 | A-150 | Dublin Core elements hold only text, and interior whitespace needs no normalisation. | Unverified | M-46, T-25 |
 | A-151 | URIs given to `last_segment` have no query or fragment, and the last segment is the label. | Observed | T-26 |
 | A-152 | A blank attribute value carries no information for the attributes read through `parse_value`. It does for `PuncBefore` and `PuncAfter`, which are read elsewhere. | Unverified | T-27 |
@@ -609,10 +607,16 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-155 | An absent boolean attribute means false, and no consumer needs "absent" told from "false". | Unverified | T-30, D-22 |
 | A-156 | No call maps two attributes to one field. | Observed | T-31 |
 | A-157 | A `P` occurs only where a walk converts provisions, and every `P` with an `id` has an `IdURI`. | Observed | P-32 |
-| A-158 | The layout attributes `Hanging` and `Align` carry no content, and a list needs no `id`. | Unverified | T-33 |
+| A-158 | A consumer that draws a paragraph reads `align` and `hanging` against the schema's lists of values. | Unverified | T-33 |
 | A-159 | A footnote defined in a table cell is referred to from the same document (198 footnotes in four EU documents). | Observed | T-35 |
 | A-160 | A renderer can number or show the footnotes that a cell defines. | Unverified | T-35 |
 | A-161 | The alternative versions of a formula carry nothing that the MathML lacks. | Unverified | T-36 |
+| A-206 | The entries of a `Contents` repeat headings that the document holds, so a search loses nothing without them. Observed in part: 761 of 1,106 `ContentsTitle` texts equal a heading of the same document. | Observed | T-41 |
+| A-208 | A `Contents` entry holds a number, a title and nested entries, and nothing else. | Observed | T-41 |
+| A-209 | No published document has a `CitationLists` block or a `CitationListRef`. | Observed | T-42 |
+| A-210 | No published document in the data has a `DecoratedGroup`, `GroupItem` or `GroupItemRef`. | Observed | T-43 |
+| A-211 | No stored `Where`, `Key` or `AppendText` has an attribute. | Observed | T-44 |
+| A-212 | No stored note, resource, block or version has an attribute other than `id`, `Type`, `Source` and `URI`, and no footnote holds a `Division`. | Observed | T-45 |
 
 ### Model and identity
 
@@ -649,7 +653,7 @@ The entry IDs name the entries whose argument uses the premise. Premises that th
 | A-190 | No unreadable provision extent occurs in the 238 documents. | Observed | D-43 |
 | A-191 | A consumer tells an unreadable extent from an absent one by `extent_explicit` or the report. | Unverified | D-43 |
 | A-192 | A consumer reads a provision's own text through `walk_blocks`. | Unverified | P-32 |
-| A-193 | No `Tabular` carries an `id`, `IdURI` or flag. | Observed | T-17 |
+| A-193 | A `Tabular` that has an `id` has an `IdURI` and a `DocumentURI` too (62 elements in six documents). | Observed | T-17 |
 | A-194 | A `Formula` occurs in block position, in all 185 cases. | Observed | D-46 |
 | A-195 | The token text of a `Math` run is adequate for search. | Unverified | D-46 |
 | A-196 | No `ResourceRef` is dangling, and `Orientation="block"` occurs. | Observed | T-37, T-38 |
@@ -728,20 +732,20 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Rating**: Conditional (premise 4).
 - **Status**: **Open.** The calendar-year pattern in `identity` is `^\d{4}$`, and `[0-9]{4}` with an end-of-string anchor is not used.
 
-#### M-04 Which root attributes are read, left out and reported
+#### M-04 Which root attributes are read, kept, left out and reported
 
-- **Where**: `parser:_ROOT_ATTR_READ`, `parser:_ROOT_ATTR_SKIPPED`, `parser:Parser._parse_metadata_block`.
-- **Purpose**: Fidelity, with a scope decision. Keep identity, extent, dates, status and schema version. Leave out what is derived or is not about the item.
-- **The rule**: `DocumentURI`, `IdURI`, `SchemaVersion`, `RestrictExtent`, `RestrictStartDate`, `RestrictEndDate`, `TerritorialApplication` and `Status` are read. `NumberOfProvisions`, `schemaLocation` and `lang` are left out on purpose. Any other root attribute is drift. Matching is by local name, so a namespaced attribute with the same local name counts. `Status` holds whitespace-separated tokens read into a set of the same `Status` values that provisions use (P-17). A token outside the enumeration is reported and dropped. The check runs for `parse` and for `parse_metadata`.
-- **Basis**: C. The schema's fragment attributes also include `ConfersPower`, `BlanketAmendment`, `FragmentId` and `Version`, which on a root are reported.
+- **Where**: `parser:_ROOT_ATTR_READ`, `parser:_ROOT_ATTR_KEPT`, `parser:_ROOT_ATTR_SKIPPED`, `parser:Parser._parse_metadata_block`.
+- **Purpose**: Fidelity, with a scope decision. Keep identity, extent, dates, status and schema version, and every other attribute that the document states about itself. Leave out what is derived or is not about the item.
+- **The rule**: `DocumentURI`, `IdURI`, `SchemaVersion`, `RestrictExtent`, `RestrictStartDate`, `RestrictEndDate`, `TerritorialApplication` and `Status` are read. `AltDates`, `ValidDates`, `ConfersPower`, `BlanketAmendment`, `AltVersionRefs`, `id`, `xml:space` and `xml:base` are kept as written in `LegislationMetadata.attrs`, by local name. `NumberOfProvisions`, `schemaLocation`, `lang`, `Match`, `Concurrent`, `FragmentId` and `Version` are left out on purpose, `Match` for the reason given in P-09. Any other root attribute is drift. Matching is by local name, so a namespaced attribute with the same local name counts. `Status` holds whitespace-separated tokens read into a set of the same `Status` values that provisions use (P-17). A token outside the enumeration is reported and dropped. The check runs for `parse` and for `parse_metadata`. The attributes of the class container (P-07) and of the note and resource blocks (T-45) are added to the same dictionary, under the name of the element.
+- **Basis**: C. The schema's fragment attributes `Concurrent`, `FragmentId` and `Version` describe the fragment that the site served and not an item.
 - **Premises**:
   1. `NumberOfProvisions` is derived from the text (Defined: the schema says it is added automatically when published).
   2. `xml:lang` repeats `dc:language` (Observed: of the 19 roots that carry it, 16 are `en` and 3 are `cy`, and each agrees with its `dc:language`).
-  3. Roots carry no other fragment attributes (Observed: none of the 206 roots has `ConfersPower`, `BlanketAmendment`, `FragmentId` or `Version`).
+  3. Roots carry none of the fragment attributes (Observed: none of the 39,337 stored roots has `AltDates`, `ValidDates`, `ConfersPower`, `BlanketAmendment`, `Concurrent`, `FragmentId` or `Version`).
   4. A root `Status` says why the item as a whole is not in force (Defined: the schema's `FragmentAttributes/Status`, with the values `Prospective`, `Dead`, `Discarded` and `Repealed`).
-- **Necessity**: **Yes.** Skipping derived data loses nothing a user could see. Reading `Status` is necessary, because three sample roots (EU decisions and a regulation) carry `Repealed`. Reporting the rest is necessary for the drift policy to mean anything.
-- **Sufficiency**: **Qualified yes.** It holds only if premises 2 and 3 hold. A document with `xml:lang="cy"` and no `dc:language` reads as English (M-19), silently. A root with another fragment attribute is reported and its value lost. A namespaced attribute whose local name is `lang` is accepted as the skipped one.
-- **Evidence**: Over the 206 roots no attribute falls outside the read and skipped sets. A synthetic `Status="Repealed Frozen"` reads as `{Repealed}` with one drift line for `Frozen`.
+- **Necessity**: **Yes.** Skipping derived data loses nothing a user could see. Reading `Status` is necessary, because three sample roots (EU decisions and a regulation) carry `Repealed`. Keeping the other attributes the schema defines on a root is necessary for a copy of the document, and reporting the rest is necessary for the drift policy to mean anything.
+- **Sufficiency**: **Qualified yes.** It holds only if premises 2 and 3 hold. A document with `xml:lang="cy"` and no `dc:language` reads as English (M-19), silently. A root with `Concurrent`, `FragmentId` or `Version` is accepted and the value lost, silently. A namespaced attribute whose local name is `lang` is accepted as the skipped one.
+- **Evidence**: Over the 206 roots no attribute falls outside the read and skipped sets, and over the 39,337 roots of the census none has an attribute that is kept in `attrs`. `Match` is on the root of four other documents, such as `ssi/2008/163`. A synthetic `Status="Repealed Frozen"` reads as `{Repealed}` with one drift line for `Frozen`. A hand-built root with `AltDates`, `ValidDates`, `ConfersPower="true"`, `BlanketAmendment`, `id`, `xml:space`, `xml:base` and `AltVersionRefs` keeps all eight in `attrs` with no drift line, and one with `Concurrent`, `FragmentId` and `Version` gives no line and no value.
 - **Rating**: Conditional (premises 2 and 3).
 - **Status**: **Open.** `lang` is in the skipped set, so `xml:lang` is not read as a second source of the language (M-19).
 
@@ -749,17 +753,17 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `parser:_ROOT_CHILD_READ`, `parser:_ROOT_CHILD_SKIPPED`, `parser:Parser._check_root`.
 - **Purpose**: Fidelity and drift detection for the part of the document outside the class container.
-- **The rule**: `Commentaries`, `Footnotes`, `MarginNotes`, `Versions` and `Resources` are read (M-12, T-38 and the note entries). `Contents` is skipped. Any other child in the legislation namespace, such as `CitationLists`, is drift. Children in other namespaces are not checked. The check and the reads happen in `Parser.parse` only. The check runs for every document, including one with no class container. The reads run only when there is a container (M-10). `parse_metadata` reads the metadata block and neither checks nor reads the root's other children.
+- **The rule**: `Commentaries`, `Footnotes`, `MarginNotes`, `Versions`, `Resources` and `CitationLists` are read (M-12, T-38, T-42 and the note entries). `Contents` is skipped. A `Contents` inside a schedule, an appendix or a quotation is not a root child and is kept (T-41). Any other child in the legislation namespace is drift. Children in other namespaces are not checked. The check and the reads happen in `Parser.parse` only. The check runs for every document, including one with no class container. The reads run only when there is a container (M-10). `parse_metadata` reads the metadata block and neither checks nor reads the root's other children.
 - **Basis**: C.
 - **Premises**:
   1. `Contents` is a table of contents and so repeats the structure (Defined by the guide).
   2. The only root child outside the legislation namespace is `ukm:Metadata` (Unverified).
   3. A metadata-only parse needs none of the other blocks (a scope decision).
-- **Necessity**: **Yes.** Skipping `Contents` loses nothing, since it is generated from the structure. Reading the five blocks is necessary because text refers to them by id.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 2 holds. Every legislation-namespace child is read, skipped or reported. A foreign-namespace child is dropped without drift. `CitationLists` is reported and its content lost.
-- **Evidence**: Over the sample no root has a child outside the known sets. A synthetic `<Foo/>` and `<CitationLists/>` give two drift lines under `parse` and none under `parse_metadata`. A synthetic `<Foo/>` in a document with no class container is reported under `parse`. A synthetic foreign-namespace child gives none under either.
+- **Necessity**: **Yes.** Skipping `Contents` loses nothing, since it is generated from the structure. Reading the six blocks is necessary because text refers to them by id.
+- **Sufficiency**: **Qualified yes.** It holds only if premise 2 holds. Every legislation-namespace child is read, skipped or reported. A foreign-namespace child is dropped without drift.
+- **Evidence**: Over the sample no root has a child outside the known sets. A synthetic `<Foo/>` gives one drift line under `parse` and none under `parse_metadata`. A hand-built `CitationLists` is read into `Legislation.citation_lists` with no drift line. A synthetic `<Foo/>` in a document with no class container is reported under `parse`. A synthetic foreign-namespace child gives none under either.
 - **Rating**: Conditional (premise 2).
-- **Status**: **Open.** Foreign-namespace root children are not reported, and `CitationLists` is not modelled.
+- **Status**: **Open.** Foreign-namespace root children are not reported.
 
 #### M-07 Filling the source's schema version
 
@@ -849,7 +853,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `parser:Parser._index_versions`, `parser:Parser._check_references`.
 - **Purpose**: Let concurrent provisions find their `Version` elements, and report notes and resources that a reference names but the document lacks.
-- **The rule**: Every child of `Versions` with a non-empty `id` is stored under that id. A later child with the same id replaces an earlier one without a report. A child with no id is skipped without a report. After conversion each reference recorded in `note_refs` (to a commentary, footnote, margin note or resource) is checked against what was read, and an absent one is drift. A footnote defined in a table cell counts as present. Both steps run only when the document has a class container.
+- **The rule**: Every child of `Versions` with a non-empty `id` is stored under that id. A later child with the same id replaces an earlier one without a report. A child with no id is skipped without a report. After conversion each reference recorded in `note_refs` (to a commentary, footnote, margin note or resource) is checked against what was read, and an absent one is drift. A footnote defined in a table cell counts as present. Both steps run only when the document has a class container. The attributes of `Versions` itself (`id`, `xml:lang`, `xml:space`, `xml:base`, `AltVersionRefs`) are checked and kept in `LegislationMetadata.attrs` as `Versions.<name>` (T-45). The attributes of a `Version` other than `id` (`Class`, `Description`, `Language`, `RestrictOutput` and the common ones) are not read here: `Language` is read by P-29, and the others are accepted and not kept.
 - **Basis**: C.
 - **Premises**:
   1. Ids of `Version` elements are unique and present (Unverified. The guide only says that duplicate element ids are allowed inside an alternative `Version`).
@@ -857,7 +861,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
   3. A complete document holds every note and resource it refers to (Defined: the schema has key references for footnotes, margin notes and commentaries. Three sample documents break it, see Evidence).
 - **Necessity**: **Qualified yes.** The index is necessary for resolving `AltVersionRefs`. The reference check is only a diagnostic and does not change the output.
 - **Sufficiency**: **Qualified yes.** It holds only if premise 1 holds. A duplicate `Version` id silently keeps the last, while a duplicate note or resource id keeps the first (T-21), so the two rules differ. A child with no id vanishes. Because fragments are rejected (M-11), a reference to an absent note is a real fault and not a part-document artefact.
-- **Evidence**: A synthetic pair of `Version id="v1"` and a `Version` with no id give one index entry and no drift. A synthetic reference to a missing commentary and a missing footnote gives two drift lines. Three sample documents have references that the check reports. `ukpga/1996/56` and `ukpga/2010/4` each name one commentary that `Commentaries` lacks, and `eut/eea-agreement` names four. The fault is in the source.
+- **Evidence**: In the sample `Description` is on 152 `Version` elements, `RestrictOutput` on 137, `Class` on 36 (`graphic` on 29, `text` on 7) and `Language` on 7, none of which the model keeps except to filter on `Language`. A synthetic pair of `Version id="v1"` and a `Version` with no id give one index entry and no drift. A synthetic reference to a missing commentary and a missing footnote gives two drift lines. Three sample documents have references that the check reports. `ukpga/1996/56` and `ukpga/2010/4` each name one commentary that `Commentaries` lacks, and `eut/eea-agreement` names four. The fault is in the source.
 - **Rating**: Conditional (premise 1).
 - **Status**: **Open.** Duplicate and missing `Version` ids are not reported, and the last of a repeated id wins.
 
@@ -892,20 +896,20 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Rating**: Weak.
 - **Status**: **Open.** The element names inside list containers and the Atom relations are not checked.
 
-#### M-15 `ConfersPower`, `BlanketAmendment` and `Statistics` are skipped
+#### M-15 `ConfersPower` and `BlanketAmendment` are kept as lists of provisions, and `Statistics` is skipped
 
-- **Where**: `metadata:_METADATA_KNOWN`.
-- **Purpose**: Scope decision. `ConfersPower` and `BlanketAmendment` are lists of provisions that carry the matching flag in the body, and `Statistics` holds counts that the site derives on each page load.
-- **The rule**: The three elements are accepted by the vocabulary check and never read.
-- **Basis**: B for the flags, A for `Statistics` (the schema says the site generates it).
+- **Where**: `metadata:MetadataParser.parse_provision_links`, `metadata:_METADATA_KNOWN`, `legislation:ProvisionLink`, `LegislationMetadata.confers_power` and `blanket_amendments`.
+- **Purpose**: Fidelity. `ConfersPower` and `BlanketAmendment` list the provisions of the item that confer power to make secondary legislation and that make a blanket amendment, by `IdURI` with an optional `title`. The lists are carried in the metadata-only resource of an item and are absent from its full `data.xml`, so a body-less parse is the one place that has them. `Statistics` holds counts that the site derives on each page load.
+- **The rule**: Each `ukm:ConfersPower` and `ukm:BlanketAmendment` child of `Metadata` becomes a `ProvisionLink` with its `IdURI` (normalised) as `uri` and its `title`. An entry with no `IdURI` is reported and skipped, and any other attribute or child is reported. The lists are read by `parse` and by `parse_metadata`. `Statistics` is accepted by the vocabulary check and never read. A provision carries the matching flag on itself (`confers_power`, `blanket_amendment`), and a flag on an element stands for the provisions below it, so a consumer that wants the provisions that confer power from the body must apply the same ancestor rule.
+- **Basis**: A for the lists, and for `Statistics` (the schema says the site generates it).
 - **Premises**:
-  1. Every provision named in a `ConfersPower` or `BlanketAmendment` list is flagged in the body, on itself or on an ancestor (Observed in the one document where both were compared).
-  2. A caller never needs the lists without the body (Unverified).
-- **Necessity**: **Qualified yes.** Skipping is safe only if premise 1 holds and the body is present.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 2 holds and consumers apply the ancestor rule. The lists are carried in the metadata-only resource (`/resources/data.xml`) and are absent from the full `data.xml` of the same version. For a metadata-only parse the information is lost silently. For the full document the flags are in the body, but a flag on an ancestor stands for every provision below it. A consumer that reads only a provision's own `confers_power` misses the others.
-- **Evidence**: For `ukpga/2020/17` at 2026-11-26 the resources document lists 77 `ConfersPower` provisions. In the full document 36 of them are flagged on the provision itself and the other 41 are `P1` elements below a flagged ancestor. The full document has 79 flagged elements and no `BlanketAmendment`.
-- **Rating**: Conditional (premise 2, and the ancestor rule in premise 1).
-- **Status**: **Open.** Neither the loss of the lists in a body-less parse nor the rule that a flag applies to the descendants of the element that carries it is stated in the code or the docs. The lists are not read for the metadata-only path.
+  1. The lists occur in the metadata-only resource and not in the full document. Observed: no stored document has either list, and for `ukpga/2020/17` the resources document lists 77 `ConfersPower` provisions, of which the full document flags 36 on the provision itself and 41 through a flagged ancestor.
+  2. `Statistics` can be derived from the text (Defined by the schema).
+- **Necessity**: **Yes.** The lists are the only record of which provisions confer power when the body is absent, and the flags on the provisions do not give the same set (premise 1).
+- **Sufficiency**: **Yes.** Every list entry that the schema allows is kept with its `title`. The lists are not checked against the flags of the body, so a list that disagrees with the body is kept as written.
+- **Evidence**: A hand-built `ConfersPower` with `IdURI` and `title` and a `BlanketAmendment` with an `IdURI` read into two `ProvisionLink` records with no drift line. No stored document has either list, because the stored documents are the full ones.
+- **Rating**: Conditional (premise 1).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 1 is Observed in the one item compared and in the data. The read path has been exercised on hand-built input.
 
 #### M-16 `DocumentCurrentStatus` is read into a record on the metadata
 
@@ -925,19 +929,19 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 #### M-17 `DepartmentCode`, `Citations` and the extraction timestamps
 
-- **Where**: `metadata:_CLASS_KNOWN`, `parser:Parser._parse_metadata_block`.
-- **Purpose**: Keep what the document says about the item, and leave out what is provenance of the site's processing or is not published.
-- **The rule**: `DepartmentCode/@Value`, stripped, is read into `department_code`. `EURLexExtracted`, `XMLGenerated` and `XMLImported` are accepted and never read. `Citations` is not in the known set, so it is reported if it occurs and its content is not read.
-- **Basis**: A for `DepartmentCode`. C for the other two decisions.
+- **Where**: `metadata:MetadataParser.parse_cited_by`, `metadata:_CLASS_KNOWN`, `parser:Parser._parse_metadata_block`, `legislation:CitingItem`.
+- **Purpose**: Keep what the document says about the item, and leave out what is provenance of the site's processing.
+- **The rule**: `DepartmentCode/@Value`, stripped, is read into `department_code`. `EURLexExtracted`, `XMLGenerated` and `XMLImported` are accepted and never read. `Citations` in the class element is read into `LegislationMetadata.cited_by`. Each `Citation` becomes a `CitingItem` with its `URI` (normalised) and `Title`, and the commentaries it holds as `Commentary` records, with the `Ref` as the `id` (T-20). A `Citation` with no `URI`, and a child of `Citations` or of `Citation` that is not expected, are reported.
+- **Basis**: A for `DepartmentCode` and `Citations`. C for leaving out the timestamps.
 - **Premises**:
   1. `DepartmentCode` is the department's domestic serial number, printed on the first page of the print version (Defined by the guide).
   2. The three timestamps record when the site downloaded, converted and imported an EU document, and they change whenever it is imported again (Defined: the guide calls them extraction and conversion metadata).
   3. `Citations` describes links from other documents that cite this one, which are used by the site's "Found References" page and are normally absent from published CLML (Defined by the schema). No sample document has one (Observed).
-- **Necessity**: **Qualified yes.** Reading `DepartmentCode` is necessary for secondary-legislation fidelity, since it is a visible value. Skipping the timestamps is justified because they say nothing about the item. Modelling `Citations` is not necessary while no document carries it.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 3 holds. The `DepartmentCode` is read for every document that has one. If a document carried `Citations`, it would be reported once per name and its content lost, visibly.
-- **Evidence**: No sample document has `DepartmentCode` or `Citations`. A synthetic `DepartmentCode Value="ODPM 3032"` reads as `'ODPM 3032'`. A synthetic `ukm:Citations` gives `unknown element <Citations> in <Metadata>`.
+- **Necessity**: **Yes.** `DepartmentCode` is necessary for secondary-legislation fidelity, since it is a visible value, and `Citations` is data about the item when it occurs. Skipping the timestamps is justified because they say nothing about the item.
+- **Sufficiency**: **Yes.** Every `DepartmentCode` is read. Every `Citation` the schema allows is kept with its commentaries. A `ukm:Citation` is not the `ukm:Citation` of an effect or the `Citation` of the text, and the model keeps the three apart.
+- **Evidence**: No sample document has `DepartmentCode` or `Citations`. A synthetic `DepartmentCode Value="ODPM 3032"` reads as `'ODPM 3032'`. A hand-built `ukm:Citations` with one `Citation` and one `Commentary` reads into one `CitingItem` and one `Commentary` with no drift line.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Open.** `Citations` is modelled only if a published document carries one, and the `DepartmentCode` read path has been exercised on synthetic input only.
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 3 is Observed: the `Citations` path and the `DepartmentCode` path have been exercised on hand-built input only.
 
 #### M-18 Descriptive fields: title, description, subjects, modified and the Atom links
 
@@ -1212,13 +1216,14 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `metadata:_DOCUMENT_READ`, `metadata:MetadataParser._parse_document`.
 - **Purpose**: Keep the useful fields of every kind of document.
-- **The rule**: Read `URI`, `Title`, `Date`, `Revised`, `Size`, `Language`, `Print`, `Stage`, `Department`, `Year` and `Number` for every kind. `TitleWelsh` is accepted and left out. A missing `URI` is reported and the document skipped. `Size` is read with `int` and kept as bytes.
+- **The rule**: Read `URI`, `Title`, `Date`, `Revised`, `Size`, `Language`, `Print`, `Stage`, `Department`, `Year` and `Number` for every kind. `TitleWelsh` is accepted and left out. An `OtherDocument` also has a `Type`, which the schema does not define, and which is read as `type`. A missing `URI` is reported and the document skipped. `Size` is read with `int` and kept as bytes.
 - **Basis**: C.
 - **Premises**:
   1. `URI` is required (Defined).
   2. `Stage`, `Department`, `Year` and `Number` occur only on impact assessments (Defined, as the schema gives them to `IAalterType` only), so reading them everywhere is harmless.
   3. `Size` is in bytes (the schema says "in kb", which is Defined but wrong. Observed: `Size="60578"` for a PDF of 59,991 bytes, in `uksi/2022/633`).
   4. `Size` is an integer (Defined: `xsd:integer`, so a negative value is schema-valid).
+  5. `Type` of an `OtherDocument` is a short label, and no other kind of document has one (Observed: `signlang`, a video in British Sign Language, is the only value, in three documents, among them `asc/2026/8`).
 - **Necessity**: **Qualified yes.** Skipping a document with no `URI` is necessary, since there is nothing to link to. The rest is a choice.
 - **Sufficiency**: **Qualified yes.** It holds only if premise 3 holds, and two edge values pass through. `int` accepts `1_000`, which XML Schema does not, and accepts `-5`, which the schema allows but a size cannot be. A missing `Date`, which the schema requires, is silent.
 - **Evidence**: The explanatory memorandum PDF of `uksi/2022/633` in the data is 59,991 bytes and its `Size` is 60578. Synthetic sizes `-5` and `1_000` are read as given.
@@ -1319,19 +1324,19 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `metadata:_EFFECT_READ`, `metadata:_EFFECT_SKIPPED`, `metadata:_EFFECT_CHILDREN`, `metadata:_IN_FORCE_READ`, `metadata:_IN_FORCE_SKIPPED`.
 - **Purpose**: Carry the effect data, and leave out what is derived or is a spreadsheet artefact.
-- **The rule**: The read sets are carried. `URI`, `Row`, `Index` and the `...Class`, `...Year` and `...Number` attributes are skipped. `affectingLegislation`, which is not in the schema, is read as the free text of the affecting item. `SuggestedCommentary` and the `Commenced` child are read. `Affecting`, a placeholder message ("Affecting legislation isn't present in database"), is reported and not read. Every other attribute and child is reported, including the schema's `AffectingCommencementSections`, `AffectingRoyalAssent`, `New`, `AffectedExtentSections` and `AffectingExtentSections`. `Effect.applied` is always false for a document's unapplied effects.
-- **Basis**: C. `affectingLegislation` is kept because it is data about the affecting item. `Affecting` is reported because it is a placeholder with no data.
+- **The rule**: The read sets are carried. `URI`, `Row`, `Index` and the `...Class`, `...Year` and `...Number` attributes are skipped. `affectingLegislation`, which is not in the schema, is read as the free text of the affecting item. `SuggestedCommentary` and the `Commenced` child are read. `Affected`, `Affecting`, `AffectingRoyalAssent`, `AffectingCommencementSections`, `AffectedExtentSections` and `AffectingExtentSections` are read as M-51 says. `New` and `NewRandomSeq` are read into `Effect.new` (a boolean) and `Effect.new_random_seq` (an integer), and an unreadable value is reported. Every other attribute and child is reported. `Effect.applied` is always false for a document's unapplied effects.
+- **Basis**: C. `affectingLegislation` is kept because it is data about the affecting item.
 - **Premises**:
   1. The class, year and number of each item are parts of its URI (Observed: they agree in the sample).
   2. `Row` and `Index` locate a spreadsheet row and `URI` is an obsolete id (Defined: the schema says so).
   3. `affectingLegislation` is free text and not a URI (Observed: values such as `1992 c. 012` and `1997 SI0135`).
-  4. The schema's unread attributes do not occur in published data (Observed: none in the sample).
+  4. Every attribute that the schema defines for an unapplied effect is read or skipped on purpose (Defined: the list is that of `schemaLegislationMetadata.xsd`, checked against the two sets).
   5. `Effect.applied` has no source in the document (Defined: the schema's effect type has no `Applied`). The field is kept because `Effect` is also the shape of the changes-feed effects.
 - **Necessity**: **Qualified yes.** Skipping derived values loses nothing. Reading `affectingLegislation`, `SuggestedCommentary` and `Commenced` is necessary because they are data. The rest is a choice.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds. Everything the sample holds is read, skipped or reported, and the only report is `Affecting` (two occurrences). The unread schema names are reported if they occur, with their content lost.
-- **Evidence**: The drift of the sample's effects is `unknown attribute Affecting on <UnappliedEffect>` (2). A synthetic `Affecting="x" Foo="1"` and a `<Zed/>` child are each reported.
-- **Rating**: Conditional (premise 4).
-- **Status**: **Open.** The five unread schema names are read only when one occurs in data. Whether `Affecting` should be kept as a note field, if it carries more than the placeholder, is undecided.
+- **Sufficiency**: **Qualified yes.** It holds only if premise 1 holds, so that the skipped class, year and number lose nothing. Everything the schema defines is read or skipped, and no effect attribute is reported.
+- **Evidence**: No document in the data has an effect attribute or child that is reported. `New` and `NewRandomSeq` occur in no document of the data. A hand-built effect with `New="true" NewRandomSeq="7"` reads as `new` true and `new_random_seq` 7, with no drift line. `New="maybe"` and `NewRandomSeq="q"` are each reported as unreadable, and a synthetic `Foo="1"` attribute and a `<Zed/>` child are each reported.
+- **Rating**: Conditional (premises 1 and 3).
+- **Status**: **Closed.** Keep. The rating is Conditional because premises 1 and 3 are Observed in the sample.
 
 #### M-41 Timestamps
 
@@ -1449,17 +1454,33 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Rating**: Conditional (premise 1).
 - **Status**: **Open.** An unreadable optional boolean is read as false, and `_read_optional_flag` does not return `None` for it.
 
+#### M-51 The messages and section attributes of an unapplied effect are kept as separate fields
+
+- **Where**: `metadata:_EFFECT_READ`, `metadata:MetadataParser.parse_unapplied_effects`, `effects:Effect`.
+- **Purpose**: Fidelity. The attributes belong to the effect, and none of them can be derived from the others.
+- **The rule**: `Affected` and `Affecting` are read as the strings `affected_error` and `affecting_error`. They hold the message that the site gives when it cannot name an item. `AffectingRoyalAssent` is read as a date into `affecting_royal_assent`, and an unreadable date is reported. `AffectingCommencementSections`, `AffectedExtentSections` and `AffectingExtentSections` are kept as strings, the `/id/` URI as written, in `affecting_commencement_sections`, `affected_extent_sections` and `affecting_extent_sections`. They are not normalised, and not merged with `commencement_authority` or with the extent fields. A blank value is None.
+- **Basis**: B for the names: the schema defines `Affected` only in its error namespace and documents write it, and `Affecting`, without a prefix. C for keeping the three section attributes apart.
+- **Premises**:
+  1. `Affected` and `Affecting` hold one of three messages that the site generates, and never name an item. Observed.
+  2. Each of the three section attributes holds one `/id/` URI, and `AffectingRoyalAssent` holds a date. Observed.
+  3. `AffectingCommencementSections` is not a copy of the `CommencementAuthority` child. Observed.
+- **Necessity**: **Qualified yes.** Only for a lossless copy of the effect. A consumer of effects needs the affected and affecting items, and the messages say why one is missing.
+- **Sufficiency**: **Qualified yes.** Only if premises 1 to 3 hold. Under them nothing is lost. A value that is not a URI is kept as written, a message other than the three is kept, and an unreadable date is reported and None. Because the section attributes are not folded into other fields, a reader who wants the commencement authority must look at both `commencement_authority` and `affecting_commencement_sections`.
+- **Evidence**: `Affected` is on 481 effects in 139 documents (`aip/Will3/7/17`), in two texts: "Affected legislation isn't present in database" (473) and "More than one possible item of affected legislation" (8). `Affecting` is on 235 effects in 96 documents (`eudn/1958/3`), in one text. `AffectingRoyalAssent` and `AffectingCommencementSections` are on 142 effects in 43 documents (`ssi/2002/201`), `AffectedExtentSections` on 35 in four (`ssi/2005/216`) and `AffectingExtentSections` on three in three (`uksi/1967/1803`). Of the 142 effects with `AffectingCommencementSections`, 55 name a URI that is also in their `CommencementAuthority`, 22 name another and 65 have no `CommencementAuthority`. A hand-built effect with all six attributes fills the six fields.
+- **Rating**: Conditional (premises 1 to 3).
+- **Status**: **Closed.** Keep. The rating is Conditional because the three premises are Observed: the site may write another message or a non-URI value in unseen documents, which is then kept as written.
+
 ### Provision tree
 
 The rules in `ProvisionParser` and its tables that are not copied from the CLML definition. Where a rule applies to numbers, headings, extents or dates of a provision it is here. Rules for the content blocks inside a provision are under Text content. The reading of an extent value (all or nothing, the table of known source errors) is under Extents (D-01). This area records how a provision uses the result.
 
-#### P-01 The kind table collapses CLML elements into 17 kinds
+#### P-01 The kind table collapses CLML elements into 18 kinds
 
 *Also covers D-18.*
 
 - **Where**: `provisions:STRUCTURAL_KINDS`, used by `provisions:parse_provision`, `provisions:_read_fields` and `blocks:BlockParser._parse_child`.
 - **Purpose**: A model invariant. Consumers (rendering, indexing, API) should be able to ask "is this a part, a schedule, a provision" without knowing the three CLML vocabularies (UK generic, EU, prelims variants).
-- **The rule**: Each of 37 element names maps to one `ProvisionKind`. The table assigns 17 of the 19 members. `HEADING` is made by the container rule (P-08) and `OTHER` by the fallback (P-02). Several names share a kind. `Group`, `Part` and `EUPart` map to PART. `EUTitle`, `EUSection`, `EUSubsection` and `Division` map to DIVISION. `Attachment` and `AttachmentGroup` map to ATTACHMENT. `P1` to `P7` map to PROVISION and `P1group` to `P3group` map to GROUP. `P` maps to PARAGRAPH (P-32). The three prelims, the three preambles and `Body` with `EUBody` are merged in pairs or triples. The original name is kept in `Provision.tag`, and the digit of `P1` to `P7` in `level`.
+- **The rule**: Each of 38 element names maps to one `ProvisionKind`. The table assigns 18 of the 20 members. `HEADING` is made by the container rule (P-08) and `OTHER` by the fallback (P-02). Several names share a kind. `Group`, `Part` and `EUPart` map to PART. `EUTitle`, `EUSection`, `EUSubsection` and `Division` map to DIVISION. `Attachment` and `AttachmentGroup` map to ATTACHMENT. `P1` to `P7` map to PROVISION and `P1group` to `P3group` map to GROUP. `P` maps to PARAGRAPH (P-32). `Abstract` maps to ABSTRACT, the summary of the schedules in an Appropriation Act. The three prelims, the three preambles and `Body` with `EUBody` are merged in pairs or triples. The original name is kept in `Provision.tag`, and the digit of `P1` to `P7` in `level`.
 - **Basis**: C. The names come from the schema and the grouping is ours. The guide names `Pblock` and `PsubBlock` as cross-headings (Headings section), which supports the CROSSHEADING and SUBHEADING labels.
 - **Premises**:
   1. Dispatch is on the local name only, so a name means the same thing wherever it appears and in whatever namespace (Unverified, because `local()` discards the namespace).
@@ -1487,25 +1508,26 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Rating**: Conditional (premise 2).
 - **Status**: **Closed.** The `parse_provision` docstring says that an unlisted element is parsed in the same way as a structural one, with kind `OTHER`, and the comment on `STRUCTURAL_KINDS` and `docs/clml.md` describe the position rule. The rating is Conditional because premise 2 is Unverified: an unknown element may not have the grammar of a structural one.
 
-#### P-03 `Abstract`, `Include` and `Contents` have no entry in the kind table
+#### P-03 `Include` is a provision of kind `include`
 
-- **Where**: `provisions:STRUCTURAL_KINDS` and `provisions:PARA_WRAPPERS`.
-- **Purpose**: None is stated for the gap. The presence of `AbstractBody` in `PARA_WRAPPERS` shows that `Abstract` is meant to be handled.
-- **The rule**: `AbstractBody` is a transparent wrapper. Its container `Abstract` is not in the table. Inside a `Schedule` it becomes a fallback block and is reported as an unknown element. Directly in `Schedules` it becomes an OTHER provision with the same report. `Include` (allowed in `Body`, `Part`, `Schedules`, `ScheduleBody` and others) and `Contents` (allowed in `Schedule` and `Appendix`) are handled in the same way. A `Contents` also reports its own children. A `Contents` directly under the root is skipped without a report.
-- **Basis**: C (an omission).
+- **Where**: `provisions:STRUCTURAL_KINDS`, `provisions:_ELEMENT_ATTRIBUTES`, with `provision:ProvisionKind.INCLUDE` and `Provision.fragment_ref`.
+- **Purpose**: Fidelity. `Include` marks the place where another fragment is included in the text, and the position and the `FragmentRef` are what the document says.
+- **The rule**: `Include` ("includes another fragment at this location", allowed in `Body`, `Part`, `Schedules`, `ScheduleBody` and the other positions where the schema allows a provision) is a provision of kind `INCLUDE` with the tag `Include`. Its `FragmentRef` is kept as `fragment_ref`. It has no content, because the fragment it names is not in the document. The attributes that every provision may carry are read as for any provision (P-12). In a block position, where no provision is expected, it is a fallback block and is reported.
+- **Basis**: C.
 - **Premises**:
-  1. Drift reports elements that the schema does not define (Defined by the `Drift` docstring and `docs/clml.md`). `Abstract`, `Include` and `Contents` are defined in the schema.
-- **Necessity**: **Yes.** An entry for `Abstract` is needed to avoid a false drift report. It is a one-line addition to the table. `Contents` is documented as not converted, so a silent skip is the matching rule.
-- **Sufficiency**: **Qualified no.** No content is lost, because the fallback block keeps the text, but premise 1 fails for these three names. The defect is the false report, which makes the drift signal less useful, because a real new element is harder to see among known ones.
-- **Evidence**: Hand-built input only. A `Schedule` with an `Abstract` gives one fallback block and the line `unknown element <Abstract> in <Schedule>`. None of the three occurs in the text of a parsed document in the sample.
-- **Rating**: Weak.
-- **Status**: **Open.** `Abstract` is not in the table, and nothing is decided for `Include` or for `Contents` inside a `Schedule` or `Appendix`.
+  1. `Include` is an empty element whose only attribute is `FragmentRef` (Defined by the schema: `schemaVersion.xsd`).
+  2. No published document has an `Include` (Observed).
+- **Necessity**: **Qualified yes.** Only if premise 2 fails. With no occurrence the entry carries nothing today. Without it an `Include` would be an OTHER provision with a drift report, and the reference would be kept only as an attribute.
+- **Sufficiency**: **Yes.** The element is empty, so the position and `FragmentRef` are everything it holds. The fragment is not resolved, because a published document does not carry it.
+- **Evidence**: A hand-built `Include FragmentRef="frag-1"` in a `Body`, in a `Part` and in a `Schedules` gives a provision of kind `include` with `fragment_ref` set and no drift line. The element occurs in no document of the data.
+- **Rating**: Conditional (premise 2).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 2 is Observed: the handler has been exercised on hand-built input only.
 
 #### P-04 The number is the first `Pnumber` or `Number` child
 
 - **Where**: `provisions:NUMBER_ELEMENTS`, `provisions:_first`, `provisions:_read_fields`.
 - **Purpose**: Fidelity and a model invariant. The heading number of a provision is held once, in `number`, and is not repeated in the content.
-- **The rule**: For every structural element except the prelims, the first direct child named `Pnumber` or `Number` is read as the number and left out of the content. A second such child stays in the content (a `Tagged` block for `Number`, a fallback block with drift for `Pnumber`). Attributes of the number element other than `PuncBefore` and `PuncAfter` are reported to drift.
+- **The rule**: For every structural element except the prelims, the first direct child named `Pnumber` or `Number` is read as the number and left out of the content. A second such child stays in the content, as a `Tagged` block. Attributes of the number element other than `PuncBefore` and `PuncAfter` (and `Align` on a `Number`, P-34) are reported to drift.
 - **Basis**: C over Defined structure. The schema puts one `Pnumber` after optional `CommentaryRef`s in `P1` to `P7` and in `P2group`, and one `Number` in `Part`, `Chapter`, `Schedule`, `Pblock`, `Division`, the `EU*` levels and so on.
 - **Premises**:
   1. Where a number child exists, the first one is the provision's own number (Defined by `schemaLegislationNumberedSections.xsd` and `schemaLegislationStructure.xsd`).
@@ -1531,22 +1553,23 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Rating**: Sound.
 - **Status**: **Closed.** Keep as is. The `Provision` docstring documents that prelims have empty `number` and `title`.
 
-#### P-07 Class container: flattened into top-level provisions, no attributes allowed
+#### P-07 Class container: flattened into top-level provisions, its attributes kept in `attrs`
 
 *Also covers D-32.*
 
-- **Where**: `provisions:parse_class_container`, `provisions:CLASS_CONTAINERS`, `blocks:BlockParser._parse_child`.
-- **Purpose**: A model invariant. The model has no node for `Primary`, `Secondary` or `EURetained`, so their children become the top-level provisions.
-- **The rule**: Each child is converted in order, and `Schedules` and `Attachments` are lifted (P-08). The children inherit the extent passed in, which is the root `RestrictExtent` by default (P-33). Any attribute on the container is reported to drift (`check_attributes(container, ())`). A container met inside another element, such as an `EURetained` inside an `Attachment`, is flattened into that element's content in the same way.
+- **Where**: `provisions:parse_class_container`, `provisions:CLASS_CONTAINERS`, `parser:Parser.parse`, `blocks:BlockParser._parse_child`.
+- **Purpose**: A model invariant. The model has no node for `Primary`, `Secondary` or `EURetained`, so their children become the top-level provisions and their attributes go to the document.
+- **The rule**: Each child is converted in order, and `Schedules` and `Attachments` are lifted (P-08). The children inherit the extent passed in, which is the root `RestrictExtent` by default (P-33). The container of the document may carry `id` and the attributes that every element may carry (D-52). `Parser.parse` keeps them in `LegislationMetadata.attrs` under the name of the element, such as `Primary.id` or `Secondary.lang`. A container met inside another element, such as an `EURetained` inside an `Attachment`, is flattened into that element's content in the same way. Its attributes, which the schema allows, are reported to drift and not kept.
 - **Basis**: C for the flattening and A for the inheritance.
 - **Premises**:
-  1. The container carries no data of its own (Contradicted. The schema gives `Primary`, `Secondary` and `EURetained` the common attributes `id`, `AltVersionRefs`, `xml:lang`, `xml:space` and `xml:base`, which the code does not accept).
+  1. The container carries no data of its own beside `id` and the common attributes (Defined by the schema).
   2. The root `RestrictExtent` is the extent of the container's children when they have none (Defined by the guide).
-- **Necessity**: **Yes.** The flattening is needed because the model has no node for the container. Premise 2 is Defined, and the extent of the children cannot otherwise be derived.
-- **Sufficiency**: **Qualified no.** Premise 1 is stricter than the schema. `xml:lang`, `id` and `AltVersionRefs` are allowed on the container, yet each is reported as unknown. The tree and the inherited extent are right, so the effect is a false drift report only, and no data is stored wrongly. A nested container loses its boundary, which is acceptable because an `Attachment` has one child by the schema.
-- **Evidence**: A hand-built `<Primary xml:lang="en" id="x">` gives the lines `unknown attribute lang on <Primary>` and `unknown attribute id on <Primary>`. No container in the sample has an attribute.
-- **Rating**: Weak (stricter than the definition).
-- **Status**: **Open.** The container accepts no attributes. `id`, `lang`, `space`, `base` and `AltVersionRefs` are not accepted (see P-12).
+  3. No class container in the data has an attribute (Observed).
+- **Necessity**: **Yes.** The flattening is needed because the model has no node for the container. Premise 2 is Defined, and the extent of the children cannot otherwise be derived. Keeping the attributes costs one dictionary on the document, which the root attributes need anyway (M-04).
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds for a nested container. The tree and the inherited extent are right. The container of a document keeps every attribute the schema allows. A nested container loses its boundary, which is acceptable because an `Attachment` has one child by the schema, and its attributes are reported and lost.
+- **Evidence**: A hand-built `<Primary xml:lang="en" id="prim" AltVersionRefs="v2">` gives `attrs` of `Primary.lang`, `Primary.id` and `Primary.AltVersionRefs` and no drift line. No container in the sample has an attribute.
+- **Rating**: Conditional (premise 3).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 3 is Observed.
 
 #### P-08 `Schedules` and `Attachments` are not provisions, and their kept fields decide whether a HEADING is made
 
@@ -1554,16 +1577,16 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 - **Where**: `provisions:_GROUPS`, `provisions:_GROUP_KEPT`, `provisions:_parse_group`.
 - **Purpose**: Fidelity. The title "SCHEDULES" and any extent, dates or status on the container must not be lost, and the model has no node for the container.
-- **The rule**: The children of `Schedules` or `Attachments` become top-level provisions, each converted by `parse_provision`. The element's own fields are read like those of any structural element (number, heading, extent, dates, status, flags, direct `CommentaryRef`s). The extent of the element, when it names a region, is the extent that its lifted children inherit. A HEADING provision is placed before the children if any of `number`, `title`, `extent_explicit`, `territorial_application`, `start`, `end`, `status`, `alt_dates`, `valid_dates`, `confers_power`, `blanket_amendment`, `commentary_refs` or `footnote_refs` has a value. An empty `AltDates` or `ValidDates` is not a value. What a `TitleBlock` holds beside its `Title` is the content of that HEADING (P-20). Text between the children is dropped.
+- **The rule**: The children of `Schedules` or `Attachments` become top-level provisions, each converted by `parse_provision`. The element's own fields are read like those of any structural element (number, heading, extent, dates, status, flags, direct `CommentaryRef`s). The extent of the element, when it names a region, is the extent that its lifted children inherit. A HEADING provision is placed before the children if any of `number`, `title`, `extent_explicit`, `territorial_application`, `start`, `end`, `status`, `alt_dates`, `valid_dates`, `confers_power`, `blanket_amendment`, `commentary_refs`, `footnote_refs`, `notes_uri` or `attrs` has a value. An empty `AltDates` or `ValidDates` is not a value. What a `TitleBlock` holds beside its `Title` is the content of that HEADING (P-20). Text between the children is dropped.
 - **Basis**: C. The list is a hand-chosen subset of the fields.
 - **Premises**:
-  1. The only information on these containers is a heading and the fragment attributes (Unverified. The schema also gives `Schedules` `id`, `shortId`, `IdURI`, `DocumentURI`, `NotesURI`, `AltVersionRefs` and the common sub-attributes).
+  1. The only information on these containers is a heading and the fragment attributes (Unverified. The schema also gives `Schedules` `id`, `shortId`, `IdURI`, `DocumentURI`, `NotesURI`, `AltVersionRefs` and the common sub-attributes. `NotesURI` and the common attributes other than `AltVersionRefs` are kept and make a HEADING).
   2. A `Schedules` carries no `id` or `IdURI` that identifies it (Observed. One `Schedules` in the sample has `id="p00749"`, a generated id that names nothing, and no other has an id).
   3. A heading element other than `Title` or `TitleBlock` does not occur (Defined. `Schedules` has `Title`, `Abstract`, `Schedule`, `SignedSection` and `Appendix` only).
   4. Loose text and tails between the children carry nothing (Unverified, because the converter drops them).
 - **Necessity**: **Yes.** Some rule for when to materialise the container is needed, because a container with nothing to say would be noise. Testing "any kept field has a value" is the natural test.
 - **Sufficiency**: **Qualified no.** The list is complete for the fields the model reads, but `id` and `uri` are model fields that it omits. A `Schedules` with an `id` and nothing else produces no HEADING, no drift and no trace of the id. An `AltVersionRefs` on `Schedules` is accepted and not followed, so variants of the container are never read. Both losses are silent. Under premises 1 to 3 as observed, no document is harmed.
-- **Evidence**: Hand-built `<Schedules id="p1">` with only a `Schedule` child gives that `Schedule` alone and an empty drift summary. With a `Title` added it gives a HEADING that holds `id="p1"` and `uri=None`. In the sample the 69 HEADING provisions come from 67 `Schedules` and two `Attachments` elements.
+- **Evidence**: Hand-built `<Schedules id="p1">` with only a `Schedule` child gives that `Schedule` alone and an empty drift summary. With a `Title` added it gives a HEADING that holds `id="p1"` and `uri=None`. A `Schedules` with `xml:lang="en"` and `NotesURI` and no heading gives a HEADING that holds both. In the sample the 69 HEADING provisions come from 67 `Schedules` and two `Attachments` elements.
 - **Rating**: Weak (looser than the definition on `id`, `IdURI` and `AltVersionRefs`).
 - **Status**: **Open.** `id` and `uri` are not in `_GROUP_KEPT`, and an `AltVersionRefs` on a container is neither followed nor reported.
 
@@ -1573,7 +1596,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 - **Where**: `provisions:_UNKEPT_ATTRIBUTES`. The rationale is in the docstring of `provision:Provision`.
 - **Purpose**: Scope decision. `Match` describes a response, not the legislation.
-- **The rule**: The attribute is read without comment and discarded. Nothing is reported if `Match="false"` appears with an empty `Status`.
+- **The rule**: The attribute is read without comment and discarded. Nothing is reported if `Match="false"` appears with an empty `Status`. The root's `Match` is left out in the same way (M-04).
 - **Basis**: C over a Defined statement. The guide (Other attributes) says `Match` is added automatically "when generating a page to send to the user". The schema says it states whether "the provision should be displayed or is in force".
 - **Premises**:
   1. `Match` is a function of the view and of `Status` and the dates, and of nothing else (Defined by the guide's wording, though not demonstrated).
@@ -1625,18 +1648,18 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 #### P-12 One allow-list of attributes is applied to every structural element
 
-- **Where**: `provisions:_PROVISION_ATTRIBUTES`, `provisions:_TITLE_ATTRIBUTES` and the `check_attributes` calls in `provisions:_read_fields` and `provisions:_find_heading`.
+- **Where**: `provisions:_PROVISION_ATTRIBUTES`, `provisions:_ELEMENT_ATTRIBUTES`, `provisions:_TITLE_ATTRIBUTES`, `provisions:_TITLE_BLOCK_ATTRIBUTES`, `provisions:_NUMBER_ATTRIBUTES` and the `check_attributes` calls in `provisions:_read_fields` and `provisions:_find_heading`.
 - **Purpose**: Scope decision. Unfamiliar attributes are reported without a table per element.
-- **The rule**: Every structural element is checked against one union of attributes: those that are not kept (P-11), those that are read (`id`, `IdURI`, `RestrictExtent`, `TerritorialApplication`, `RestrictStartDate`, `RestrictEndDate`, `AltDates`, `ValidDates`, `Status`, `ConfersPower`, `BlanketAmendment`, `FootnoteRef`) and `Match`. A `Title` is checked against `{id}`, a `TitleBlock` against none, and a number element against `{PuncBefore, PuncAfter}`.
+- **The rule**: Every structural element is checked against one union of attributes: those that are not kept (P-11), those that are read (`id`, `IdURI`, `RestrictExtent`, `TerritorialApplication`, `RestrictStartDate`, `RestrictEndDate`, `AltDates`, `ValidDates`, `Status`, `ConfersPower`, `BlanketAmendment`, `FootnoteRef`), `Match`, `NotesURI` and the attributes that every element may carry (`xml:lang`, `xml:space`, `xml:base`; `AltVersionRefs` is in P-11). `NotesURI` is kept, normalised, in `notes_uri`. `lang`, `space` and `base` are kept as written in `Provision.attrs`. `Layout` is added for a `P1group`, `Type` for a `Division` and `FragmentRef` for an `Include`, and read as P-34 and P-03 say. A `Title` is checked against `{id, Align}` and the common attributes, a `TitleBlock` against `{Align}` and the common attributes, and a number element against `{PuncBefore, PuncAfter, id}` and the common attributes, with `Align` added for a `Number` but not for a `Pnumber`. The common attributes of a number, a title and a title block go to `Provision.attrs` under the name of the part, such as `Title.lang` (D-52).
 - **Basis**: C.
 - **Premises**:
-  1. The union covers every attribute the schema allows on every structural element (Contradicted).
+  1. The union covers every attribute the schema allows on every structural element (Defined by the schema, and checked: for each of the 44 names in the kind table, the groups and the class containers, the attributes of every definition in the schema are in the union).
   2. An attribute allowed on one element is harmless on another, so a union is as good as a per-element list (Unverified).
 - **Necessity**: **Qualified yes.** Some allow-list is needed to report unfamiliar attributes, but one union instead of a table per element is a choice that costs exactness. A per-element table would be more exact.
-- **Sufficiency**: **Qualified no.** Premise 1 fails. The schema allows `Layout` on `P1group`, `NotesURI`, `xml:lang`, `xml:space` and `xml:base` on structural elements, and `Type` on `Division`. Each is reported as unknown. Conversely, premise 2 means that an attribute on the wrong element is accepted. `FootnoteRef` on a `Part` passes, although the schema allows it on `P1` to `P3` only.
-- **Evidence**: The sample gives 334 reports of `Layout` on `P1group` and 47 of `Type` on `Division`. A hand-built `P1` with `Layout`, `lang` and `NotesURI` gives three reports.
-- **Rating**: Weak (too strict and too loose).
-- **Status**: **Open.** `docs/clml.md` lists the `Layout` and `Type` reports as known, but the allow-list is unchanged and it is not decided whether `Layout` and `Type` become fields.
+- **Sufficiency**: **Qualified no.** Premise 2 means that an attribute on the wrong element is accepted. `FootnoteRef` on a `Part` passes, although the schema allows it on `P1` to `P3` only. No attribute that the schema allows is reported.
+- **Evidence**: No document in the data has `NotesURI`, `xml:lang`, `xml:space` or `xml:base` on a structural element, and `xml:lang` is on six `ExplanatoryNotes` provisions, which keep it in `attrs`. A hand-built `P1` with `xml:lang`, `xml:space`, `xml:base` and `NotesURI` gives `attrs` of the first three, `notes_uri` and no drift line. `Layout` is read on a `P1group` only.
+- **Rating**: Weak (too loose).
+- **Status**: **Part open.** The union covers every attribute the schema allows. A per-element table, which would reject an attribute on the wrong element, is not made.
 
 #### P-13 An extent attribute that cannot be read is kept as raw text with no regions
 
@@ -1722,7 +1745,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 - **Where**: `provisions:_find_heading`, `provisions:_read_fields`.
 - **Purpose**: A model invariant. `title` holds the heading of the element, and the heading is not repeated in the content.
-- **The rule**: The first direct `Title` child is the heading. Failing that, the first `Title` inside the first direct `TitleBlock` is the heading, whatever else the block holds. A `TitleBlock` with no `Title` is not a heading. The heading element, or the whole `TitleBlock`, is left out of the content. What a `TitleBlock` holds beside its heading (a `Subtitle` or further `Title`s) is converted as blocks and placed first in the provision's content. A second direct `Title`, a second `TitleBlock` and a `TitleBlock` beside a direct `Title` stay in the content as `Tagged` blocks. Attributes on the `TitleBlock` and attributes of a `Title` other than `id` are reported to drift.
+- **The rule**: The first direct `Title` child is the heading. Failing that, the first `Title` inside the first direct `TitleBlock` is the heading, whatever else the block holds. A `TitleBlock` with no `Title` is not a heading. The heading element, or the whole `TitleBlock`, is left out of the content. What a `TitleBlock` holds beside its heading (a `Subtitle` or further `Title`s) is converted as blocks and placed first in the provision's content. A second direct `Title`, a second `TitleBlock` and a `TitleBlock` beside a direct `Title` stay in the content as `Tagged` blocks. Attributes on the `TitleBlock` other than `Align` and the common attributes (kept in `Provision.attrs` as `TitleBlock.<name>`, D-52), and attributes of a `Title` other than `id`, `Align` and the common attributes (kept as `Title.<name>`), are reported to drift. The alignment is read as P-34 says.
 - **Basis**: C over Defined structure. The schema allows `Title` one or more times in `Part`, `Chapter`, `Pblock` and the others, and `TitleBlock` with one or more `Title` and any `Subtitle` in `Schedule`, `Appendix` and `Abstract`.
 - **Premises**:
   1. When an element has several titles, the first is its heading and the rest are secondary (Contradicted. In `ukpga/1998/42` a `Part` has the titles "The Convention" and "Rights and Freedoms", which together form one heading).
@@ -1916,35 +1939,50 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 - **Where**: `provisions:STRUCTURAL_KINDS` (the entry for `P`), `blocks:BlockParser._parse_child`, `blocks:BlockParser._handle_tagged`, `provision:Provision.walk_blocks`, `provision:ProvisionKind.PARAGRAPH`.
 - **Purpose**: Fidelity. A `P` is an unnumbered paragraph that can carry its own `id`, `IdURI` and restrictions on extent, dates and status, and those restrictions scope its whole content.
-- **The rule**: A `P` met where child provisions are wanted is converted by `parse_provision` like any structural element. The node has kind PARAGRAPH (the value is `unnumbered_paragraph`, so that it differs from the `Paragraph` block, which `Content` tells apart by `kind`). It has the tag `P`. It reads `id`, `uri` (P-19), `extent` (P-33), `start`, `end`, `status`, direct `CommentaryRef`s and the other fields. The reader of the number (P-04) applies to it as to every provision, but the schema gives a `P` no number child, so none is read from valid input. Its content is its text, lists, tables and child provisions in order, and the children inherit its own extent if that names a region. The `blocks` of the enclosing provision do not include the paragraphs of a `P`. `Match` is accepted and not kept. `Provision.walk_blocks` yields the blocks of a provision in document order, going down into PARAGRAPH children only and not into numbered provisions. A `P` in a walk that does not want provisions (the body of a note, a list item, a figure, a `Where`) is a fallback block with a drift report. A `P` inside a `Tagged` block such as `IntroductoryText`, a table cell or a quotation is a node inside that block.
+- **The rule**: A `P` met where child provisions are wanted is converted by `parse_provision` like any structural element. The node has kind PARAGRAPH (the value is `unnumbered_paragraph`, so that it differs from the `Paragraph` block, which `Content` tells apart by `kind`). It has the tag `P`. It reads `id`, `uri` (P-19), `extent` (P-33), `start`, `end`, `status`, direct `CommentaryRef`s and the other fields. The reader of the number (P-04) applies to it as to every provision, but the schema gives a `P` no number child, so none is read from valid input. Its content is its text, lists, tables and child provisions in order, and the children inherit its own extent if that names a region. The `blocks` of the enclosing provision do not include the paragraphs of a `P`. `Match` is accepted and not kept. `Provision.walk_blocks` yields the blocks of a provision in document order, going down into PARAGRAPH children only and not into numbered provisions. A `P` in a walk that does not want provisions (the body of a note, a figure, a `Where`) is a fallback block with a drift report. A `P` inside a `Tagged` block such as `IntroductoryText`, a table cell, a list item or a quotation is a node inside that block.
 - **Basis**: A for the attributes and the missing number, which the schema gives. C for making every `P` a node. The alternative of dissolving it into the enclosing provision loses the restrictions and the id of the `P`.
 - **Premises**:
   1. A `P` carries restrictions that scope its whole content (Defined by the schema attributes on `P`. Observed on 249 `P`s with an extent, 248 with a start date, three with a status and one with an end date).
   2. The `id` and `IdURI` of a `P` identify it (Defined. Observed on 149 `P`s, each with an `IdURI`). A generated id such as `p00150` names no provision, and `provision_uri` returns None for it (Observed).
-  3. A `P` occurs only where provisions are wanted (Unverified. The sample has none in a note, a list item, a figure or a `Where`).
+  3. A `P` occurs only where provisions are wanted (Unverified. The sample has none in a note, a figure or a `Where`).
   4. A consumer reads the text of a provision through `walk_blocks`, so the blocks inside a `Tagged` block, a cell or a quotation are reached by walking those blocks (Unverified).
 - **Necessity**: **Yes.** Without a node, the attributes of a `P` are reported as unknown and lost, and the `id` can move only to the first paragraph. The restrictions scope several blocks and nested provisions. A paragraph block is too narrow a carrier, and a flag on the parent is too wide. A node only for a `P` that has attributes would make one element a node or not by its attributes. One rule for every `P` is simpler for a consumer.
 - **Sufficiency**: **Qualified yes.** Only if premises 3 and 4 hold. Every `P` in a structural walk becomes a node with all its fields, and the text is reachable by `walk_blocks`. Provisions inside a `Tagged` block (94 `P`s in `IntroductoryText`), a table cell (1,099) or a quotation are not content items of the provision, so `walk`, `find` and `walk_blocks` do not reach them. They can be found only by walking the blocks. A part whose paragraphs all sit in `P` elements has an empty `blocks`, so a consumer that reads only `blocks` sees none of the text. `is_repealed` also evaluates `P` nodes (D-26). A `P3` inside a `P` that has its own extent inherits that extent. A `P` outside a structural walk is kept as a fallback block, so no text is lost.
 - **Evidence**: The sample has 4,726 `P` elements. They sit in `Division` (2,289), cells (1,099), `EUPreamble` (442), `ScheduleBody` (222), `ExplanatoryNotes` (220), `P1group` (170), `IntroductoryText` (94) and a few others. The restrictions occur in 14 documents. A hand-built `P` with an `IdURI`, `RestrictExtent="E"`, a start date and `Status="Repealed"` gives one node with those fields and no drift. A hand-built `Part` with a `P` that holds text and a `P3` gives `blocks` of `[]` and `walk_blocks` of the one paragraph.
 - **Rating**: Conditional (premises 3 and 4).
-- **Status**: **Open.** The rule is in place and is documented in the `Provision` docstring and in docs/clml.md (Text content). Reaching provisions held inside blocks (table cells, `IntroductoryText` blocks, quoted amendments) by `walk`, `find` and `walk_blocks` is deferred by the maintainer until worked examples from legislation.gov.uk are reviewed (D-29, T-40). Whether a `P` in a note, a list item or a figure becomes a node waits for such a case to appear in the data.
+- **Status**: **Open.** The rule is in place and is documented in the `Provision` docstring and in docs/clml.md (Text content). Reaching provisions held inside blocks (table cells, `IntroductoryText` blocks, quoted amendments) by `walk`, `find` and `walk_blocks` is deferred by the maintainer until worked examples from legislation.gov.uk are reviewed (D-29, T-40). Whether a `P` in a note or a figure becomes a node waits for such a case to appear in the data.
 
 #### P-33 A provision's extent is its own `RestrictExtent`, else the enclosing provision's
 
-- **Where**: `provisions:_read_fields` (`own`, `extent`, `inherited`), `provisions:parse_class_container`, `provisions:parse_concurrent`, `blocks:BlockParser._parse_quoted`, `blocks:BlockParser._parse_cell`, `blocks:BlockParser._parse_named_block`.
+- **Where**: `provisions:_read_fields` (`own`, `extent`, `inherited`), `provisions:parse_class_container`, `provisions:parse_concurrent`, `blocks:BlockParser._parse_quoted`, `blocks:BlockParser._parse_cell`, `blocks:BlockParser._parse_list_item`, `blocks:BlockParser._parse_named_block`.
 - **Purpose**: A model invariant. Each provision carries the extent that applies to it, so a consumer filtering by region does not walk to the ancestors.
-- **The rule**: `Provision.extent` is the effective extent. It is the element's own `RestrictExtent` if present and not blank, else the extent passed down from the enclosing provision. Top-level provisions receive the root `RestrictExtent`, or None if the root has none. `extent_explicit` records whether the element had its own. Children receive the element's own extent only if it names a region (P-13). Provisions in a `Tagged` block such as `IntroductoryText` receive the extent of the enclosing provision. A variant starts from the extent of the main element's parent (P-31). Two contexts start from no extent at all. They are the provisions inside a `BlockAmendment` or `BlockExtract`, and the provisions inside a table cell.
+- **The rule**: `Provision.extent` is the effective extent. It is the element's own `RestrictExtent` if present and not blank, else the extent passed down from the enclosing provision. Top-level provisions receive the root `RestrictExtent`, or None if the root has none. `extent_explicit` records whether the element had its own. Children receive the element's own extent only if it names a region (P-13). Provisions in a `Tagged` block such as `IntroductoryText` receive the extent of the enclosing provision. A variant starts from the extent of the main element's parent (P-31). Two contexts start from no extent at all. They are the provisions inside a `BlockAmendment` or `BlockExtract`, and the provisions inside a table cell or a list item.
 - **Basis**: A for the inheritance (the guide, Geographical extent: a fragment that does not specify `RestrictExtent` inherits the value of its parent). C for storing the effective value beside `extent_explicit`, and C for the two contexts that start from none.
 - **Premises**:
   1. A fragment without `RestrictExtent` has the extent of its parent (Defined by the guide).
   2. The root `RestrictExtent` is the extent of the top-level provisions that have none (Defined by the guide).
   3. Quoted text belongs to another enactment, so no extent of this document applies to it (Defined by what `BlockAmendment` and `BlockExtract` hold).
-  4. A provision inside a table cell has no extent from its surroundings (Contradicted. Premise 1 applies to every fragment, and a cell holds part of the document).
+  4. A provision inside a table cell or a list item has no extent from its surroundings (Contradicted. Premise 1 applies to every fragment, and a cell or an item holds part of the document).
 - **Necessity**: **No.** Storing the effective value is not necessary, because a consumer can compute it from the ancestors. It is a convenience for retrieval, and `extent_explicit` keeps the original recoverable.
 - **Sufficiency**: **Qualified no.** For the tree of the document and for variants the rule follows the guide. For a quotation, None is right by premise 3. For a table cell premise 4 is contradicted and the result is wrong. A provision in a cell has `extent=None` unless it has its own, although the provision that holds the table has an extent, so a filter by region misses it or treats it as unrestricted.
 - **Evidence**: In the sample 1,805 provisions that sit directly in a cell have no extent while the provision holding the table has one. Another 59 carry their own. A quotation holds 2,427 provisions with no extent and four with their own.
 - **Rating**: Weak (looser than the definition for cells).
-- **Status**: **Open.** The `_parse_cell` docstring and `docs/clml.md` state that cell provisions inherit no extent. The enclosing provision's extent is not passed to table cells, and None stays for quotations.
+- **Status**: **Open.** The `_parse_cell` docstring and `docs/clml.md` state that cell provisions inherit no extent. The enclosing provision's extent is not passed to table cells or list items, and None stays for quotations.
+
+#### P-34 Alignment, layout and division type are read on the elements that the schema gives them to
+
+- **Where**: `provisions:_read_fields`, `provisions:_find_heading`, with the fields `provision:Provision.number_align`, `title_align`, `title_block_align`, `layout` and `division_type`.
+- **Purpose**: Fidelity. How a heading is aligned, where the number of a section sits beside its heading, and what a `Division` is for, are shown on legislation.gov.uk and are not derivable from the text.
+- **The rule**: Each is kept as the string written, and only where the document states it. `number_align` is the `Align` of the `Number` child (not of a `Pnumber`, which has none). `title_align` is the `Align` of the `Title` that the heading is read from. `title_block_align` is the `Align` of the `TitleBlock` that holds the heading. A `Title` with no `Align` has no `title_align`, even in a `TitleBlock` that has one. A `Pn` that takes the title of its `Pngroup` (P-21) has no `title_align`, because the alignment belongs to the group's `Title`, which is a child of the group. `layout` is the `Layout` of a `P1group` (`below`, `side` or `default`). `division_type` is the `Type` of a `Division`. An attribute on any other element is reported as unknown. `Align` of a `Text` is a field of the paragraph (T-33), and `Align` of a `Para`, `Where` or `Key` is kept as T-13 and T-44 say.
+- **Basis**: A.
+- **Premises**:
+  1. The schema gives `Align` to `Number`, `Title`, `TitleBlock`, `Text`, `Para`, `Where` and `Key`, `Layout` to `P1group` and `Type` to `Division` (Defined).
+  2. The values written are the schema's: `Align` is `inherit`, `left`, `centre`, `right` or `justify`, `Layout` is `default`, `side` or `below`, and `Type` is an open string (Defined).
+- **Necessity**: **Yes.** The attributes are data that a copy of the site shows, and each element that carries one would otherwise be reported. Typed strings are the smallest field set. A dictionary of unmapped attributes on every provision would serve as well and would cost one on each.
+- **Sufficiency**: **Yes.** The value is copied, so no input is misread, and a value is never inferred from another element. A consumer that sees `title_align` of None knows that the `Title` states none, and reads `title_block_align` for the block that holds it.
+- **Evidence**: The data has 2,219 `P1group` with `Layout` in 204 documents, 89 `Division` with `Type` in nine (such as `eudn/1991/690`), and `Align` on two `Number`, two `TitleBlock` and six `Title` elements (`asp/2001/8`, `wsi/2002/157`). The `Layout` values are `below` and `side`, `Align` is `centre` on every heading that has it, and `Type` is `Preamble`, `Annotation`, `Annotations`, `EUPart`, `EUSection` or `ANNEX`. Hand-built inputs: a `Part` with a `TitleBlock Align="centre"` over a `Title` with none gives `title_block_align` `centre` and no `title_align`, a `P1` that takes its group's title has no `title_align`, and a `Pnumber` with `Align` and a `P1` with `Layout` are each still reported.
+- **Rating**: Sound.
+- **Status**: **Closed.** Keep. The fields are described in the `Provision` comments and in `docs/clml.md`.
 
 ### Text content
 
@@ -2054,13 +2092,16 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `inline:_MARKS`, `_parse_marked`
 - **Purpose**: Representation. One run type holds every span-like element, with the element name as the mark.
-- **The rule**: Fourteen element names (`Emphasis`, `Strong`, `Expanded`, `Uppercase`, `SmallCaps`, `Superior`, `Inferior`, `Underline`, `Strike`, `Term`, `Acronym`, `Abbreviation`, `InlineAmendment`, `InlineExtract`) become a `Marked` run. The mark is the lower-cased name (`smallcaps`, `inlineamendment`). The `id` goes to a field and every other attribute goes into `attrs`, with no report.
+- **The rule**: Eighteen element names (`Emphasis`, `Strong`, `Expanded`, `Uppercase`, `SmallCaps`, `Superior`, `Inferior`, `Underline`, `Strike`, `Term`, `Acronym`, `Abbreviation`, `InlineAmendment`, `InlineExtract`, `Definition`, `Proviso`, `Span`, `CitationListRef`) become a `Marked` run. The mark is the lower-cased name (`smallcaps`, `inlineamendment`). The `id` goes to a field and every other attribute goes into `attrs`, with no report: `TermRef` of a `Definition`, `Mark` of a `Definition` or `Proviso`, `lang` of a `Span`, `AltVersionRefs`, `Align` and the `Ref` of a `CitationListRef`, which names a list in `Legislation.citation_lists` (T-42). A `Definition` or `Proviso` that has `Mark` `Start` or `End` is empty. It keeps `Mark` in `attrs`, so it is not dropped as an empty mark (T-02).
 - **Basis**: C. The element names come from the guide. Grouping quotations (`InlineAmendment`, `InlineExtract`) with typographic marks is a choice, made so that one run type serves every span.
 - **Premises**:
   1. Each of these elements holds only inline content. Defined (`InlineStructure`).
   2. Attribute names of CLML elements are distinct once the namespace is dropped. Defined for CLML elements. See T-23 for input that breaks it.
+  3. A `Definition` or `Proviso` may be a milestone: a pair of empty elements, with `Mark` `Start` and `End`, around content that crosses elements and levels of the document. Defined (`MilestoneAttributes` in the schema, and the guide's account of provisos).
+  4. A `Span`'s `AltVersionRefs` names `Version` elements that the model does not read, so they do not resolve. Defined by the schema. See T-36.
 - **Necessity**: **Yes.** Without a handler for these names each element would be a fallback with a drift report. A single run type is the smallest design, and the mark names stay distinguishable.
-- **Sufficiency**: **Yes.** The name and all attributes are kept as strings, so for schema-valid input nothing is lost and the rule cannot misrepresent a mark. The mark vocabulary is an open string, so a consumer must know the list. An empty mark is dropped (T-02), which loses no text.
+- **Sufficiency**: **Yes.** The name and all attributes are kept as strings, so for schema-valid input nothing is lost and the rule cannot misrepresent a mark. The mark vocabulary is an open string, so a consumer must know the list. An empty mark is dropped (T-02), which loses no text. A milestone pair does not enclose the content between them, which sits in other runs or blocks. The two empty runs and their `TermRef` or `Mark` are all that the model keeps of the span of the definition or proviso, and a consumer must pair them itself.
+- **Evidence**: `Definition` occurs in 228 documents (`uksi/1951/309`), `Proviso` in 66 (`uksi/1951/1235`) and `Span` in 67 within a `Text`, and also in titles, table cells and amendments. The milestones occur in `uksi/1951/153` (`Definition`) and `uksi/1951/1401` (`Proviso`). A hand-built `Definition Mark="Start" TermRef="d1"` and its `End` give two empty `Marked` runs with the attributes, and a `CitationListRef Ref="l1"` around text and an `Emphasis` gives a `Marked` run `citationlistref` with `Ref` in `attrs` and the text and the `Emphasis` as children. `CitationListRef` occurs in no document.
 - **Rating**: Sound.
 - **Status**: **Closed.** Keep as is.
 
@@ -2103,9 +2144,9 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Basis**: C.
 - **Premises**:
   1. No foreign-namespace element shares a local name with a handled CLML element. Unverified. The foreign vocabularies in use are XHTML (lower case) and MathML. A handler is named after a foreign element only for `math` and `table`, which are meant to match.
-  2. Every schema-inline element that the code does not handle can safely be kept as a fallback. Defined by the schema as inline. The one such element is `Span`.
+  2. Every element that the schema allows in inline content has a handler, so the fallback meets only unfamiliar elements. Defined by the schema (the groups `InlineFull`, `InlineBasic`, `InlineBasicRestricted` and `InlineLegislationCitation`), and checked: every name in them is in the handler table.
 - **Necessity**: **Yes.** The fallback is needed to meet "never lose text". The name matching is a choice made for simplicity.
-- **Sufficiency**: **Qualified yes.** Only if premise 1 holds. Text is kept. The element's structure is kept as a name and attributes. `<Span id="s">` keeps `id` in `attrs`, so a link anchor survives. The `Span` case shows why T-11 matters.
+- **Sufficiency**: **Qualified yes.** Only if premise 1 holds. Text is kept. The element's structure is kept as a name and attributes.
 - **Rating**: Conditional (premise 1).
 - **Status**: **Open.** The rule is kept. Matching on the namespace as well as the name is an option that is not taken.
 
@@ -2113,16 +2154,16 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:_parse_children`, `_parse_named_block`
 - **Purpose**: Model invariant. Loose text and inline elements among block children are gathered into paragraphs. A named element holds `runs` when it contains only inline content and `blocks` otherwise.
-- **The rule**: An element is inline if its name is in `InlineParser.handlers`, which holds the marks, citations, links, amendments, note references, `Character`, `math` and `Image`. Consecutive inline items and text become one paragraph. A `Tagged` or `FallbackBlock` stores `runs` if all its children are inline in this sense, and `blocks` otherwise. An `Image` is the exception inside a `Figure`, where it is a block (T-37).
+- **The rule**: An element is inline if its name is in `InlineParser.handlers`, which holds the marks (`Span` and `CitationListRef` among them), citations, links, amendments, note references, `Character`, `math` and `Image`. Consecutive inline items and text become one paragraph. A `Tagged` or `FallbackBlock` stores `runs` if all its children are inline in this sense, and `blocks` otherwise. An `Image` is the exception inside a `Figure`, where it is a block (T-37).
 - **Basis**: C, resting on a closed-world premise.
 - **Premises**:
-  1. Every inline element the schema allows is in the handler table. Contradicted: `Span` is inline in the schema (`InlineStructure`) and has no handler.
+  1. Every inline element the schema allows is in the handler table. Defined by the schema (`InlineFull`, `InlineBasic`, `InlineBasicRestricted` and `InlineLegislationCitation`), and checked: every name in those groups is in the table.
   2. Every element not in the table is a block. Follows from 1.
 - **Necessity**: **Yes.** Some test for "inline" is necessary. A closed list is the simplest. An alternative is to treat any element as inline when it sits among text.
-- **Sufficiency**: **No.** The test fails on `Span`. `<Title>a <Span id="s">b</Span> c</Title>` becomes a `Tagged` whose blocks are the paragraph `a`, a fallback block `Span` and the paragraph `c`. The sentence is cut in three. The same happens to loose text in a `Para`. Inside a `Text` the same `Span` is correctly an inline fallback (T-10). The shape of a `Tagged` also depends on its content, so one tag has either `runs` or `blocks`.
-- **Evidence**: The data has 154 `Span` elements. Two sit loose in a table cell, where they cut a paragraph. The rest sit in `Text`, `Substitution`, `Emphasis`, `Addition` and `Key`, where the inline path keeps them whole and reports one drift line each.
-- **Rating**: Weak.
-- **Status**: **Open.** `Span` is not in `InlineParser.handlers`, so a block that holds one is cut at it. `docs/clml.md` records `Span` as not modelled.
+- **Sufficiency**: **Yes.** Under premise 1 every inline element of the schema is read as inline, so a sentence is never cut at an element. The shape of a `Tagged` still depends on its content, so one tag has either `runs` or `blocks`.
+- **Evidence**: `<Para>x <CitationListRef Ref="r"/> y</Para>` gives one paragraph `x y` whose runs include the `citationlistref` mark. `CitationListRef` occurs in no document of the data.
+- **Rating**: Sound.
+- **Status**: **Closed.** Keep. The handler names are listed in the `InlineParser` docstring.
 
 #### T-12 Which paragraphs are produced from text and `Text`
 
@@ -2143,15 +2184,15 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:_handle_transparent`, `provisions:PARA_WRAPPERS`, `blocks:_WRAPPER_ATTRIBUTES`
 - **Purpose**: Model invariant. The tree holds provisions and blocks only. A wrapper has no content of its own, so its converted children take its place in the enclosing provision, in document order. The wrapper's `id` should stay addressable.
-- **The rule**: The wrappers are `Para`, `FootnoteText`, `P1para` to `P7para`, `ScheduleBody`, `AppendixBody` and `AbstractBody`. A `P` is not a wrapper (P-32). Each wrapper is replaced by its converted content. Its `id` is given to the first block if that is a `Paragraph` with no `id`. Otherwise the `id` is reported to drift as an unknown attribute and lost. `IdURI`, `DocumentURI` and `shortId` are accepted and not kept. Any other attribute is reported.
+- **The rule**: The wrappers are `Para`, `FootnoteText`, `P1para` to `P7para`, `ScheduleBody`, `AppendixBody` and `AbstractBody`. A `P` is not a wrapper (P-32). Each wrapper is replaced by its converted content. Its `id` is given to the first block if that is a `Paragraph` with no `id`. Otherwise the `id` is reported to drift as an unknown attribute and lost. `IdURI`, `DocumentURI` and `shortId` are accepted and not kept. A wrapper that has any other attribute (`Align`, `xml:lang`, `NotesURI`, `AltVersionRefs` and the rest) is not replaced: it is kept as a `Tagged` block under its own name, with its attributes in `attrs`, so that none is lost. A provision that such a wrapper holds is a child of that block.
 - **Basis**: C, over Defined structure. The schema gives `PnPara` only `CommonAttributes`, and holds `Text`, lists and the next level inside it.
 - **Premises**:
   1. A wrapper adds no information beyond its position and its `id`. Defined for `PnPara`. Unverified for `ScheduleBody` and the other bodies, which the schema gives `id`, `shortId`, `IdURI`, `DocumentURI` and `NotesURI`.
   2. The boundary between sibling wrappers of one provision is not needed. Unverified. The schema lets a `Pn` hold several `Pnpara` and block sections interleaved, and two consecutive `Para` elements cannot be told from one `Para` with two `Text` elements.
   3. A wrapper `id` is followed by a first block that is a free paragraph, and that block is the right target for the id. Observed: the nine wrappers that carry an attribute (all `Para`, all `id`, in three documents) each have such a block.
 - **Necessity**: **Qualified yes.** Only given the shape of the model. A wrapper could be a provision kind or a block, but flattening is the only choice that makes `Provision.children` mean child provisions with no pass-through nodes, and makes `Text` the only paragraph unit, which fits the model's stated shape.
-- **Sufficiency**: **No.** The order of text and child provisions is kept, but the `id` handling fails in three ways. A wrapper whose first child is a provision, list, table or fallback loses its `id`. A wrapper whose first `Text` has its own `id` keeps only that one (`<Para id="x1"><Text id="t1">a</Text></Para>` keeps `t1`). A wrapper whose first child is a plain paragraph gives its `id` to that paragraph, so a paragraph appears to carry the body's identity. Each loss is reported to drift, but the anchor is gone. `IdURI` and `shortId` on a body are dropped without a report.
-- **Evidence**: Synthetic inputs confirm the first and second failures. In the data no `id` is lost, because no wrapper other than the nine above carries an attribute.
+- **Sufficiency**: **No.** The order of text and child provisions is kept, but the `id` handling fails in three ways. A wrapper whose first child is a provision, list, table or fallback loses its `id`. A wrapper whose first `Text` has its own `id` keeps only that one (`<Para id="x1"><Text id="t1">a</Text></Para>` keeps `t1`). A wrapper whose first child is a plain paragraph gives its `id` to that paragraph, so a paragraph appears to carry the body's identity. Each loss is reported to drift, but the anchor is gone. `IdURI` and `shortId` on a body are dropped without a report. A wrapper with another attribute is kept as a block, so the shape of a `P1para` differs between a document that carries such an attribute and one that does not.
+- **Evidence**: Synthetic inputs confirm the first and second failures. In the data no `id` is lost, because no wrapper other than the nine above carries an attribute. A hand-built `P1para Align="centre" xml:lang="en"` is kept as a `Tagged` block `P1para` with both attributes and no drift line, and so is a `Para Align="centre"` (the guide allows `Align` on a `Para`). No wrapper in the data has an attribute other than `id`.
 - **Rating**: Weak.
 - **Status**: **Open.** The flattening is kept (`blocks:_handle_transparent`). How to keep a wrapper `id` that cannot move to a paragraph is undecided.
 
@@ -2161,14 +2202,14 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:TAGGED_BLOCKS`
 - **Purpose**: Representation. Front matter, signature and note elements are kept by name without a dedicated model, and are not reported as unknown.
-- **The rule**: Thirty-eight element names are converted to `Tagged` blocks, with their attributes in `attrs`. Any other element in a block position that no handler takes is a `FallbackBlock` and is reported to drift. The list includes `Title`, `Number` and `TitleBlock`, so that headings the provision did not read stay visible. It includes `FragmentNumber`, `FragmentTitle` and `ListItem`, which a `BlockAmendment` may quote on their own, and `Footnote`, which a table cell may define (T-35). In a structural walk a `Tagged` also converts the provisions it holds, as `IntroductoryText` holds `P` elements (T-40).
+- **The rule**: Sixty-eight element names are converted to `Tagged` blocks, with their attributes in `attrs`. Any other element in a block position that no handler takes is a `FallbackBlock` and is reported to drift. The list includes `Title`, `Number` and `TitleBlock`, so that headings the provision did not read stay visible. It includes `FragmentNumber`, `FragmentTitle` and `ListItem`, which a `BlockAmendment` may quote on their own, and `Footnote`, which a table cell may define (T-35). It includes the 22 elements of a table of contents and the headnotes `Correction` and `LaidDraft` (T-41), `DecoratedGroup`, `GroupItem` and `GroupItemRef` (T-43), `Subtable` and the `Notes` of a `Figure`, and `Pnumber`, so that a second number stays visible as a block. In a structural walk a `Tagged` also converts the provisions it holds, as `IntroductoryText` holds `P` elements (T-40).
 - **Basis**: B. The list was made from the elements in the documents and the schema.
 - **Premises**:
-  1. The list covers the elements the data has in these places. Observed: the only unknown block elements that the converter reports over the data are the two `Span` elements that sit loose in a table cell.
+  1. The list covers the elements the data has in these places. Observed: the converter reports no unknown block element over the data.
   2. `Tagged` and `FallbackBlock` differ in the kind string, in the drift report and in whether child provisions are converted. A `Tagged` converts them when its walk is structural, and a `FallbackBlock` never does. True by construction.
   3. Unknown elements hold only text and nested markup, so a `FallbackBlock` loses nothing. Unverified.
 - **Necessity**: **Qualified yes.** Only for `IntroductoryText`, whose `P` children are converted as provisions on the `Tagged` path alone. For the other names the list only quiets the drift report, and nothing is lost if they were fallbacks.
-- **Sufficiency**: **Qualified yes.** Only if premises 1 and 3 hold. The schema defines block elements that the list and the handlers do not cover, such as `Subtable` and the `Notes` of a `Figure`. They become fallbacks with drift. This is safe and loses no text, but it shows that the list follows the data and the schema's examples. A fallback block that holds a provision element keeps it as a nested fallback block, not as a provision, because only a `Tagged` converts child provisions. Neither type loses text under premise 3.
+- **Sufficiency**: **Qualified yes.** Only if premises 1 and 3 hold. The list follows the schema's block elements as well as the data, and a probe that added each child that the schema allows to an element of each name found in the data reports none as unknown (D-52). An element that the list and the handlers do not cover becomes a fallback with drift. This loses no text. A fallback block that holds a provision element keeps it as a nested fallback block, not as a provision, because only a `Tagged` converts child provisions. Neither type loses text under premise 3.
 - **Rating**: Conditional (premises 1 and 3).
 - **Status**: **Closed.** Keep. The list and the dispatch order are documented in the comment above `TAGGED_BLOCKS` and in the `BlockParser` docstring. The two classes stay distinct because only `Tagged` converts child provisions. The rating is Conditional because premise 1 is Observed and premise 3 is Unverified: an unknown block element may hold more than text and markup.
 
@@ -2178,7 +2219,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:_parse_list`, `_parse_list_item`
 - **Purpose**: Representation and fidelity. A list keeps its type, decoration, start and each item's override. Labels are not stored.
-- **The rule**: `Type`, `Decoration`, `Class` and `NumberOverride` are copied as strings. `Start` is converted with `int`. `OrderedList` sets `ordered`. A child of a list that is not a `ListItem` becomes an item holding a fallback block.
+- **The rule**: `id`, `Type`, `Decoration`, `Class` and `NumberOverride` are copied as strings. `Start` is converted with `int`. The content of an item is converted like the content of a provision, so an item can hold child provisions as well as blocks (T-40). `OrderedList` sets `ordered`. A child of a list that is not a `ListItem` becomes an item holding a fallback block.
 - **Basis**: A for the copying. C for not storing labels, for `int`, and for wrapping non-items.
 - **Premises**:
   1. A label can be worked out from `Type`, `Start`, `Decoration` and `NumberOverride`. Defined for the enumerated values. It cannot be worked out for `Type="other"`, which is "values not complying with any other enumeration", so only `NumberOverride` can label it. The model has no label renderer.
@@ -2214,17 +2255,18 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:_parse_tabular`, `_read_restrictions`
 - **Purpose**: Representation. A table's number, title and subtitle stay attached to it in order, and the restrictions that a `Tabular` states apply to the tables it holds.
-- **The rule**: `Number`, `Title`, `Subtitle` and `TableText` become `Tagged` blocks with their tag and attributes. Each `table` becomes a `Table` that takes the `landscape` flag, `extent`, `territorial_application`, `start`, `end` and `status` of the `Tabular`. `extent` is the explicit value only and is not inherited. An extent with no region reads as absent, and an unknown `Status` word is reported and left out. Orientation is `portrait` if absent, and a value that is neither `portrait` nor `landscape` is reported and read as portrait. Any other child, such as `Subtable`, is a fallback block with drift. Any other attribute of the `Tabular` (`id`, `IdURI`, `NotesURI`, `ConfersPower` and the like) is reported and dropped.
+- **The rule**: `Number`, `Title`, `Subtitle`, `TableText` and `Subtable` become `Tagged` blocks with their tag and attributes. `TableText` is introductory text and holds blocks and provisions, converted as the content of a provision is. A `Subtable` holds its own `Number`, `Title` and `Subtitle`, which are `Tagged` blocks inside it. Each `table` becomes a `Table` that takes the `landscape` flag, `extent`, `territorial_application`, `start`, `end` and `status` of the `Tabular`. `extent` is the explicit value only and is not inherited. An extent with no region reads as absent, and an unknown `Status` word is reported and left out. Orientation is `portrait` if absent, and a value that is neither `portrait` nor `landscape` is reported and read as portrait. Its `id` and `IdURI` are copied to each of its tables as `tabular_id` and `tabular_uri` (the URI normalised), and its `DocumentURI`, the page form of the `IdURI`, is accepted and not kept. The attributes that remain and that the schema defines (`xml:lang`, `xml:space`, `xml:base`, `AltVersionRefs`, `NotesURI`, `AltDates`, `ValidDates`, `ConfersPower` and `BlanketAmendment`) are kept as written in `Table.tabular_attrs`. `Match`, `NumberOfProvisions`, `Concurrent`, `FragmentId`, `Version` and `shortId` are accepted and not kept, as on a provision (P-11). Any other child or attribute is reported.
 - **Basis**: C.
 - **Premises**:
   1. The restriction attributes of a `Tabular` scope each table inside it. Defined (the schema puts them on `Tabular`). Observed: `RestrictStartDate` is on 34 of 563 `Tabular` elements.
   2. `Orientation` is always present. Defined (`use="required"`). The default covers invalid input only.
-  3. A `Tabular` needs no identity of its own in the model. Unverified. No `Tabular` in the data has an `id`.
-  4. `Subtable` is rare enough to stay a fallback. Observed: it does not occur in the data.
+  3. A `Tabular` that has no `id` needs no identity of its own in the model. Unverified. Its tables are the only record that it existed, and they share its restrictions.
+  4. `Subtable` is rare enough to need no model of its own. Observed: it does not occur in the data.
 - **Necessity**: **Yes.** The tag of each heading is kept so that a `Number` can be told from a `Title`. Copying the restrictions onto the tables is the smallest way to keep them, because a `Tabular` has no node of its own.
-- **Sufficiency**: **Qualified yes.** Only if premise 3 holds. A `Tabular` with several tables gives each the same restrictions, and nothing records that they shared a source element. Two data `Tabular` elements hold three and four tables. The attributes that give the `Tabular` an identity are lost with a report. That is a loss of data the schema allows. `Subtable` is a fallback with drift, and its children are converted.
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds. A `Tabular` with several tables gives each the same restrictions. When it has an `id` every table carries it in `tabular_id`, which says they came from one element. When it has none, nothing records that they shared a source element. Two data `Tabular` elements hold three and four tables. A `Subtable` is a `Tagged` block, and its children are converted.
+- **Evidence**: A hand-built `Tabular` with `Orientation="landscape"`, `NotesURI`, `xml:lang`, `AltDates` and `ConfersPower`, a `TableText` that holds a `P`, and a `Subtable` with a `Number`, `Title` and `Subtitle`, gives no drift line. The table has `landscape` set and `tabular_attrs` of the four attributes. `TableText` is on 17 documents of the data.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Open.** The rule is kept. The identity of a `Tabular` is undecided, and its `id` is reported (`docs/clml.md`).
+- **Status**: **Part open.** The `id` and `IdURI` are kept (`docs/clml.md`). Tables of a `Tabular` with no `id` have nothing in common but their restrictions, and whether that needs a record is undecided.
 
 #### T-18 Block quotations are one `QuotedAmendment` with a `tag` and separate target and source classes
 
@@ -2277,7 +2319,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `annotations:_find_entries`, `parse_commentaries`, `parse_footnotes`, `parse_margin_notes`, `_add_resource`, `drift:Drift.duplicate_id`
 - **Purpose**: Model invariant. Notes and resources are held in a dictionary by id and referred to by id.
-- **The rule**: An entry with no `id` is reported and skipped. When an `id` repeats that of an earlier entry of the same block, the first entry is kept and each later one is reported (`duplicate id`) and skipped. Children of a block with another name are reported. The content of a skipped entry is not converted.
+- **The rule**: An entry with no `id` is reported and skipped. When an `id` repeats that of an earlier entry of the same block, the first entry is kept and each later one is reported (`duplicate id`) and skipped. Children of a block with another name are reported. The content of a skipped entry is not converted. The attributes of the block and of each entry are checked, and those that the model has no field for are kept (T-45).
 - **Basis**: C.
 - **Premises**:
   1. Ids are unique. Defined for `Footnote` (`xsd:ID` with a pattern). Not enforced for `Commentary` (`xsd:NCName`) or `MarginNote`. Observed: no repeated id in the data, although docs/clml.md says that published documents do not always conform to the schema and name duplicate ids as an example.
@@ -2423,19 +2465,20 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Rating**: Conditional (premise 1).
 - **Status**: **Open.** `build_node` keeps the two-attribute precedence, and its docstring describes it. No caller uses it.
 
-#### T-33 Only `id` is kept from a `Text`, and lists keep a fixed set
+#### T-33 A `Text` keeps `id`, `Align` and `Hanging`, and lists keep a fixed set
 
-- **Where**: `blocks:_parse_text_block`, `_parse_list`, `_parse_list_item`
-- **Purpose**: Representation. A paragraph holds runs and an `id`. A list holds its type, decoration, start, class and items.
-- **The rule**: A `Text` reads `id` and reports any other attribute as unknown. `Hanging` and `Align`, which give a hanging indent and alignment, are therefore reported and dropped. A list reads `Type`, `Decoration`, `Class` and `Start`, and an item reads `id` and `NumberOverride`. A list's own `id` is reported and dropped.
-- **Basis**: C.
+- **Where**: `blocks:_parse_text_block`, `_parse_list`, `_parse_list_item`, with `content:Paragraph` and `ListBlock`.
+- **Purpose**: Representation. A paragraph holds runs, an `id` and the two layout attributes of a `Text`. A list holds its `id`, type, decoration, start, class and items.
+- **The rule**: A `Text` reads `id`, `Align` and `Hanging` into fields of the same names (`align` and `hanging` in lower case), keeps the attributes that every element may carry in `attrs` (D-52) and reports any other attribute. `Align` is `inherit`, `left`, `centre`, `right` or `justify`, and `Hanging` is `hanging` or `indented`. Both are kept as written. A list reads `id`, `Type`, `Decoration`, `Class` and `Start`, and an item reads `id` and `NumberOverride`. The attributes that every element may carry are kept in `attrs` (D-52). Any other attribute of a list or an item is reported and dropped.
+- **Basis**: A for the names and the value sets. C for fields on `Paragraph` and not a dictionary of attributes.
 - **Premises**:
-  1. The layout attributes `Hanging` and `Align` carry no content. Unverified. They are layout that a user could see on the site.
-  2. A list needs no `id`. Unverified. One `OrderedList` in the data has one.
-- **Necessity**: **No.** `Tagged` and `FallbackBlock` keep every attribute in `attrs`. A paragraph could do the same, at the cost of a dictionary on every paragraph.
-- **Sufficiency**: **No.** Data that the schema defines is dropped. The loss is reported but not recoverable. `Hanging` occurs on 19 `Text` elements and `Align` on one in the data, so the drift report names them. A renderer that reproduces the site's indentation would lack them.
-- **Rating**: Weak (data the schema defines is dropped).
-- **Status**: **Open.** `Hanging`, `Align` and a list `id` are reported and dropped. `docs/clml.md` lists them as not kept.
+  1. A consumer that draws a paragraph reads `align` and `hanging` against the schema's lists of values. Unverified.
+  2. `Align` and `Hanging` are defined on `Text` as the rule says. Defined.
+- **Necessity**: **Yes.** Both attributes are layout that the site shows, an indented first line and right-aligned text. A copy without them would report every occurrence. A dictionary would keep them too, at the cost of one on every paragraph. Two optional strings are the smaller design.
+- **Sufficiency**: **Qualified yes.** Only if premise 1 holds. The values are copied, so none is misread or lost. A value outside the schema's list is kept without a report.
+- **Evidence**: `Hanging="indented"` is on 1,810 `Text` elements in 394 documents. `Align` is on 958 in six documents, as `right` or `centre` (`nisr/1977/113`, `uksi/1987/1967`). One `OrderedList` has an `id` (`eur/2000/1825`).
+- **Rating**: Conditional (premise 1).
+- **Status**: **Closed.** Keep. The fields are described in `docs/clml.md`. The rating is Conditional because premise 1 is Unverified: it concerns a consumer that does not yet exist.
 
 #### T-34 Table parts: spans, headings and misplaced children
 
@@ -2469,17 +2512,17 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `inline:_parse_math`, `blocks:_parse_formula`, `xml:serialise`
 - **Purpose**: Fidelity. A formula is MathML, which the model does not interpret. The amendment elements that wrap a formula in revised text must stay typed.
-- **The rule**: A `math` element becomes a `Math` run. Its `xml` is the element serialised with the namespaces it uses declared, and its `children` is one `Text` run of the token text, separated by spaces. A `Formula` is a block with `equation_number` (runs), `runs` and `where` (blocks). The `runs` are the children other than `equationNumber` and `Where`, converted as one flow, so an `Addition`, `Substitution` or `Repeal` around the math becomes a normal `Amendment` run that holds the `Math`. `AltVersionRefs` are kept as ids and are not resolved. `Formula` reads `ID` as its id, and keeps other attributes in `attrs`.
+- **The rule**: A `math` element becomes a `Math` run. Its `xml` is the element serialised with the namespaces it uses declared, and its `children` is one `Text` run of the token text, separated by spaces. A `Formula` is a block with `equation_number` (runs), `runs` and `where` (blocks). The `runs` are the children other than `equationNumber` and `Where`, converted as one flow, so an `Addition`, `Substitution` or `Repeal` around the math becomes a normal `Amendment` run that holds the `Math`. `AltVersionRefs` are kept as ids and are not resolved. `Formula` reads `ID` as its id, and keeps other attributes in `attrs`. The attributes of its `Where` (`Align` and the common ones) and of its `equationNumber` are kept there too, as `Where.Align` and so on (T-44).
 - **Basis**: C.
 - **Premises**:
   1. A `Formula` holds an optional `equationNumber`, then `Substitution`, `Addition`, `Repeal` or `math` elements, then an optional `Where`. Defined (`schemaFormula.xsd`).
   2. The model need not interpret MathML. Defined by scope. The text of the tokens is enough for search.
-  3. The versions that `AltVersionRefs` names (an image of the formula) carry nothing that the MathML lacks. Unverified.
+  3. The versions that `AltVersionRefs` names (an image of the formula) carry nothing that the MathML lacks. Unverified. The maintainer has decided that the model does not need them.
 - **Necessity**: **Yes.** The `xml` string alone would lose the amendment structure around the math. The token text is needed so that the run behaves like every other run for code that walks `children`, and so that search sees the formula.
-- **Sufficiency**: **Qualified yes.** Only if premise 3 holds. The math, its number, its legend and the amendments around it are all kept. The alternative versions are not in the model, so a formula's image form cannot be reached from its ids. All 185 formulas in the data carry `AltVersionRefs`. Math inside a table cell is converted by the cell parser, as in other text (T-16).
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds, which the maintainer has decided. The math, its number, its legend and the amendments around it are all kept. The alternative versions are not in the model, so a formula's image form cannot be reached from its ids. All 185 formulas in the data carry `AltVersionRefs`. Math inside a table cell is converted by the cell parser, as in other text (T-16).
 - **Evidence**: The data has 185 `Formula` elements. Their children are 130 `Addition`, 4 `Substitution` and 51 `math` elements, and 162 `Where` legends.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Open.** The rule is kept. Resolving the alternative versions is undecided, and the ids stay in `Formula.alt_version_refs` (`docs/clml.md`).
+- **Status**: **Closed.** The rule is kept. The alternative versions of a formula are not kept, by decision, because the MathML is the formula. The ids stay in `Formula.alt_version_refs` (`docs/clml.md`), and premise 3 is the one that stays Unverified.
 
 #### T-37 `Image` is a run, except as the child of a `Figure`
 
@@ -2503,7 +2546,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `legislation:Legislation.resources`, `annotations:parse_resources`, `_add_resource`, `_parse_internal_version`, `_parse_version`, with `content:Resource` and `ResourceVersion`
 - **Purpose**: Fidelity. An image or included document refers to a resource by id. The resource names a file, or holds the file's content in the document.
-- **The rule**: The root `Resources` block is read when the document has a class container, into `Legislation.resources`, by id. A `Resource` may sit directly in the block or in a `ResourceGroup`, whose id is kept. Each `ExternalVersion` becomes a version of kind `external` with its `URI`, `Format`, `Width` and `Height`. An `InternalVersion` becomes `binary` (the base64 text with whitespace removed) or `xml` (the serialised content). An internal version with neither is reported and skipped. Unknown children and attributes are reported. A resource with no id is reported and skipped, and a repeated id keeps the first (T-21). The references of images and included documents are checked against the store after conversion (M-12, T-37). `Resource.uri` is the `URI` of the first external version.
+- **The rule**: The root `Resources` block is read when the document has a class container, into `Legislation.resources`, by id. A `Resource` may sit directly in the block or in a `ResourceGroup`, whose id is kept. Each `ExternalVersion` becomes a version of kind `external` with its `URI`, `Format`, `Width` and `Height`. An `InternalVersion` becomes `binary` (the base64 text with whitespace removed) or `xml` (the serialised content). An internal version with neither is reported and skipped. The attributes that every element may carry are kept in `attrs` on the block, on a `ResourceGroup`, a `Resource` and each version, and those of a `BinaryContent` or `XMLcontent` on its version (T-45). Unknown children and attributes are reported. A resource with no id is reported and skipped, and a repeated id keeps the first (T-21). The references of images and included documents are checked against the store after conversion (M-12, T-37). `Resource.uri` is the `URI` of the first external version.
 - **Basis**: A for the content models. C for the three version kinds and for `uri` as the first external version.
 - **Premises**:
   1. The schema allows several versions per resource, of the external and internal kinds. Defined.
@@ -2520,7 +2563,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 - **Where**: `blocks:_parse_figure`, `_handle_form`, `_parse_included_document`, `_parse_key_list`, `_parse_key_list_item`
 - **Purpose**: Representation. These elements hold a mix of numbers, titles, text, images and lists, and the model keeps them by their own shapes.
-- **The rule**: A `Figure` holds its children as blocks, in order, and keeps `Orientation` and `ImageLayout` as written. A `Form` holds its content as blocks and provisions, in order, with provisions converted when the walk is structural. An `IncludedDocument` keeps its resource id and the runs of its explanatory text. A `KeyList` keeps its separator and its items. In a key list item the first `Key` is the key and the first `ListItem` the definition. Any other child, or a child of the list that is not an item, is kept as a fallback block in the definition.
+- **The rule**: A `Figure` holds its children as blocks, in order, and keeps `Orientation` and `ImageLayout` as written. A `Form` holds its content as blocks and provisions, in order, with provisions converted when the walk is structural. An `IncludedDocument` keeps its resource id and the runs of its explanatory text. A `KeyList` keeps its separator and its items. In a key list item the first `Key` is the key and the first `ListItem` the definition, and the attributes of the `Key` (`Align` and the common ones) are kept in the item's `attrs` as `Key.Align` and so on (T-44). The attributes that every element may carry are kept in `attrs` on each of these elements (D-52). Any other child, or a child of the list that is not an item, is kept as a fallback block in the definition.
 - **Basis**: A for the content models. C for the placement of unexpected children.
 - **Premises**:
   1. The content models of these elements are defined by the schema. Defined.
@@ -2533,9 +2576,9 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 
 #### T-40 A block may hold provisions, and `walk` and `find` do not enter blocks
 
-- **Where**: `blocks:_parse_children` (the `structural` flag), `_handle_tagged`, `_handle_form`, `_parse_cell`, `_parse_quoted`, `provision:Provision.walk`, `find`
+- **Where**: `blocks:_parse_children` (the `structural` flag), `_handle_tagged`, `_handle_form`, `_parse_cell`, `_parse_list_item`, `_parse_quoted`, `provisions:ProvisionParser.parse_group`, `provision:Provision.walk`, `find`
 - **Purpose**: Fidelity. The schema allows numbered provisions inside a table cell, a quotation, a form and `IntroductoryText`. Their text and identity must be kept.
-- **The rule**: Provisions are converted where the walk is structural: the content of a provision, a cell and a quotation, and a `Form` or `Tagged` block that sits in a structural walk. A `Tagged` and a `Form` pass the extent of their walk on. A quotation and a cell pass no extent, and a quoted provision gets no URI derived from its `id`. Where the walk is not structural (notes, list items, figures, formula legends) a provision element is a fallback block. A provision held in a block is a child of that block, so `Provision.walk` and `find` do not reach it.
+- **The rule**: Provisions are converted where the walk is structural: the content of a provision, a cell, a list item and a quotation, and a `Form` or `Tagged` block that sits in a structural walk. A `Schedules` or `Attachments` in such a walk becomes the schedule or attachment provisions it holds, as it does in the text, so a quotation of a whole schedule keeps its provisions. A `Tagged` and a `Form` pass the extent of their walk on. A quotation, a cell and a list item pass no extent, and a quoted provision gets no URI derived from its `id`. Where the walk is not structural (notes, figures, formula legends) a provision element is a fallback block. A provision held in a block is a child of that block, so `Provision.walk` and `find` do not reach it.
 - **Basis**: C.
 - **Premises**:
   1. The schema allows these elements to hold provisions. Defined.
@@ -2543,9 +2586,87 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
   3. A consumer can reach provisions in blocks by walking the blocks, and does not need them in `walk` and `find`. Unverified.
 - **Necessity**: **Yes.** The provisions in cells, quotations and `IntroductoryText` must be converted as provisions, or their ids, extents and dates would be lost.
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds. No attribute or text is lost. Reachability is the gap. A search over `walk()` misses a `P1` in a table cell, a provision in a quotation and the `P` nodes in `IntroductoryText`.
-- **Evidence**: The data has 1,099 `P` elements in table cells and 94 in `IntroductoryText`.
+- **Evidence**: The data has 1,099 `P` elements in table cells and 94 in `IntroductoryText`. `eur/2000/2605` has `Division` and `P` elements in list items, and `uksi/1990/2360` quotes a `Schedules` in a `BlockAmendment`.
 - **Rating**: Conditional (premise 3).
 - **Status**: **Open.** Whether `walk`, `find` and `walk_blocks` enter provisions held in blocks is deferred until worked examples from legislation.gov.uk are reviewed.
+
+#### T-41 A table of contents, and the headnotes of the prelims, are `Tagged` blocks, and the table is left out of the text hash
+
+- **Where**: `blocks:_CONTENTS`, `blocks:TAGGED_BLOCKS`, `parser:_ROOT_CHILD_SKIPPED`, `fingerprint:_is_contents`, `fingerprint:_collect_text`.
+- **Purpose**: Fidelity, and search text that does not repeat itself. A `Contents` that a schedule, an appendix or a quotation holds, and the `Correction` and `LaidDraft` headnotes of a secondary instrument, are text that a page of the item shows. They are kept without a dedicated model and are not reported as unknown, so that the page can be reproduced. The entries of a table of contents repeat the headings of the provisions they list, so their text is not part of the text that is hashed and searched.
+- **The rule**: The 22 names `Contents`, `ContentsGroup`, `ContentsPart`, `ContentsChapter`, `ContentsPblock`, `ContentsPsubBlock`, `ContentsItem`, `ContentsSubItem`, `ContentsSchedules`, `ContentsSchedule`, `ContentsAppendix`, `ContentsAttachments`, `ContentsAttachmentGroup`, `ContentsAttachment`, `ContentsDivision`, `ContentsEUPart`, `ContentsEUTitle`, `ContentsEUChapter`, `ContentsEUSection`, `ContentsEUSubsection`, `ContentsNumber` and `ContentsTitle`, and the names `Correction` and `LaidDraft`, become `Tagged` blocks (T-14). An entry holds `runs` when it has only inline content, such as a `ContentsTitle`, and nested `Tagged` blocks otherwise, so the nesting of the table is kept. Attributes (`MatchTextEntries`, `ContentRef` and the like) are kept in `attrs`. A `Contents` that is a child of the root `Legislation` is skipped (M-05). The `Correction` of the prelims is not the `Correction` link in the metadata (M-30). The text of a provision that `fingerprint` collects leaves out every `Tagged` block whose tag begins with `Contents`, and what is inside it. The text hash does not cover that text and the data hash does, because the data hash covers the whole model of the provision. A change to a table of contents is therefore a change of data and not of text. `Correction` and `LaidDraft` are not table of contents elements, and their text counts. The indexing stage must apply the same exclusion when it builds the search text of a provision. Nothing indexes yet.
+- **Basis**: B for the list of names, taken from the schema and from the data. C for keeping the text and for leaving it out of the text hash.
+- **Premises**:
+  1. The schema defines `Correction` in the prelims as "a headnote above the banner heading indicating the corrective status of the document", and `LaidDraft` as the text that says where a draft was laid, with its `DateText`. Defined.
+  2. A `Contents` entry holds a number, a title and nested entries, and nothing else. Observed.
+  3. The entries of a `Contents` repeat headings that the document holds, so a search loses nothing without them. Observed in part: of the 1,106 `ContentsTitle` texts in the 14 documents that hold a `Contents`, 761 equal a `Title` or `Subtitle` of the same document when case and punctuation are ignored. The others, such as `ARRANGEMENT OF RULES`, list parts of the document that carry no such heading.
+- **Necessity**: **Yes.** A table of contents lists the headings of the document, so its text changes whenever one of them changes. In the text hash it would make a heading change re-embed the provision that holds the table. Without the names in the list the elements would be fallback blocks that keep the same text and report each occurrence, so the list's purpose is to quiet the report and to give the entries their tag.
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds. No text or attribute is lost: the model keeps the whole table, and the data hash changes with it. The words of an entry that appear in no heading are not searchable. The rule tests the tag name, so a `Tagged` block with another name is not touched, and only the 22 names and `Correction` and `LaidDraft` exist.
+- **Evidence**: `Contents` is in a `Schedule` in 14 documents (`ssi/2002/132`) and in a `BlockAmendment` in one. The entries are `ContentsItem` (11 documents), `ContentsPart` (10), `ContentsPblock`, `ContentsAppendix` and others. `Correction` is in the secondary prelims of 114 documents (`ssi/1999/164`) and `LaidDraft` in 45 (`uksi/1959/876`). A hand-built `Part` with a `Contents` of one `ContentsPart` gives `Tagged` blocks nested to the number and title and no drift line. In `ssi/2002/132`, changing the text of one `ContentsTitle` leaves the text hash of its schedule unchanged and gives a `data_changed` for it and no `text_changed`. The exclusion changes the text hash of the provisions of the 14 documents that hold a `Contents` and no other.
+- **Rating**: Conditional (premise 3).
+- **Status**: **Closed.** Keep. The rule is documented in the `fingerprint` docstring and in docs/clml.md. The rating is Conditional because premise 3 is Observed in part.
+
+#### T-42 `CitationLists` is a store of lists of citations
+
+- **Where**: `legislation:Legislation.citation_lists`, `annotations:AnnotationParser.parse_citation_lists`, `parser:_ROOT_CHILD_READ`, with `inline:_MARKS` for the reference.
+- **Purpose**: Fidelity. The schema lets the root hold a `CitationLists` block of `CitationList` elements, each a list of `Citation`s, and lets text point at a list with `CitationListRef`. The guide calls the block defunct. A citation that one holds must not be lost if it occurs.
+- **The rule**: The root `CitationLists` block is read when the document has a class container. It becomes `Legislation.citation_lists`, a dictionary of lists by `id`, each a list of `Citation` runs converted by the rules for text (T-08). A `CitationList` with no `id` is reported and skipped, and when an `id` repeats the first list is kept and each later one is reported (T-21). A child of a list that is not a `Citation` is reported, and so is any attribute of the block (the schema gives it none) or any attribute of a list other than `id`. The reference is a `Marked` run with the mark `citationlistref` and its `Ref` in `attrs` (T-07). A `Ref` that names no list is not reported.
+- **Basis**: A for the content model. C for a dictionary by id, which follows the other stores.
+- **Premises**:
+  1. A `CitationList` holds `Citation` elements only, and the `Ref` of a `CitationListRef` is the `id` of a list (Defined by `schemaCitations.xsd`).
+  2. The guide calls `CitationLists` defunct and no longer used (Defined).
+  3. No published document has a `CitationLists` block or a `CitationListRef` (Observed).
+- **Necessity**: **Qualified yes.** Only if premise 3 fails. With no occurrence the store carries nothing today. Without it each occurrence would be reported and its citations lost.
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds, because the read path has been exercised on hand-built input only. Every citation the schema allows in a list is kept with all its attributes. A reference to a list that the store lacks is not checked, unlike a note reference (M-12).
+- **Evidence**: A hand-built `CitationLists` with one list `l1` of two `Citation` elements reads into two `Citation` runs under `l1` with no drift line, and a `CitationListRef Ref="l1"` in a `Text` reads as a `Marked` run. Neither element occurs in the data.
+- **Rating**: Conditional (premise 3).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 3 is Observed.
+
+#### T-43 `DecoratedGroup`, `GroupItem` and `GroupItemRef` are `Tagged` blocks
+
+- **Where**: `blocks:TAGGED_BLOCKS`.
+- **Purpose**: Fidelity. A decorated group puts an accolade, usually a brace, round blocks of text in a table. The grouping is held structurally so that the decoration can be generated, and the `Decoration` and `Orientation` say what to draw.
+- **The rule**: The three names become `Tagged` blocks (T-14), with their attributes in `attrs`. A `DecoratedGroup` holds its `GroupItem` and `GroupItemRef` children as nested blocks, in order. A `GroupItem` holds blocks, and provisions in a structural walk (T-40). A `GroupItemRef` holds no content: its `Ref` is the `id` of the table cell that holds the other half of the group, and the reference is not checked against the cells.
+- **Basis**: A for the names, the attributes and the content model. C for `Tagged`, which the model uses for elements that have no model of their own.
+- **Premises**:
+  1. A `DecoratedGroup` holds `GroupItem` or `GroupItemRef` children, and its `Orientation` is `leftToRight`, `topToBottom`, `bottomToTop` or `rightToLeft` (Defined by the schema and the guide).
+  2. A `GroupItemRef` names a table cell by its `id` (Defined by the guide).
+  3. No published document in the data has a `DecoratedGroup`, `GroupItem` or `GroupItemRef` (Observed). The guide's own example is the made version of `nisr/2000/169`, which is not the revised text that the data holds.
+- **Necessity**: **Qualified yes.** Only for fidelity of a copy. Without the names the three elements would be fallback blocks that keep the same text and report each occurrence.
+- **Sufficiency**: **Qualified yes.** Only if premise 3 holds, because the shape has been exercised on hand-built input only. No text or attribute is lost. A consumer that draws the decoration must read `Decoration` and `Orientation` from `attrs`, and resolve a `GroupItemRef` by walking the cells for the `Cell.id` that it names.
+- **Evidence**: The guide's example, a `td` with a `DecoratedGroup Decoration="}" Orientation="leftToRight"` that holds a `GroupItem` with a `P` and a `GroupItemRef Ref="t01001"`, gives a cell whose block is the `Tagged` `DecoratedGroup` with two nested `Tagged` blocks, the second with `Ref` in `attrs`, and no drift line. The `P` is a provision in the group item.
+- **Rating**: Conditional (premise 3).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 3 is Observed.
+
+#### T-44 Attributes of a part that has no node of its own are kept in the `attrs` of the node that holds it
+
+- **Where**: `xml:part_attrs`, `blocks:_parse_formula` (`Where`, `equationNumber`), `blocks:_parse_key_list_item` (`Key`), `blocks:_handle_append_text` (`AppendText`), `provisions:_read_fields` (the `Number`, `Title`, `TitleBlock` and `Pnumber` of a provision).
+- **Purpose**: Fidelity. The schema gives `Align` to `Where` and `Key`, and the common attributes to `AppendText` and the heading parts. Each part is read into a field or into the node that holds it, so there is no node of its own for an attribute to sit on.
+- **The rule**: An attribute of such a part is kept under `Part.name`, in the `attrs` of the node that holds the part: `Where.Align` on the `Formula`, `Key.Align` on the `KeyListItem`, `AppendText.<name>` on the `QuotedAmendment` that the text runs on from, and `Number.lang` or `Title.lang` on the `Provision`. Every attribute of the part is kept, and one that the schema does not allow on it is also reported (an attribute of an `equationNumber` is kept as `equationNumber.<name>` and reported). A quotation with several `AppendText` elements keeps the last value of a name.
+- **Basis**: A for the attributes. C for the key, which keeps each attribute distinct and says where it came from.
+- **Premises**:
+  1. The schema gives `Where` and `Key` `Align` (`inherit`, `left`, `centre`, `right` or `justify`) and the common attributes, `AppendText` the common attributes and `id`, and `equationNumber` none (Defined).
+  2. No stored `Where`, `Key` or `AppendText` has an attribute (Observed: 127 `Where`, 27 `Key` and 4,849 `AppendText` elements, none with an attribute).
+- **Necessity**: **Yes.** The alternative is to report each attribute as unknown and lose it. A node of its own for each part would cost a class for each, for attributes that no document has.
+- **Sufficiency**: **Qualified yes.** Only if premise 2 holds for the part that the key names. The values are copied as written. A consumer that wants `Align` of a `Where` reads it from the `Formula`, and has to know the key.
+- **Evidence**: A hand-built `Formula` whose `Where Align="left"` holds a `KeyList` with a `Key Align="centre"` gives `attrs` of `Where.Align` and `Key.Align` and no drift line. An `equationNumber` with an `Align` is reported, as the schema gives it none. A `Para Align="centre"` is a `Tagged` block (T-13).
+- **Rating**: Conditional (premise 2).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 2 is Observed.
+
+#### T-45 The attributes of the note and resource blocks and their entries are kept, and a footnote may hold provisions
+
+- **Where**: `annotations:AnnotationParser` (`_find_entries`, `parse_commentary`, `parse_footnotes`, `parse_margin_notes`, `parse_resources`, `_add_resource`, `_parse_internal_version`), with `legislation:Commentary.attrs`, `Footnote.attrs`, `MarginNote.attrs`, `LegislationMetadata.attrs`, `content:Resource.attrs` and `ResourceVersion.attrs`.
+- **Purpose**: Fidelity. The schema gives each of the blocks `Commentaries`, `Footnotes`, `MarginNotes`, `Resources`, `ResourceGroup` and `Versions`, and each entry, `id` and the attributes that every element may carry. The text of a footnote has the content model of a `Para`, which allows a `Division`.
+- **The rule**: The attributes of a block are checked against `id` and the common attributes, and kept in `LegislationMetadata.attrs` as `Footnotes.lang` and so on. A `ResourceGroup` with an `id` keeps them as `ResourceGroup.<id>.<name>`. The common attributes of a `Commentary`, `Footnote`, `MarginNote`, `Resource` and `ExternalVersion` or `InternalVersion` are kept in its `attrs`, and those of a `BinaryContent` or `XMLcontent` in the version's `attrs` as `BinaryContent.<name>` or `XMLcontent.<name>`. Any other attribute is reported. The content of a `Footnote` is converted as the content of a provision is, so a `Division` in it is a child provision, and `Footnote.content` holds blocks and provisions. The content of a `Commentary` and of a `MarginNote`, which the schema restricts to paragraphs, stays blocks.
+- **Basis**: A for the attributes and the content models. C for the keys.
+- **Premises**:
+  1. The schema gives these elements `id` and the common attributes, and a `FootnoteText` the content model of a `Para` (Defined).
+  2. No stored note, resource, block or version has such an attribute, and no footnote holds a `Division` (Observed: the only attributes on the 6,206 `Footnote`, 4,141 `Commentary`, 429 `MarginNote` and 749 `Resource` elements are `id`, `Type`, `Source` and `URI`).
+- **Necessity**: **Yes.** Without it each attribute would be reported and lost. The content of a footnote must follow the schema, or a `Division` in it would be a fallback block with a report.
+- **Sufficiency**: **Qualified yes.** Only if premise 2 holds, because the paths have been exercised on hand-built input only. The values are copied as written. `ResourceGroup` attributes of a group with no `id` are reported and lost, because no key can distinguish the groups.
+- **Evidence**: A hand-built document with `xml:lang` on each block and entry, a `Footnote` whose `FootnoteText` holds a `Para` and a `Division`, and a resource with a `BinaryContent xml:lang` gives no drift line. `LegislationMetadata.attrs` holds `Commentaries.id`, `Commentaries.lang`, `Footnotes.base`, `Footnotes.space`, `MarginNotes.lang`, `Resources.id`, `ResourceGroup.g1.lang` and the rest, the entries hold `lang` in their own `attrs`, and the footnote holds the paragraph and the division. The model reads back from its JSON unchanged.
+- **Rating**: Conditional (premise 2).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 2 is Observed.
 
 ### Model and identity
 
@@ -2980,9 +3101,9 @@ The entries below describe model shapes and rules that carry a design choice but
   3. A `Formula` occurs in block position (Observed: all 185).
   4. The token text of a `Math` run is an adequate text for search and for code that walks runs (Unverified. It reads `x y` for a fraction of `x` over `y`).
 - **Necessity**: **Yes.** The data wraps the math in amendment elements (130 `Addition` and 4 `Substitution`), so a single string field would lose the commentary reference and change id. The `children` text is needed so that code that walks `children` of every run treats a `Math` run like the others.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds. The XML is complete, so nothing is lost. The token text drops the structure of the expression, so it is not a reading of the formula. It is derived data and nothing enforces that it agrees with `xml`. The ids in `alt_version_refs` point at `Version` elements of class `graphic` or `text`. The model does not hold those versions, so the ids do not resolve.
+- **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds. The XML is complete, so nothing is lost. The token text drops the structure of the expression, so it is not a reading of the formula. It is derived data and nothing enforces that it agrees with `xml`. The ids in `alt_version_refs` point at `Version` elements of class `graphic` or `text`. The model does not hold those versions, so the ids do not resolve, by decision (T-36).
 - **Rating**: Conditional on premise 4.
-- **Status**: **Part open.** Kept, and documented in docs/clml.md (Images, forms and formulae). How `alt_version_refs` should resolve is undecided. The options are to keep the ids only, to keep each version's blocks on the formula, or to hold all versions on `Legislation` by id.
+- **Status**: **Closed.** Kept, and documented in docs/clml.md (Images, forms and formulae). The alternative versions of a formula are not kept, by decision (T-36). Premise 4 stays Unverified.
 
 #### D-51 The drift collector
 
@@ -2997,3 +3118,19 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **Qualified yes.** It holds only if premises 1 and 2 hold. A description that includes a value gives one counter key for each distinct value, so the counts grow with the variety of bad values in a run. A shared collector logs an identical problem in a second document only as a count. The description names no document, so a drift line cannot be attributed to its source unless a collector is used for one document at a time.
 - **Rating**: Conditional on premises 1 and 2.
 - **Status**: **Part open.** Kept, and the `Drift` and `Parser` docstrings say that a collector can be shared and that its counts accumulate. The guidance to use one collector for each document where attribution matters, and to merge the counts afterwards, is not stated.
+
+#### D-52 Attributes that every element may have are kept in `attrs`
+
+- **Where**: `xml:COMMON_ATTRIBUTES`, `xml:build_node`, and the `attrs` field of the model nodes `Paragraph`, `ListItem`, `ListBlock`, `Figure`, `IncludedDocument`, `Form`, `KeyListItem`, `Image`, `NoteRef`, `QuotedAmendment`, `Provision`, `Commentary`, `Footnote`, `MarginNote`, `Resource` and `ResourceVersion`.
+- **Purpose**: Fidelity and a uniform rule. The schema gives every element `xml:lang`, `xml:space`, `xml:base` and `AltVersionRefs`, beside `id`. A handler should not need to list them, and none should be reported or lost.
+- **The rule**: `COMMON_ATTRIBUTES` holds the four names by local name. When `build_node` builds a node that has an `attrs` field and does not keep every leftover attribute, it moves the common attributes, and `id` when the node has no `id` field, from the leftover attributes into `attrs` with no report. A node with no `attrs` field reports them as it reports any other. The same names are accepted on the structural elements (P-12), the wrappers (T-13), the tables (T-17), the blocks and entries of the notes (T-45) and the heading parts (T-44).
+- **Basis**: A for the names. C for one dictionary of strings on a node, and not a field for each.
+- **Premises**:
+  1. The schema gives every element these attributes (`CommonAttributes` and `CommonSubAttributes` in `schemaLegislationCommonAttributes.xsd`) (Defined).
+  2. An unqualified `lang` and `xml:lang` need not be told apart (Unverified: T-23 says that `attrs()` drops the prefix).
+  3. A value kept as a string loses no meaning (Defined by scope: the model does not interpret them).
+- **Necessity**: **Yes.** Without the rule every element that carries one would be reported and the value lost. A field on each node would cost one on every node for attributes that few documents have.
+- **Sufficiency**: **Qualified yes.** Only if premise 2 holds. `xml:lang` and an unqualified `lang` on one element would collide in the dictionary. A node with no `attrs` field reports the attribute and loses it, which is the case for a few model nodes that no document gives one.
+- **Evidence**: In the data `xml:lang` is on `Abbreviation`, `Span`, `Acronym` and six `ExplanatoryNotes`, `xml:space` on one `Substitution`, and `AltVersionRefs` on `Formula`, `Span`, `P1`, `P1group`, `Schedule`, `ExplanatoryNotes` and `Body`. A schema sweep added each attribute and child that the schema allows to an element of each name found in the data. Of 3,589 additions, 24 are reported, and each is an artefact of the sweep: an `AppendText` with no quotation before it, an `id` on a wrapper that has no paragraph to take it, a second `Key` or `ListItem` in a key list item, and elements of another namespace whose names the schema shares. A second sweep added each attribute that the schema defines, with a value, to the same elements, and looked for the value in the model or a report. The only attributes that were neither kept nor reported are those accepted and not kept on purpose (P-11, M-04, T-13), `xml:lang` on the root (M-04), `AltVersionRefs` on `Schedules` (P-08) and the attributes of a `Version` (M-12).
+- **Rating**: Conditional (premise 2).
+- **Status**: **Closed.** Keep. The rating is Conditional because premise 2 is Unverified.
