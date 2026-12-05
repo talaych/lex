@@ -16,6 +16,8 @@ status for documents that are not legislation text:
 
 The XML and the PDF are stored only after both have been fetched, so a failed fetch leaves no
 orphan files. `fetch_item` never deletes: the caller deletes the files that the new ones replace.
+A transcript of the PDF is dropped from the record when the PDF changes or goes, and the caller
+deletes its file too.
 """
 
 from __future__ import annotations
@@ -125,6 +127,7 @@ def fetch_item(
         pdf_hash = record.pdf_hash  # the download was skipped; the stored PDF stands
     else:
         pdf_hash = store.put(pdf_bytes)
+    transcript_hash = record.transcript_hash if pdf_hash == record.pdf_hash else None
     fetched = record.model_copy(
         update={
             "id": metadata.id,
@@ -135,7 +138,8 @@ def fetch_item(
             "xml_hash": xml_hash,
             "pdf_hash": pdf_hash,
             "pdf_marker": pdf_marker,
-            "source_hash": xml_hash if pdf_hash is None else f"{xml_hash}+{pdf_hash}",
+            "transcript_hash": transcript_hash,
+            "source_hash": source_hash(xml_hash, pdf_hash, transcript_hash),
             "dc_modified": metadata.modified,
             "version_label": metadata.version.label,
         }
@@ -175,6 +179,20 @@ def _classify_response(body: bytes, content_type: str, status: int) -> Outcome:
     if root_tag != LEGISLATION + "Legislation":
         return Outcome.NOT_LEGISLATION
     return Outcome.TEXT if has_text else Outcome.METADATA_ONLY
+
+
+def source_hash(xml_hash: str, pdf_hash: str | None, transcript_hash: str | None) -> str:
+    """Returns what a parse reads: the files it is made from, so that a change to any is a change.
+
+    Args:
+        xml_hash: The hash of the CLML.
+        pdf_hash: The hash of the PDF, for an item whose source is one.
+        transcript_hash: The hash of the transcript of the PDF, if it has one.
+
+    Returns:
+        The hashes that are set, joined by `+`.
+    """
+    return "+".join(h for h in (xml_hash, pdf_hash, transcript_hash) if h)
 
 
 def _fetch_pdf(

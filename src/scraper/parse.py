@@ -8,8 +8,11 @@ this stage. The stage does not touch the network, so a parser change is applied 
 parsing again. `parse_item` never deletes: the model file of an earlier parse is named in
 `ParseResult.superseded`, for the caller to delete once the state refers to the new one.
 
-An item with metadata only has no CLML text; its document is the metadata with an empty body and
-`has_text` false. Its parsed source is `PDF_TEXT`, and its PDF is not read.
+An item with no CLML text has a PDF as its source, and its body is built from that, on the item's
+CLML metadata (`model.pdf`). The body is read from the transcript that the transcribe stage stored
+if there is one, and otherwise from the PDF's text layer, so the parse still needs no network. An
+item whose PDF the site lists but does not serve has the metadata with an empty body and
+`has_text` false; its parsed source is `PDF_TEXT`.
 
 The kind of change is decided from the earlier fingerprint and the earlier and new parsed
 sources: `NEW` if there is no earlier fingerprint, `UPGRADED` if the earlier source was a PDF and
@@ -25,8 +28,11 @@ from pydantic import BaseModel, ConfigDict
 from model.clml import Parser
 from model.fingerprint import Fingerprint, diff, fingerprint
 from model.legislation import Legislation, Source, SourceKind
+from model.pdf.build import legislation_from_text_pdf, legislation_from_transcript
+from model.pdf.select import choose_pdf
 from scraper.http import SITE
 from scraper.report import ChangeKind, ItemChange
+from scraper.source import clml_source, load_transcript, read_metadata
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
 
@@ -34,7 +40,7 @@ from utils.blobs import RawStore
 # whenever a change to the model or the parser can alter the output. A change to the fingerprint
 # scheme needs no change here: `Fingerprint.version` makes `diff` treat an older fingerprint as
 # entirely changed.
-PARSE_VERSION = "3"
+PARSE_VERSION = "4"
 
 _PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_VISION)
 
@@ -70,16 +76,13 @@ def parse_item(store: RawStore, record: ItemRecord) -> ParseResult:
     """
     if record.xml_hash is None or record.source_hash is None:
         raise ValueError("the item has no fetched files")
-    source = Source(
-        kind=SourceKind.CLML,
-        url=f"{SITE}/{record.id.path}/data.xml",
-        retrieved_at=record.fetched_at,
-        content_hash=record.xml_hash,
-    )
-    legislation = Parser(source).parse(store.get(record.xml_hash))
+    if record.pdf_hash is None:
+        legislation = Parser(clml_source(record)).parse(store.get(record.xml_hash))
+    else:
+        legislation = _from_pdf(store, record, record.pdf_hash)
     new = fingerprint(legislation)
     model_hash = store.put(gzip.compress(legislation.model_dump_json().encode(), 6, mtime=0))
-    parsed_source = SourceKind.CLML if legislation.has_text else SourceKind.PDF_TEXT
+    parsed_source = legislation.source.kind if legislation.has_text else SourceKind.PDF_TEXT
     updated = record.model_copy(
         update={
             "parsed_hash": record.source_hash,
@@ -94,6 +97,23 @@ def parse_item(store: RawStore, record: ItemRecord) -> ParseResult:
         change=_classify(record, new, parsed_source),
         superseded=record.model_hash if record.model_hash != model_hash else None,
     )
+
+
+def _from_pdf(store: RawStore, record: ItemRecord, pdf_hash: str) -> Legislation:
+    """Builds a document from an item's metadata and its PDF, or the PDF's transcript."""
+    metadata = read_metadata(store, record)
+    document = choose_pdf(metadata)
+    source = Source(
+        kind=SourceKind.PDF_TEXT,
+        url=document.uri if document else f"{SITE}/{record.id.path}/data.pdf",
+        retrieved_at=record.fetched_at,
+        content_hash=pdf_hash,
+    )
+    if record.transcript_hash is not None:
+        transcript = load_transcript(store, record.transcript_hash)
+        source = source.model_copy(update={"transcriber": transcript.transcriber})
+        return legislation_from_transcript(transcript.pages, metadata, source=source)
+    return legislation_from_text_pdf(store.get(pdf_hash), metadata, source=source)
 
 
 def load_model(store: RawStore, record: ItemRecord) -> Legislation:

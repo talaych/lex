@@ -123,4 +123,15 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE indexed ADD COLUMN model_hash text;
     """,
+    """
+    ALTER TABLE item
+        ADD COLUMN transcript_hash text,
+        ADD COLUMN transcribed_hash text,
+        ADD COLUMN transcribed_with text;
+    ALTER TABLE run
+        ADD COLUMN transcribed integer,
+        ADD COLUMN transcribed_pages integer;
+    CREATE INDEX item_transcribe_pending ON item (failures, fetched_at, path)
+        WHERE pdf_hash IS NOT NULL;
+    """,
 )

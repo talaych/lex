@@ -1,7 +1,7 @@
 """`Scraper`, which runs the stages.
 
-Discovery finds the items and marks those that need fetching in the state. The fetch, parse and
-index stages each claim the items whose work is pending (`State.claim_*`) in batches, and hand
+Discovery finds the items and marks those that need fetching in the state. The fetch, transcribe,
+parse and index stages each claim the items whose work is pending (`State.claim_*`) in batches, and hand
 them to a pool of `Settings.workers` threads. Fetching is limited by the HTTP client's rate, so
 threads serve to keep requests in flight; parsing shares the interpreter's lock, so it gains only
 where it overlaps with waiting.
@@ -37,6 +37,8 @@ from scraper.http import Fetcher
 from scraper.parse import PARSE_VERSION, load_model, parse_item
 from scraper.report import ChangeKind, ItemChange, RunReport
 from scraper.store.state import IndexedRecord, ItemRecord, State
+from scraper.transcribe import transcribe_item
+from scraper.vision import VisionTranscriber
 from utils.blobs import RawStore
 
 log = logging.getLogger(__name__)
@@ -65,6 +67,8 @@ class _RunContext:
         self._indexed = 0
         self._records_embedded = 0
         self._tokens_embedded = 0
+        self._transcribed = 0
+        self._transcribed_pages = 0
 
     def record(self, change: ItemChange) -> None:
         """Counts a change and stores it, unless the item was unchanged."""
@@ -84,6 +88,12 @@ class _RunContext:
             self._records_embedded += records
             self._tokens_embedded += tokens
 
+    def record_transcribed(self, *, items: int, pages: int) -> None:
+        """Counts items that the transcribe stage has sent to the vision model, or planned to."""
+        with self._lock:
+            self._transcribed += items
+            self._transcribed_pages += pages
+
     def report(self) -> RunReport:
         """Returns what the run has done so far."""
         with self._lock:
@@ -96,12 +106,14 @@ class _RunContext:
                 indexed=self._indexed,
                 records_embedded=self._records_embedded,
                 tokens_embedded=self._tokens_embedded,
+                transcribed=self._transcribed,
+                transcribed_pages=self._transcribed_pages,
                 unknown_types=self.unknown_types,
             )
 
 
 class Scraper:
-    """Runs the discover, fetch, parse and index stages.
+    """Runs the discover, fetch, transcribe, parse and index stages.
 
     Each stage method does the pending work of that stage for the items in scope and returns a
     report of what it did. Every method is safe to repeat and safe to interrupt: what it did so
@@ -115,6 +127,8 @@ class Scraper:
         fetcher: The HTTP client.
         index: The index that the index stage writes to. Without one the stage cannot run, and
             `run` leaves it out.
+        vision: The model that the transcribe stage has read PDFs with. Without one, an item whose
+            PDF is to be read by a model fails in that stage and stays pending.
     """
 
     def __init__(
@@ -124,12 +138,14 @@ class Scraper:
         raw: RawStore,
         fetcher: Fetcher,
         index: Index | None = None,
+        vision: VisionTranscriber | None = None,
     ) -> None:
         self._settings = settings
         self._state = state
         self._raw = raw
         self._fetcher = fetcher
         self._index = index
+        self._vision = vision
         self._active: _RunContext | None = None  # the run in progress, which a stage joins
 
     def discover(self, scope: Scope, mode: Mode) -> RunReport:
@@ -185,7 +201,8 @@ class Scraper:
             limit: The most items to fetch, or None for all that are pending.
             refresh_pdf: Whether to download PDFs even if their markers are unchanged.
             parse: Whether to parse each item as soon as it is fetched, in the same thread, if
-                what it holds has not been parsed.
+                what it holds has not been parsed. An item with a PDF is parsed only if the
+                transcribe stage has already decided how the PDF is read.
 
         Returns:
             The report. Items that failed stay marked and are tried again next time.
@@ -196,9 +213,13 @@ class Scraper:
                 fetched = self._fetch_one(run, record, refresh_pdf=refresh_pdf)
                 if fetched is None:
                     return False
-                if parse and (
-                    fetched.source_hash != fetched.parsed_hash
-                    or fetched.parsed_with != PARSE_VERSION
+                if (
+                    parse
+                    and (fetched.pdf_hash is None or fetched.transcribed_hash == fetched.pdf_hash)
+                    and (
+                        fetched.source_hash != fetched.parsed_hash
+                        or fetched.parsed_with != PARSE_VERSION
+                    )
                 ):
                     self._parse_one(run, fetched)
                 return True
@@ -208,6 +229,45 @@ class Scraper:
                 run,
                 lambda n: self._state.claim_fetch(scope, n),
                 fetch_and_parse,
+                limit,
+            )
+        return run.report()
+
+    def transcribe(
+        self, scope: Scope, *, limit: int | None = None, dry_run: bool = False
+    ) -> RunReport:
+        """Decides how each item's PDF is read, and has a vision model transcribe those it reads.
+
+        An item is pending if its PDF, or the policy (`Settings.pdf_policy`), is not what the stage
+        last decided on. A failed transcription leaves the item pending; the pages that were done
+        are kept by the model's page cache, so the next attempt pays only for the rest.
+
+        Args:
+            scope: Only items in scope.
+            limit: The most items to decide on, or None for all that are pending.
+            dry_run: Whether to decide and count only. The model is not called and nothing is
+                recorded; the report counts the items that would be transcribed and their pages.
+
+        Returns:
+            The report.
+        """
+        policy = self._settings.pdf_policy
+        with self._run(None, scope) as run:
+
+            def work(record: ItemRecord) -> bool:
+                result = transcribe_item(self._raw, record, policy, self._vision, dry_run=dry_run)
+                if result.pages:
+                    run.record_transcribed(items=0 if dry_run else 1, pages=result.pages)
+                if dry_run:
+                    return False  # stays claimed until the pass ends
+                self._state.record_transcribe(result.record)
+                return True
+
+            self._drain(
+                "transcribe",
+                run,
+                lambda n: self._state.claim_transcribe(scope, policy.value, n),
+                work,
                 limit,
             )
         return run.report()
@@ -316,11 +376,12 @@ class Scraper:
         return run.report()
 
     def run(self, scope: Scope, mode: Mode, *, limit: int | None = None) -> RunReport:
-        """Runs discovery, then takes each item through fetch and parse in turn.
+        """Runs discovery, then takes each item through fetch, transcribe and parse in turn.
 
-        Each worker fetches an item and parses it at once, so there is no wait between the stages.
-        Items that were fetched earlier and are waiting for a parse are then parsed. If the
-        scraper has an index, the items that are pending there are then indexed.
+        Each worker fetches an item and parses it at once, so there is no wait between the stages,
+        except for an item with a PDF, which waits for the transcribe stage. Then the PDFs are
+        read or transcribed, and the items that are waiting for a parse are parsed. If the scraper
+        has an index, the items that are pending there are then indexed.
 
         Args:
             scope: The items to cover.
@@ -333,6 +394,7 @@ class Scraper:
         with self._run(mode, scope) as run:
             self.discover(scope, mode)
             self.fetch(scope, limit=limit, parse=True)
+            self.transcribe(scope)
             self.parse(scope)
             if self._index is not None:
                 self.index(scope)
@@ -441,6 +503,7 @@ class Scraper:
         for before, after in (
             (record.xml_hash, fetched.xml_hash),
             (record.pdf_hash, fetched.pdf_hash),
+            (record.transcript_hash, fetched.transcript_hash),
         ):
             if before is not None and before != after:
                 self._raw.delete(before)

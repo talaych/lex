@@ -10,6 +10,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from model.identity import LegislationId
+from model.pdf.route import PdfPolicy
 from model.registry import REGISTRY, Category
 
 
@@ -136,6 +137,10 @@ class Settings(BaseModel):
     qdrant_api_key: str | None = None
     index_name: str = "lex_provisions"
     embedding_cache: str | None = None  # a directory that keeps embedded vectors by text hash
+    # How readily a vision model reads a PDF in place of its text layer. The model's endpoint and
+    # key are `AZURE_OPENAI_PDF_ENDPOINT` and `AZURE_OPENAI_PDF_API_KEY` (or, for the same key as
+    # the embeddings, `AZURE_OPENAI_API_KEY`); see `scraper.vision.VisionSettings`.
+    pdf_policy: PdfPolicy = PdfPolicy.LIBERAL
 
     @classmethod
     def from_env(cls) -> Settings:

@@ -2,13 +2,16 @@
 
     python -m scraper migrate                 create or update the state database
     python -m scraper snapshot                refresh the snapshot of the site's types
-    python -m scraper discover|fetch|parse|index|run [options]
+    python -m scraper discover|fetch|transcribe|parse|index|run [options]
     python -m scraper publish [--no-dense] [--force]    point the index alias at the collection
 
 The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
 `--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
-(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. `index` takes `--no-dense`
-(sparse vectors only) and `--dry-run` (count the records and tokens that would be embedded);
+(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. `transcribe` decides how each
+PDF is read (`LEX_PDF_POLICY`, `strict` or `liberal`) and has a vision model transcribe the ones
+that it reads, which needs `AZURE_OPENAI_PDF_ENDPOINT` and a key (`AZURE_OPENAI_PDF_API_KEY`, or
+else `AZURE_OPENAI_API_KEY`); its `--dry-run` counts the items and pages that would be sent. `index` takes `--no-dense` (sparse vectors only) and `--dry-run`
+(count the records and tokens that would be embedded);
 `run` includes the index stage with `--index`, which also takes `--no-dense`. Settings come from
 the environment (`Settings.from_env`), and dense vectors need `AZURE_OPENAI_ENDPOINT` and
 `AZURE_OPENAI_API_KEY`. Each of these commands prints the counts of its report.
@@ -23,6 +26,7 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
+from contextlib import ExitStack
 from pathlib import Path
 
 from index.embed import OpenAIEmbedder
@@ -34,9 +38,11 @@ from scraper.http import Fetcher
 from scraper.report import ChangeKind, RunReport
 from scraper.scraper import Scraper
 from scraper.store.state import State
+from scraper.vision import StorePageCache, VisionSettings, VisionTranscriber
 from utils.blobs import open_raw_store
 
-_SCOPED_COMMANDS = ("discover", "fetch", "parse", "index", "run")  # the commands that take a scope
+# The commands that take a scope.
+_SCOPED_COMMANDS = ("discover", "fetch", "transcribe", "parse", "index", "run")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -98,6 +104,23 @@ def _open_index(settings: Settings, *, dense: bool) -> Index:
     )
 
 
+def _open_vision(settings: Settings) -> VisionTranscriber | None:
+    """Connects to the vision model, keeping finished pages in the raw store under `pages`.
+
+    Returns:
+        The transcriber, or None if the model's endpoint or key is not in the environment, in
+        which case a PDF that needs the model fails in the transcribe stage and stays pending.
+    """
+    try:
+        vision = VisionSettings.from_env()
+    except ValueError as error:
+        logging.getLogger(__name__).info("no vision model (%s)", error)
+        return None
+    return VisionTranscriber(
+        vision, cache=StorePageCache(open_raw_store(settings.raw_store, "pages"))
+    )
+
+
 def _publish(settings: Settings, args: argparse.Namespace) -> int:
     """Points the alias at the collection of the current spec, if nothing is pending in it.
 
@@ -136,13 +159,23 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
     """
     with_index = args.command == "index" or (args.command == "run" and args.index)
     index = _open_index(settings, dense=not args.no_dense) if with_index else None
-    with State(settings.database_dsn) as state, Fetcher(settings) as fetcher:
-        scraper = Scraper(settings, state, open_raw_store(settings.raw_store), fetcher, index)
+    with ExitStack() as stack:
+        state = stack.enter_context(State(settings.database_dsn))
+        fetcher = stack.enter_context(Fetcher(settings))
+        vision = None
+        if args.command in ("transcribe", "run"):
+            if vision := _open_vision(settings):
+                stack.enter_context(vision)
+        scraper = Scraper(
+            settings, state, open_raw_store(settings.raw_store), fetcher, index, vision
+        )
         match args.command:
             case "discover":
                 return scraper.discover(scope, args.mode)
             case "fetch":
                 return scraper.fetch(scope, limit=args.limit, refresh_pdf=args.refresh_pdf)
+            case "transcribe":
+                return scraper.transcribe(scope, limit=args.limit, dry_run=args.dry_run)
             case "parse":
                 return scraper.parse(scope, limit=args.limit)
             case "index":
@@ -181,7 +214,7 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--refresh-pdf", action="store_true")
         if name in ("index", "run"):
             command.add_argument("--no-dense", action="store_true", help="sparse vectors only")
-        if name == "index":
+        if name in ("transcribe", "index"):
             command.add_argument("--dry-run", action="store_true", help="count, and write nothing")
         if name == "run":
             command.add_argument("--index", action="store_true", help="include the index stage")

@@ -15,6 +15,7 @@ ways to read the PDF, and both end in the same rules for structure:
     furniture.py   page numbers and running headers, told by their repetition
     labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
     structure.py   provisions inferred from chunks
+    ids.py         the CLML ids and URIs of the provisions, made from their numbers
     route.py       which of the two readings to use, by `PdfPolicy`
     build.py       assembles a `Legislation` from metadata plus provisions
     select.py      chooses which of an item's PDFs to use
@@ -23,7 +24,7 @@ The result is a limited copy. Provisions carry text, numbers, headings and the p
 on, but not extent, dates, status or annotations. `source.kind` records how the body was read, so
 consumers can tell, and `SourceKind.supersedes` says which of two bodies of one item is kept.
 
-Deciding which policy applies, fetching the PDF, calling a vision model, storing the PDF and the
-transcript, and replacing a fallback when CLML text later appears are the scraper's concern.
+Fetching the PDF, calling a vision model, storing the PDF and the transcript, and replacing a
+fallback when CLML text later appears are the scraper's concern (`scraper.transcribe`).
 Everything here works on bytes and models.
 """

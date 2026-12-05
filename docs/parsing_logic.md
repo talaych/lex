@@ -3170,7 +3170,7 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 - **The rule**: CLML ranks above a vision transcription, which ranks above a text layer. A body replaces one of equal or lower rank, and never a higher one.
 - **Basis**: C.
 - **Rating**: Sound.
-- **Status**: **Part open.** The rule is kept. The scraper does not use it yet.
+- **Status**: **Closed.** The transcribe stage keeps a transcript that a later policy would not have made (`scraper.transcribe`).
 
 #### F-04 Lines from characters
 
@@ -3258,7 +3258,7 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 
 #### F-11 The transcription call
 
-- **Where**: `scraper.transcribe:VisionTranscriber`, `scraper.transcribe:VisionSettings`, `scraper.transcribe:PageCache`.
+- **Where**: `scraper.vision:VisionTranscriber`, `scraper.vision:VisionSettings`, `scraper.vision:PageCache`.
 - **Purpose**: Get the transcript (F-10) of each page of a PDF from a vision model, for a document of any length.
 - **The rule**: Each page is rendered in greyscale at 200 dpi (the long side at most 2400 px) and sent with the prompt as one request to the `gpt-6-luna` deployment on Foundry, through the Responses API, at `low` reasoning effort. At most 8 requests are in flight, counted across every document on one transcriber, and a document has at most 16 pages rendered and waiting. There is no limit to the number of pages. A request is tried up to 5 times if the status is 408, 409, 429 or 5xx, or the connection fails, after 2 s doubling or the `Retry-After`, at most 60 s. Any other status, a response cut short at 16,000 tokens, or a page out of attempts fails the document, and the pages in flight stop at their next attempt. If a `PageCache` is given, a page is looked up by the hash of its image, the model, the effort and the prompt, and every page that comes back is kept, so that a second attempt asks only for the pages that are missing; a cache that fails is a miss. `Source.transcriber` is the deployment, effort and a hash of the prompt, so that a change to any of them is a different source.
 - **Basis**: C, for the choices; D for the effort, which was measured.
@@ -3267,11 +3267,11 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
   2. A page read alone loses nothing that matters (see F-12).
 - **Evidence**: The figures are for `gpt-6-luna`; I first measured `gpt-5.6-luna` by mistake, with the same result. `nisi/1987/2203`, 56 pages, at effort `none`, `low`, `medium` and `high`: 27k, 45k, 72k and 101k tokens out, and 32, 57, 80 and 123 s with 7 transcriptions running at once; the same 82 of 91 P1 numbers in CLML at each (the other nine are sections that amendments inserted after the PDF was printed), and titles equal to CLML's 63 of 69 at each. The other documents, `none`, `low`, `high`: `ukpga/1963/46` 3, 4, 4 of 5; `ukpga/1998/42` 21, 22, 22 of 22; `ukla/1996/5` 4 of 4 at `none` and `low`. The word lists of `low` and `high` differ in 129 of 21,098 words (0.6%), those of `none` and `high` in 626 (3%). `none` loses a title in two documents and is noisier, so `low` is the default. `ukpga/1996/56` (Education Act, 574 pages) at `low`: the first run was stopped at 462 pages, and the rerun asked for 112 and took 462 from the cache, in 228 s including rendering them, with no retry in either run; 1207 of the 1236 P1 found are numbers in CLML, which has 1449; titles equal 188 of 221. Rate: 56 requests in flight at once (7 processes) were not refused.
 - **Rating**: Conditional (premise 1).
-- **Status**: **Open.** Cost over the whole corpus is not estimated. The only cache is a directory, `DirectoryPageCache`; one in blob storage is for the scraper.
+- **Status**: **Open.** Cost over the whole corpus is not estimated; `transcribe --dry-run` counts the pages. The page cache is a namespace (`pages`) of the raw store, a directory or a blob container (`StorePageCache`); its files are not deleted once a document's transcript is stored, so a blob lifecycle rule should expire them.
 
 #### F-12 Pages read one at a time
 
-- **Where**: `transcript:chunks_from_transcript`, `transcribe:VisionTranscriber._transcribe_page`.
+- **Where**: `transcript:chunks_from_transcript`, `vision:VisionTranscriber._transcribe_page`.
 - **Purpose**: Say where a model that sees one page cannot use what is on the next or the one before, and what is done about it.
 - **The rule**: Each page is transcribed alone, which lets pages run in parallel, keeps a request small and a failure local. What crosses a page is done afterwards, by the rules: a page whose first block is text that starts in lower case continues the last text block before it unless that ends in `.`, `;` or `:`, with footnotes at the foot of the page before left where they are; a running header is dropped by comparison with the pages near it (F-05); a heading or margin note at the foot of a page waits in the reader for the section that follows.
 - **Basis**: D.
@@ -3279,3 +3279,14 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 - **Evidence**: Over 659 page boundaries in 4 documents (three transcribed by `gpt-6-luna`, the 574-page Act by `gpt-5.6-luna`, the first model I used by mistake): 45 joins; no word split with a hyphen at a page end; 3 continuations missed because a footnote came last on the page, which is fixed; none other found (a long block that ends with no `.`, `;`, `:`, `or`, `and` or `,`, then a next block that is not a label or lower case: none in 659). The cases where the page before would matter: (1) a sentence that goes on in capitals, which the rule cannot see and the count above did not find; (2) a table or a footnote that goes on to the next page, which becomes a new block (a table is opaque and its rows are kept; a footnote's rest is read as text); (3) a number lost by recognition, which a model could guess from the sections before it, and the reader's tolerance of a skip of up to 4 covers; (4) a running header, which the model cannot know repeats, and the repeat test finds. A model given the page before would cost a second image for each page, or make the pages wait for one another, and its transcript would depend on its neighbour's.
 - **Rating**: Conditional (premise).
 - **Status**: **Open.** If a sentence is found to continue in capitals, the cheap fix is to ask the model to end a block that is cut off with `[Continues]` and to begin one that continues with `[Continued]`, which it can see from its own page; nothing more is needed until then.
+
+#### F-13 Ids and URIs
+
+- **Where**: `ids:provision_id`, `ids:provision_word`, `structure:_Node.freeze`.
+- **Purpose**: Give each numbered provision, part, chapter and schedule of a PDF the id that CLML would give it, so that fingerprint keys do not shift when a number is lost or added, and the API can find a provision by URI.
+- **The rule**: A level-1 provision is `<word>-<n>`: `section` for primary legislation, `article` for EU-derived, and for secondary legislation `regulation`, `rule` or `article` as the title says `Regulations`, `Rules` or `Order` (`regulation` if it says none). `Article N` is always `article-N`. A level-1 provision in a schedule is `<schedule or part>-paragraph-<n>`. A deeper one is `<parent>-<n>` (`section-12-2-a`). A part is `part-<n>`, in a schedule `<schedule>-part-<n>`, a chapter `<part>-chapter-<n>`, and a schedule `schedule-<n>` (`schedule` if it is the only one). Roman numerals in a part, chapter or schedule are converted. `model.identity.provision_uri` gives the URI. A provision with no number has no id, and nor has anything below it.
+- **Basis**: D for the word, which is a guess; C for the rest.
+- **Premises**: The printed number is the number that legislation.gov.uk uses (Unverified; a recognition error that survives the numbering check gives a wrong id).
+- **Evidence**: In the transcripts of a 56-page Order and a 28-page Act (`ukpga/1998/42`), every provision with a number has an id except the `SCHEDULES` heading that precedes the schedules, and no id repeats. In the transcript of a 574-page Act, seven part and chapter ids repeat, because a contents page that was transcribed in spite of the prompt (F-09) left stray parts; the repeats get a suffix in the fingerprint key.
+- **Rating**: Conditional (premise).
+- **Status**: **Open.** The word for secondary legislation is a guess from the title: a rule in an Order, or a paragraph in a scheme, is `article`/`regulation` here.

@@ -80,12 +80,20 @@ class ItemRecord(BaseModel):
     xml_hash: str | None = None  # the CLML, or the metadata-only document of a PDF-only item
     pdf_hash: str | None = None
     # What a parse reads: the `xml_hash`, followed by `+` and the `pdf_hash` for an item whose
-    # source is a PDF.
+    # source is a PDF, and by `+` and the `transcript_hash` if there is one.
     source_hash: str | None = None
     # The date and size that the metadata gave for the PDF, which say whether it changed.
     pdf_marker: str | None = None
+    # A vision model's transcript of the PDF, as gzipped JSON in the raw store. It is kept for as
+    # long as the PDF is, and is part of what a parse reads.
+    transcript_hash: str | None = None
     dc_modified: dt.date | None = None  # the document's `dc:modified`
     version_label: str | None = None
+
+    # Transcription: the `pdf_hash` that the stage has decided how to read, and the `PdfPolicy` that
+    # it decided under. A PDF is read from its text layer unless it has a transcript.
+    transcribed_hash: str | None = None
+    transcribed_with: str | None = None
 
     # Parse.
     parsed_hash: str | None = None  # the `source_hash` that was parsed
@@ -314,7 +322,8 @@ class State:
         """Claims fetched items whose parse is pending.
 
         An item is pending if its `source_hash` is not the one that was parsed, or it was parsed
-        with another version. The items are leased until `release`, or until the lease runs out.
+        with another version. An item with a PDF waits until the transcribe stage has decided how
+        the PDF is read. The items are leased until `release`, or until the lease runs out.
 
         Args:
             scope: Only items in scope.
@@ -325,9 +334,33 @@ class State:
             The claimed records, those that have failed least first and then the oldest fetched.
         """
         return self._claim(
-            "source_hash IS NOT NULL AND (parsed_hash IS DISTINCT FROM source_hash"
-            " OR parsed_with IS DISTINCT FROM %s)",
+            "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
+            " AND (parsed_hash IS DISTINCT FROM source_hash OR parsed_with IS DISTINCT FROM %s)",
             [parse_version],
+            "fetched_at",
+            scope,
+            limit,
+        )
+
+    def claim_transcribe(self, scope: Scope, policy: str, limit: int) -> list[ItemRecord]:
+        """Claims fetched items with a PDF that the transcribe stage has not yet seen as it is now.
+
+        An item is pending if its PDF is not the one that the stage last decided on, or that was
+        decided under another policy. The items are leased until `release`, or until the lease
+        runs out.
+
+        Args:
+            scope: Only items in scope.
+            policy: The current `PdfPolicy`, by value.
+            limit: The most items to claim.
+
+        Returns:
+            The claimed records, those that have failed least first and then the oldest fetched.
+        """
+        return self._claim(
+            "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
+            " OR transcribed_with IS DISTINCT FROM %s)",
+            [policy],
             "fetched_at",
             scope,
             limit,
@@ -404,7 +437,7 @@ class State:
 
         The item is created if it is not known, which is the case when the fetch followed a
         redirect to an id that discovery had not seen. The record's fetch fields (`stale`,
-        `fetched_at`, the hashes, `pdf_marker`, `dc_modified`, `version_label`, `failures` and
+        `fetched_at`, the hashes, `transcript_hash`, `pdf_marker`, `dc_modified`, `version_label`, `failures` and
         `last_error`) are stored as they are, so the caller says whether the fetch succeeded or
         the item is gone; the other fields of a known item are left alone. Each alias is recorded
         as pointing at the item, and any item that was held under the alias's own id is removed,
@@ -434,6 +467,7 @@ class State:
             conn.execute(
                 "UPDATE item SET stale = %(stale)s, fetched_at = %(fetched_at)s,"
                 " xml_hash = %(xml_hash)s, pdf_hash = %(pdf_hash)s,"
+                " transcript_hash = %(transcript_hash)s,"
                 " source_hash = %(source_hash)s, pdf_marker = %(pdf_marker)s,"
                 " dc_modified = %(dc_modified)s, version_label = %(version_label)s,"
                 " failures = %(failures)s, last_error = %(last_error)s"
@@ -449,6 +483,36 @@ class State:
                     " ON CONFLICT (alias) DO UPDATE SET canonical = EXCLUDED.canonical",
                     (record.id.path, others),
                 )
+
+    def record_transcribe(self, record: ItemRecord) -> None:
+        """Stores the result of the transcribe stage, and clears the item's failure count.
+
+        Args:
+            record: The record with its transcription fields set: `transcript_hash`,
+                `transcribed_hash`, `transcribed_with` and the `source_hash` that follows from
+                them.
+
+        Raises:
+            KeyError: If the item is not known.
+        """
+        with self._pool.connection() as conn:
+            cur = conn.execute(
+                "UPDATE item SET transcript_hash = %(transcript_hash)s,"
+                " transcribed_hash = %(transcribed_hash)s,"
+                " transcribed_with = %(transcribed_with)s, source_hash = %(source_hash)s,"
+                " failures = 0, last_error = NULL WHERE path = %(path)s",
+                record.model_dump(
+                    include={
+                        "transcript_hash",
+                        "transcribed_hash",
+                        "transcribed_with",
+                        "source_hash",
+                    }
+                )
+                | {"path": record.id.path},
+            )
+        if cur.rowcount == 0:
+            raise KeyError(record.id.path)
 
     def record_parse(self, record: ItemRecord) -> None:
         """Stores the result of a parse, and clears the item's failure count.
@@ -638,7 +702,8 @@ class State:
             conn.execute(
                 "UPDATE run SET finished_at = now(), counts = %s::jsonb,"
                 " provisions_to_embed = %s, parsed_from_pdf = %s, unknown_types = %s,"
-                " indexed = %s, records_embedded = %s, tokens_embedded = %s WHERE id = %s",
+                " indexed = %s, records_embedded = %s, tokens_embedded = %s,"
+                " transcribed = %s, transcribed_pages = %s WHERE id = %s",
                 (
                     json.dumps(counts),
                     report.provisions_to_embed,
@@ -647,6 +712,8 @@ class State:
                     report.indexed,
                     report.records_embedded,
                     report.tokens_embedded,
+                    report.transcribed,
+                    report.transcribed_pages,
                     report.run_id,
                 ),
             )
