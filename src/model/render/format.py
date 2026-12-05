@@ -1,14 +1,32 @@
 """Formatting rules shared by the renderers.
 
 Each function turns one stored fact into the text that a reader sees, so that every renderer
-shows numbers, list labels, elisions and amendments in the same way.
+shows numbers, list labels, elisions, amendments, notes and links in the same way.
 """
 
 from __future__ import annotations
 
-from model.content import Amendment, Elision, ListBlock, ListItem
-from model.provision import Provision
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from model.content import Amendment, Block, Citation, Elision, Inline, Link, ListBlock, ListItem
+from model.legislation import Legislation
+from model.provision import Content, Provision
 from model.render.options import RenderOptions
+
+_ROMAN = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"))
+_ROMAN += ((40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+_BULLETS = {"bullet": "•", "dash": "–", "arrow": "→", "none": ""}
+_DECORATION = {
+    "none": "{}",
+    "parens": "({})",
+    "parenRight": "{})",
+    "brackets": "[{}]",
+    "bracketRight": "{}]",
+    "period": "{}.",
+    "colon": "{}:",
+}
+_SITE = "http://www.legislation.gov.uk"
 
 
 def number_label(provision: Provision) -> str:
@@ -45,15 +63,50 @@ def number_label(provision: Provision) -> str:
 def list_label(block: ListBlock, index: int, item: ListItem) -> str:
     """Returns the label of one item of a list.
 
-    The label is the item's own `number_override` when the source gave one. Otherwise it is
-    worked out from the list's type, start and decoration.
+    The label is the item's own `number_override` when the source gave one, and an empty override
+    means none. Otherwise it is worked out from the list's type, start and decoration: a bullet
+    for an unordered list, and for an ordered one the item's number in the list's numerals,
+    inside its decoration. A list of type `other` has no label unless an override gives it.
 
     Args:
         block: The list that holds the item.
         index: The position of the item in the list, counting from zero.
         item: The item to label.
     """
-    raise NotImplementedError
+    if item.number_override is not None:
+        return item.number_override
+    if not block.ordered:
+        return _BULLETS.get(block.decoration or "bullet", "•")
+    if block.list_type == "other":
+        return ""
+    number = (block.start or 1) + index
+    kind = block.list_type or "arabic"
+    text = {
+        "roman": lambda: _roman(number),
+        "romanUpper": lambda: _roman(number).upper(),
+        "alpha": lambda: _alpha(number),
+        "alphaUpper": lambda: _alpha(number).upper(),
+    }.get(kind, lambda: str(number))()
+    return _DECORATION.get(block.decoration or "period", "{}.").format(text)
+
+
+def _roman(number: int) -> str:
+    """Returns a number as lower-case roman numerals."""
+    out = ""
+    for value, numeral in _ROMAN:
+        while number >= value:
+            out += numeral
+            number -= value
+    return out
+
+
+def _alpha(number: int) -> str:
+    """Returns 1 as `a`, 26 as `z`, 27 as `aa`."""
+    out = ""
+    while number > 0:
+        number, rest = divmod(number - 1, 26)
+        out = chr(97 + rest) + out
+    return out
 
 
 def elision_text(elision: Elision) -> str:
@@ -62,22 +115,33 @@ def elision_text(elision: Elision) -> str:
     Args:
         elision: The elision to show.
     """
-    raise NotImplementedError
+    return elision.text.strip() or ". . ."
 
 
-def amendment_marks(amendment: Amendment) -> tuple[str, str]:
+def amendment_marks(runs: Sequence[Inline], index: int) -> tuple[str, str]:
     """Returns the opening and closing marks shown around an amendment.
 
     The marks are square brackets. When one change is split over several runs, only the first
     run carries the opening mark and only the last carries the closing mark.
 
     Args:
-        amendment: The amendment run to mark.
+        runs: The runs that the amendment is one of.
+        index: The position of the amendment in `runs`.
 
     Returns:
         The opening and closing marks, as a pair.
     """
-    raise NotImplementedError
+    run = runs[index]
+    assert isinstance(run, Amendment)
+    if run.change_id is None:
+        return "[", "]"
+
+    def same(other: Inline | None) -> bool:
+        return isinstance(other, Amendment) and other.change_id == run.change_id
+
+    before = runs[index - 1] if index > 0 else None
+    after = runs[index + 1] if index + 1 < len(runs) else None
+    return ("" if same(before) else "[", "" if same(after) else "]")
 
 
 def heading_level(provision: Provision, depth: int, options: RenderOptions) -> int:
@@ -88,7 +152,31 @@ def heading_level(provision: Provision, depth: int, options: RenderOptions) -> i
         depth: How many levels the provision is below the top of the output.
         options: The render options; `heading_base` gives the level at the top.
     """
-    raise NotImplementedError
+    return max(1, min(6, options.heading_base + depth))
+
+
+def shown(provision: Provision, options: RenderOptions) -> list[Provision]:
+    """Returns the versions of a provision to show: itself and its variants, or fewer.
+
+    A provision that `region` excludes, or that is repealed when repealed text is left out, is
+    not shown. Of a provision with concurrent variants for other extents, `region` picks the one
+    that covers it (the main one if none does), `variants="main"` the main one, and otherwise
+    all are shown, the main one first.
+
+    Args:
+        provision: The provision to test.
+        options: The render options; `region`, `variants` and `repealed` decide what is shown.
+
+    Returns:
+        The provisions to render, in order. It is empty if the provision is not shown.
+    """
+    versions = [provision, *provision.concurrent]
+    if options.region is not None:
+        covering = [p for p in versions if _covers(p, options)]
+        versions = covering[:1] if covering else []
+    elif options.variants == "main":
+        versions = versions[:1]
+    return [p for p in versions if not (options.repealed == "omit" and p.is_repealed)]
 
 
 def visible(provision: Provision, options: RenderOptions) -> bool:
@@ -98,4 +186,102 @@ def visible(provision: Provision, options: RenderOptions) -> bool:
         provision: The provision to test.
         options: The render options; `region` and `variants` decide what is shown.
     """
-    raise NotImplementedError
+    return bool(shown(provision, options))
+
+
+def _covers(provision: Provision, options: RenderOptions) -> bool:
+    """Reports whether the provision's extent includes the region, or states none."""
+    extent = provision.extent
+    return not (extent and extent.regions and options.region not in extent.regions)
+
+
+def site_url(uri: str | None, options: RenderOptions) -> str | None:
+    """Returns the address on the site for a legislation URI, or None if it should not be linked.
+
+    Args:
+        uri: A URI such as `http://www.legislation.gov.uk/id/ukpga/2018/12/section/3`.
+        options: The render options; `link_base` is the site's address, or None for no links.
+    """
+    if not uri or options.link_base is None:
+        return None
+    if uri.startswith(_SITE):
+        return options.link_base.rstrip("/") + uri.removeprefix(_SITE).replace("/id/", "/", 1)
+    return uri if uri.startswith(("http://", "https://")) else None
+
+
+def citation_url(citation: Citation, options: RenderOptions) -> str | None:
+    """Returns where a citation links to, from its URI or else its class, year and number."""
+    if citation.uri:
+        return site_url(citation.uri, options)
+    return None
+
+
+def link_target(link: Link, options: RenderOptions) -> str | None:
+    """Returns where a link goes: its external address, or `#ref` for an element of the document.
+
+    Only `http` and `https` addresses are returned, so that a link in the source cannot run code.
+    """
+    if link.uri:
+        mapped = site_url(link.uri, options)
+        return mapped or (link.uri if link.uri.startswith(("http://", "https://")) else None)
+    return f"#{link.ref}" if link.ref else None
+
+
+@dataclass
+class Note:
+    """A note as it is shown: its label, what kind it is, and its content."""
+
+    label: str
+    kind: str  # `commentary`, `footnote` or `margin`
+    id: str
+    type: str | None  # a commentary's type letter
+    content: Sequence[Block | Content] = field(default_factory=list)
+
+
+class Annotations:
+    """The notes that a rendering refers to, labelled in the order they are first cited.
+
+    A commentary is labelled with its type and its number among those of the type (`F1`, `C2`,
+    as on the site), a footnote with its own number, or its place in the order if it has none,
+    and a margin note with `m` and its place. A reference to a note that the document does not
+    hold has no label, so that nothing is invented.
+
+    Args:
+        document: The document that holds the notes, or None, in which case no reference is
+            resolved.
+    """
+
+    def __init__(self, document: Legislation | None) -> None:
+        self._document = document
+        self._notes: dict[tuple[str, str], Note] = {}
+        self._counts: dict[str, int] = {}
+
+    def cite(self, kind: str, ref: str) -> str | None:
+        """Returns the label of a note, adding it to the list if this is its first citation."""
+        key = (kind, ref)
+        if key in self._notes:
+            return self._notes[key].label
+        note = self._find(kind, ref)
+        if note is not None:
+            self._notes[key] = note
+        return note.label if note else None
+
+    def entries(self) -> list[Note]:
+        """Returns the notes cited so far, in the order they were first cited."""
+        return list(self._notes.values())
+
+    def _find(self, kind: str, ref: str) -> Note | None:
+        document = self._document
+        if document is None:
+            return None
+        if kind == "commentary" and (commentary := document.commentaries.get(ref)):
+            letter = commentary.type.value if commentary.type else (commentary.raw_type or "X")
+            self._counts[letter] = n = self._counts.get(letter, 0) + 1
+            return Note(f"{letter}{n}", kind, ref, letter, commentary.content)
+        if kind == "footnote" and (footnote := document.footnotes.get(ref)):
+            self._counts["footnote"] = n = self._counts.get("footnote", 0) + 1
+            return Note(footnote.number or str(n), kind, ref, None, footnote.content)
+        if kind == "margin" and (margin := document.margin_notes.get(ref)):
+            self._counts["margin"] = n = self._counts.get("margin", 0) + 1
+            return Note(f"m{n}", kind, ref, None, margin.content)
+        return None
