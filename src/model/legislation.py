@@ -277,6 +277,31 @@ class AssociatedDocument(BaseModel):
     # for a video in British Sign Language.
     type: str | None = None
 
+    @property
+    def is_file(self) -> bool:
+        """Returns whether `uri` names a file, such as a PDF, and not a resource of the site.
+
+        The last segment of a file's address has an extension.
+        """
+        return "." in self.uri.rsplit("/", 1)[-1]
+
+    @property
+    def has_xml(self) -> bool:
+        """Returns whether this is an explanatory notes resource that has an XML form.
+
+        The metadata lists the notes resource of an item with the `DocumentURI` of the notes when
+        the site serves them as XML, and with only the `IdURI` otherwise, as for a stub that points
+        to a PDF or for notes in HTML. The parser keeps the `DocumentURI` in preference, so the
+        two are told apart by the `/id/` segment that only an `IdURI` has. The result is derived
+        from `uri`, not stored, so it adds nothing to the model's JSON or to a fingerprint.
+        """
+        return (
+            self.kind is AssociatedKind.EXPLANATORY_NOTE
+            and self.attached_to is AttachedTo.ITEM
+            and not self.is_file
+            and "/id/" not in self.uri
+        )
+
 
 class CommentaryType(StrEnum):
     """The type of a commentary, as in the CLML `Commentary/@Type` attribute."""

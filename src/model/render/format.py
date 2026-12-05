@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from model.content import Amendment, Block, Citation, Elision, Inline, Link, ListBlock, ListItem
 from model.legislation import Legislation
+from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision
 from model.render.options import RenderOptions
 
@@ -248,10 +249,10 @@ class Annotations:
 
     Args:
         document: The document that holds the notes, or None, in which case no reference is
-            resolved.
+            resolved. A note of legislation holds footnotes only.
     """
 
-    def __init__(self, document: Legislation | None) -> None:
+    def __init__(self, document: Legislation | NoteDocument | None) -> None:
         self._document = document
         self._notes: dict[tuple[str, str], Note] = {}
         self._counts: dict[str, int] = {}
@@ -274,14 +275,19 @@ class Annotations:
         document = self._document
         if document is None:
             return None
-        if kind == "commentary" and (commentary := document.commentaries.get(ref)):
+        legislation = document if isinstance(document, Legislation) else None
+        if (
+            kind == "commentary"
+            and legislation
+            and (commentary := legislation.commentaries.get(ref))
+        ):
             letter = commentary.type.value if commentary.type else (commentary.raw_type or "X")
             self._counts[letter] = n = self._counts.get(letter, 0) + 1
             return Note(f"{letter}{n}", kind, ref, letter, commentary.content)
         if kind == "footnote" and (footnote := document.footnotes.get(ref)):
             self._counts["footnote"] = n = self._counts.get("footnote", 0) + 1
             return Note(footnote.number or str(n), kind, ref, None, footnote.content)
-        if kind == "margin" and (margin := document.margin_notes.get(ref)):
+        if kind == "margin" and legislation and (margin := legislation.margin_notes.get(ref)):
             self._counts["margin"] = n = self._counts.get("margin", 0) + 1
             return Note(f"m{n}", kind, ref, None, margin.content)
         return None

@@ -1,4 +1,4 @@
-"""Markdown rendering of a document or provision.
+"""Markdown rendering of a document, note or provision.
 
 The output is CommonMark with GitHub tables and footnotes:
 
@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from model import content
 from model.content import Inline
 from model.legislation import Legislation
+from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
@@ -40,12 +41,12 @@ _FOOTNOTE_ID = re.compile(r"[^A-Za-z0-9]")
 
 
 def to_markdown(
-    node: Legislation | Provision,
+    node: Legislation | NoteDocument | Provision,
     options: RenderOptions | None = None,
     *,
-    document: Legislation | None = None,
+    document: Legislation | NoteDocument | None = None,
 ) -> str:
-    """Renders a document or provision as Markdown.
+    """Renders a document, a note or a provision as Markdown.
 
     The output has:
 
@@ -58,17 +59,22 @@ def to_markdown(
     * Annotations after the text that cites them.
 
     Args:
-        node: The document or provision to render.
+        node: The document, note or provision to render. A note is rendered as its title, if it
+            has one, then its body.
         options: The render options. The defaults are used when this is None.
-        document: For a provision, the document that holds the notes and the files that it
-            refers to. A document is its own.
+        document: For a provision, the document or note that holds the notes and the files that
+            it refers to. A document or note is its own.
 
     Returns:
         The Markdown.
     """
     options = options or RenderOptions()
-    writer = _Writer(options, node if isinstance(node, Legislation) else document)
-    if isinstance(node, Legislation):
+    writer = _Writer(options, node if isinstance(node, Legislation | NoteDocument) else document)
+    if isinstance(node, NoteDocument):
+        level = max(1, min(6, options.heading_base))
+        blocks = [f"{'#' * level} {_escape(node.title)}"] if node.title else []
+        blocks += [b for p in node.body for b in writer.provision(p, 1)]
+    elif isinstance(node, Legislation):
         level = max(1, min(6, options.heading_base))
         blocks = [f"{'#' * level} {_escape(node.title)}"]
         blocks += [b for p in node.body for b in writer.provision(p, 1)]
@@ -102,7 +108,7 @@ def _indent(lines: str, prefix: str) -> str:
 class _Writer:
     """Writes the Markdown of one rendering, and collects the notes that it cites."""
 
-    def __init__(self, options: RenderOptions, document: Legislation | None) -> None:
+    def __init__(self, options: RenderOptions, document: Legislation | NoteDocument | None) -> None:
         self.options = options
         self.document = document
         self.annotations = fmt.Annotations(document)

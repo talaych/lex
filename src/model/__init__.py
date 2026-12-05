@@ -16,6 +16,12 @@ The model describes one version of one item of legislation. These modules define
     fingerprint.py   `Fingerprint`: a summary of a document that says what changed between two
                      versions of it, and `diff`, which compares two
 
+The explanatory notes that accompany an item are modelled apart from it:
+
+    notes/           `Note`: an explanatory note, memorandum or policy note of an item, as a tree
+                     of provisions with its links to the item's provisions; its `Passage`s, the
+                     units that are searched; and the choice of an item's notes to fetch
+
 These packages convert a source into the model:
 
     clml/            CLML (XML) into a `Legislation`, which is the primary route
@@ -23,5 +29,6 @@ These packages convert a source into the model:
 
 The model is rendered for reading by:
 
-    render/          plain text, Markdown and HTML from a `Legislation` or a `Provision`
+    render/          plain text, Markdown and HTML from a `Legislation`, a `Note` or a
+                     `Provision`
 """

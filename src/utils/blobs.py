@@ -13,7 +13,6 @@ a cache whose key is made from its inputs. Such files are kept apart in a namesp
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import uuid
@@ -25,21 +24,11 @@ from urllib.parse import urlparse
 from azure.core.exceptions import ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient
 
+from utils.hashing import content_hash
+
 _HASH = re.compile(r"[0-9a-f]{64}")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://")
 _CONNECTION_STRING_VARIABLE = "AZURE_STORAGE_CONNECTION_STRING"
-
-
-def content_hash(data: bytes) -> str:
-    """Returns the hash that names a file.
-
-    Args:
-        data: The content.
-
-    Returns:
-        The sha256 digest in hex.
-    """
-    return hashlib.sha256(data).hexdigest()
 
 
 def _relative_name(digest: str, namespace: str = "") -> str:

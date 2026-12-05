@@ -1,4 +1,4 @@
-"""Plain-text rendering of a document or provision, for indexing and embedding.
+"""Plain-text rendering of a document, note or provision, for indexing and embedding.
 
 The text is made of lines: one for each paragraph, list item and heading, and one for each table
 row, with the cells joined by ` | `. A provision that is a child of the one rendered starts with
@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from model import content
 from model.extent import Extent
 from model.legislation import Legislation
+from model.notes.note import Note
 from model.provision import Content, Provision
 from model.render.format import number_label
 
@@ -36,14 +37,17 @@ _INLINE = (
 
 
 def to_text(
-    node: Legislation | Provision, *, include_children: bool = True, include_titles: bool = True
+    node: Legislation | Note | Provision,
+    *,
+    include_children: bool = True,
+    include_titles: bool = True,
 ) -> str:
-    """Returns the plain text of a document or provision.
+    """Returns the plain text of a document, a note or a provision.
 
     Markup, annotation references and elisions are removed, and whitespace is normalised.
 
     Args:
-        node: The document or provision to render.
+        node: The document, note or provision to render.
         include_children: Whether to include the text of child provisions.
         include_titles: Whether to include the titles of provisions. Their numbers stay.
 
@@ -56,14 +60,17 @@ def to_text(
 
 
 def to_lines(
-    node: Legislation | Provision, *, include_children: bool = True, include_titles: bool = True
+    node: Legislation | Note | Provision,
+    *,
+    include_children: bool = True,
+    include_titles: bool = True,
 ) -> list[str]:
-    """Returns the lines of a document or provision; see `to_text`.
+    """Returns the lines of a document, a note or a provision; see `to_text`.
 
     A provision's lines start with its number and title.
     """
     lines = _Lines(include_children, include_titles)
-    if isinstance(node, Legislation):
+    if isinstance(node, Legislation | Note):
         for provision in node.body:
             _provision(provision, lines)
     else:

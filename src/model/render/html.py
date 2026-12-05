@@ -1,4 +1,4 @@
-"""HTML rendering of a document or provision.
+"""HTML rendering of a document, note or provision.
 
 The output uses semantic elements with CSS classes, and no styles. A provision is a `section`
 (or a `div` when it is a numbered sub-provision) with the classes of its kind and CLML tag, its
@@ -22,6 +22,7 @@ from html import escape
 from model import content
 from model.content import Block, Inline
 from model.legislation import Legislation
+from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
@@ -47,38 +48,40 @@ _MARKS = {
 
 
 def to_html(
-    node: Legislation | Provision,
+    node: Legislation | NoteDocument | Provision,
     options: RenderOptions | None = None,
     *,
     fragment: bool = True,
-    document: Legislation | None = None,
+    document: Legislation | NoteDocument | None = None,
 ) -> str:
-    """Renders a document or provision as HTML.
+    """Renders a document, a note or a provision as HTML.
 
     The output uses semantic elements, with CSS classes for provision kinds, amendments,
     repealed text and extent. Text is escaped.
 
     Args:
-        node: The document or provision to render.
+        node: The document, note or provision to render. A note is an `article` of class `note`.
         options: The render options. The defaults are used when this is None.
         fragment: Whether to leave out the surrounding `html` and `body` elements.
-        document: For a provision, the document that holds the notes and the files that it
-            refers to. A document is its own.
+        document: For a provision, the document or note that holds the notes and the files that
+            it refers to. A document or note is its own.
 
     Returns:
         The HTML.
     """
     options = options or RenderOptions()
-    holder = node if isinstance(node, Legislation) else document
+    holder = node if isinstance(node, Legislation | NoteDocument) else document
     writer = _Writer(options, holder)
     if isinstance(node, Legislation):
         body = writer.whole(node)
+    elif isinstance(node, NoteDocument):
+        body = writer.note(node)
     else:
         body = writer.provision(node, 0)
     body += writer.notes()
     if fragment:
         return body
-    title = escape(node.title) if isinstance(node, Legislation) else ""
+    title = escape(node.title or "") if isinstance(node, Legislation | NoteDocument) else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         f"<title>{title}</title></head><body>{body}</body></html>"
@@ -88,7 +91,7 @@ def to_html(
 class _Writer:
     """Writes the HTML of one rendering, and collects the notes that it cites."""
 
-    def __init__(self, options: RenderOptions, document: Legislation | None) -> None:
+    def __init__(self, options: RenderOptions, document: Legislation | NoteDocument | None) -> None:
         self.options = options
         self.document = document
         self.annotations = fmt.Annotations(document)
@@ -104,6 +107,16 @@ class _Writer:
             f'<article class="legislation" data-item="{escape(legislation.id.path)}" lang="en">'
             + "".join(parts)
             + "</article>"
+        )
+
+    def note(self, note: NoteDocument) -> str:
+        """Writes a note: its title, if it has one, then its body."""
+        level = max(1, min(6, self.options.heading_base))
+        parts = [f'<h{level} class="title">{escape(note.title)}</h{level}>'] if note.title else []
+        parts += [self.provision(p, 1) for p in note.body]
+        return (
+            f'<article class="note" data-item="{escape(note.item.path)}"'
+            f' data-kind="{escape(note.kind.value)}" lang="en">' + "".join(parts) + "</article>"
         )
 
     def provision(self, provision: Provision, depth: int) -> str:

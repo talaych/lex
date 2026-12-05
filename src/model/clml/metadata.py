@@ -718,7 +718,8 @@ class MetadataParser:
         * Inside `Notes`, the alternatives are renditions of the explanatory note, so they have
           kind `EXPLANATORY_NOTE`, and the correction slips are attached to the note.
         * A `Note` is the notes resource of the item. It is listed as an explanatory note, with
-          its `DocumentURI`, or its `IdURI` where it has no `DocumentURI`.
+          its `DocumentURI`, or its `IdURI` where it has no `DocumentURI`. Only notes that the
+          site serves as XML have a `DocumentURI` (`AssociatedDocument.has_xml`).
         * A list under an unfamiliar name has kind `OTHER` if every entry has a `URI`.
           `check_vocabulary` reports the name.
 
