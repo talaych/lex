@@ -1,16 +1,17 @@
 """Assembly of a `Legislation` from the metadata of an item and one of its PDFs.
 
-There is one function for each way of reading the PDF, chosen with `model.pdf.route`. Each takes
-the item's metadata from CLML and replaces the missing body with one inferred from the PDF.
+There is one function for each way of reading the PDF, chosen with
+`model.legislation.pdf.route`. Each takes the item's metadata from CLML and replaces the missing
+body with one inferred from the PDF.
 """
 
 from __future__ import annotations
 
 from model.legislation import Legislation, LegislationMetadata, Source, SourceKind
 from model.pdf.extract import Page, read_pages
-from model.pdf.layout import Chunk, chunks_from_pages
-from model.pdf.structure import build_provisions
-from model.pdf.transcript import chunks_from_transcript
+from model.legislation.pdf.layout import Chunk, chunks_from_pages
+from model.legislation.pdf.structure import build_provisions
+from model.legislation.pdf.transcript import chunks_from_transcript
 
 
 def legislation_from_text_pdf(

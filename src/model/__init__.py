@@ -5,7 +5,7 @@ serves them. It depends only on `utils`.
 
 The model describes one version of one item of legislation. These modules define it:
 
-    legislation.py   `Legislation`: metadata (`LegislationMetadata`) plus the provision tree, and
+    legislation/     `Legislation`: metadata (`LegislationMetadata`) plus the provision tree, and
                      the commentaries, footnotes and margin notes the text refers to
     provision.py     `Provision`: a node of the tree (part, section, schedule, ...)
     content.py       the text inside provisions: inline runs and blocks
@@ -26,7 +26,12 @@ The explanatory notes that accompany an item are modelled apart from it:
 These packages convert a source into the model:
 
     clml/            CLML (XML) into a `Legislation`, which is the primary route
-    pdf/             PDF into the body of a `Legislation`, for items with no CLML text
+    legislation/pdf/ PDF into the body of a `Legislation`, for items with no CLML text
+
+The text layer of a PDF is read by a package that knows nothing of what the document is, which the
+PDF conversions of both legislation and explanatory notes use:
+
+    pdf/             pages of lines of segments, page furniture, joined lines and table rows
 
 The model is rendered for reading by:
 

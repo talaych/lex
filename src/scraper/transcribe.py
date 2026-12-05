@@ -2,11 +2,11 @@
 
 An item that has no CLML text has a PDF as its source. The PDF is read from its text layer or, if
 the text layer cannot be trusted, by a vision model. This stage decides which for each item, with
-`model.pdf.route.choose_route` under the configured `TranscriptionPolicy`, and for a PDF that a model is to
-read it gets the transcript and stores it (`scraper.source`). The parse stage then reads the
-transcript if there is one and the text layer otherwise, so it stays free of the network: the
-only cost in the pipeline is here, and a transcript is paid for once however often the parser
-changes.
+`model.legislation.pdf.route.choose_route` under the configured `TranscriptionPolicy`, and for a
+PDF that a model is to read it gets the transcript and stores it (`scraper.source`). The parse
+stage then reads the transcript if there is one and the text layer otherwise, so it stays free of
+the network: the only cost in the pipeline is here, and a transcript is paid for once however often
+the parser changes.
 
 A transcript is kept for as long as its PDF is. If the policy later chooses the text layer for a
 PDF that has a transcript, the transcript stays, because `SourceKind.supersedes` does not let a
@@ -25,8 +25,8 @@ from __future__ import annotations
 import pypdfium2 as pdfium
 from pydantic import BaseModel, ConfigDict
 
-from model.pdf.extract import read_pages
-from model.pdf.route import PROBE_PAGES, TranscriptionPolicy, Route, choose_route
+from model.legislation.pdf.route import Route, TranscriptionPolicy, choose_route
+from model.pdf.extract import PROBE_PAGES, read_pages
 from scraper.fetch import source_hash
 from scraper.source import Transcript, read_metadata, store_transcript
 from scraper.store.state import ItemRecord

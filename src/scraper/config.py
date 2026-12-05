@@ -10,7 +10,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from model.identity import LegislationId
-from model.pdf.route import TranscriptionPolicy
+from model.legislation.pdf.route import TranscriptionPolicy
 from model.registry import REGISTRY, Category
 
 

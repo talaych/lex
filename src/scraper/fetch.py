@@ -40,7 +40,7 @@ from model.clml.provisions import CLASS_CONTAINERS
 from model.clml.xml import LEGISLATION
 from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
-from model.pdf.select import choose_pdf
+from model.legislation.pdf.select import choose_pdf
 from scraper.http import FetchError, Fetcher
 from scraper.source import explanatory_notes_marker
 from scraper.store.state import ItemRecord
@@ -82,8 +82,8 @@ def fetch_item(
     """Fetches an item and stores its raw files.
 
     The XML is stored under its content hash. For a metadata-only item the PDF is chosen from the
-    metadata with `model.pdf.select.choose_pdf` and fetched too, unless the record holds a PDF
-    whose marker equals the new one and whose file is still in the store.
+    metadata with `model.legislation.pdf.select.choose_pdf` and fetched too, unless the record holds
+    a PDF whose marker equals the new one and whose file is still in the store.
 
     Args:
         fetcher: The client.

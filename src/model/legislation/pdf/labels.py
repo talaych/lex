@@ -2,7 +2,8 @@
 
 A label is the number that opens a numbered provision: `1.`, `1.—(1)`, `(2)`, `(a)`, `(i)`, `(A)`
 or `Article 1`. `read_label` reads one from the start of a paragraph. A label read here is only a
-candidate: `model.pdf.structure` accepts it only if it continues the numbering that went before.
+candidate: `model.legislation.pdf.structure` accepts it only if it continues the numbering that
+went before.
 """
 
 from __future__ import annotations

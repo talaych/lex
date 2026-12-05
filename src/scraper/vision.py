@@ -1,9 +1,9 @@
 """Transcription of a PDF by a vision model.
 
-`VisionTranscriber` is a `model.pdf.transcript.Transcriber`: it takes the bytes of a PDF and
-returns the transcript of each page, in the form `TRANSCRIPTION_PROMPT` asks for. It renders the
-pages to images and sends each one to a model deployment on Azure AI Foundry, through the
-Responses API.
+`VisionTranscriber` is a `model.legislation.pdf.transcript.Transcriber`: it takes the bytes of a
+PDF and returns the transcript of each page, in the form `TRANSCRIPTION_PROMPT` asks for. It
+renders the pages to images and sends each one to a model deployment on Azure AI Foundry, through
+the Responses API.
 
 A page is one request, whatever the length of the document. That keeps a request small and lets a
 failed page be retried alone, and a long document costs time and not memory: pages are rendered
@@ -34,7 +34,7 @@ import httpx
 import pypdfium2 as pdfium
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from model.pdf.transcript import TRANSCRIPTION_PROMPT
+from model.legislation.pdf.transcript import TRANSCRIPTION_PROMPT
 from utils.blobs import RawStore
 
 logger = logging.getLogger(__name__)

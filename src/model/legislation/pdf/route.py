@@ -20,13 +20,9 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from model.legislation import LegislationMetadata, SourceKind
-from model.pdf.chunks import SOFT_HYPHEN
-from model.pdf.extract import Page
+from model.pdf.extract import MIN_CHARS, PROBE_PAGES, Page
+from model.pdf.lines import SOFT_HYPHEN
 
-# The pages read to decide, from the start of the PDF.
-PROBE_PAGES = 3
-# The PDF has text if its probe pages hold at least this many characters in all.
-MIN_CHARS = 100
 # Its text belongs to the item if at least this share of the title's words are on the first two
 # pages.
 MIN_TITLE_RECALL = 0.5

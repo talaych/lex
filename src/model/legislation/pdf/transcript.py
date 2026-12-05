@@ -2,7 +2,8 @@
 
 The model is asked to write each page the way a document typeset digitally would read when its
 text is extracted, so that the transcript goes through the same rules as any other text
-(`model.pdf.structure`). `TRANSCRIPTION_PROMPT` states the form. `chunks_from_transcript` reads it.
+(`model.legislation.pdf.structure`). `TRANSCRIPTION_PROMPT` states the form.
+`chunks_from_transcript` reads it.
 
 Calling a model needs credentials and a network, which this package has none of. The caller gives
 a `Transcriber`, a function from the bytes of a PDF to the text of each of its pages;
@@ -14,10 +15,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from model.pdf.chunks import Chunk, join_lines
+from model.legislation.pdf.chunks import Chunk
+from model.legislation.pdf.labels import read_label
+from model.legislation.pdf.structure import container
 from model.pdf.furniture import FURNITURE_REACH, PAGE_NUMBER, letters, repeats
-from model.pdf.labels import read_label
-from model.pdf.structure import container
+from model.pdf.lines import join_lines
 
 # A function that reads the pages of a PDF, as images, and returns the transcript of each page in
 # the form that `TRANSCRIPTION_PROMPT` describes.
@@ -119,7 +121,7 @@ def _without_furniture(pages: list[str]) -> list[list[str]]:
     """Splits each page into blocks, leaving out page numbers and repeated headers and footers.
 
     The first block of a page is compared with the first blocks of the pages near it, and the
-    last with the last, in the way that `model.pdf.layout` compares the lines in the top and
+    last with the last, in the way that `model.pdf.furniture` compares the lines in the top and
     bottom zones of a page. A block that is a table, a margin note, a footnote, a numbered
     paragraph, or a part, chapter or schedule heading is never furniture, because `Article 5` and
     `SCHEDULE 2` have the same letters as `Article 6` and `SCHEDULE 4`. A heading that is printed

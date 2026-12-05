@@ -1,7 +1,8 @@
 """Inference of provisions from the chunks of a document.
 
-The chunks are those of a PDF's pages (`model.pdf.layout`) or of a vision model's transcript
-(`model.pdf.transcript`). Both come out in the same form, so one set of rules reads either:
+The chunks are those of a PDF's pages (`model.legislation.pdf.layout`) or of a vision model's
+transcript (`model.legislation.pdf.transcript`). Both come out in the same form, so one set of
+rules reads either:
 
 * A numbering label (`1.`, `(1)`, `(a)`, `(i)`, `(A)`, `Article 1`) opens a provision at the level
   it implies. It is accepted only if it continues the numbering that went before: the next number
@@ -32,15 +33,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from model.content import Paragraph, Text
 from model.legislation import Footnote
 from model.identity import LegislationId, provision_uri
-from model.pdf.chunks import Chunk, join_lines
-from model.pdf.ids import provision_id, provision_word
-from model.pdf.labels import (
+from model.legislation.pdf.chunks import Chunk
+from model.legislation.pdf.ids import provision_id, provision_word
+from model.legislation.pdf.labels import (
     Label,
     leading_int,
     letter_index,
     read_label,
     roman_value,
 )
+from model.pdf.lines import join_lines
 from model.provision import Provision, ProvisionKind
 from model.registry import Category
 
@@ -182,7 +184,7 @@ def build_provisions(
         The top-level provisions in document order (prelims, body, schedules) and the footnotes,
         numbered as the document numbers them and keyed by an id made from page and position.
         Numbered provisions, parts, chapters and schedules have the id that CLML would give them
-        (`model.pdf.ids`).
+        (`model.legislation.pdf.ids`).
     """
     footnotes = {
         f"footnote-{c.page}-{i}": _footnote(f"footnote-{c.page}-{i}", c)

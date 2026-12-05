@@ -1,8 +1,8 @@
 """Recognition of page furniture: page numbers and the running headers and footers that repeat.
 
 Furniture is told from text by repetition. A segment or block at the top or bottom of a page is
-furniture if similar text is in the same zone of a page near it. `model.pdf.layout` applies this to
-the lines of a PDF and `model.pdf.transcript` to the blocks of a transcript.
+furniture if similar text is in the same zone of a page near it. `strip_furniture` applies this to
+the lines of a PDF's pages; `repeats` and `letters` serve the same test on other text.
 """
 
 from __future__ import annotations
@@ -10,12 +10,17 @@ from __future__ import annotations
 import difflib
 import re
 
+from model.pdf.extract import Line, Page
+
 # A zone segment is furniture if one this similar (by `difflib` ratio of its letters) is in the
 # same zone of a page within `FURNITURE_REACH` pages. Alternating headers repeat every second page.
 FURNITURE_SIMILARITY = 0.8
 FURNITURE_REACH = 4
 FURNITURE_MIN_LETTERS = 4
 PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
+# The top zone of a page, as a share of its height, where furniture is looked for. The bottom zone
+# starts at a share that the caller gives.
+TOP_ZONE = 0.12
 
 
 def letters(text: str) -> str:
@@ -51,3 +56,64 @@ def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
         ):
             return True
     return False
+
+
+def strip_furniture(
+    pages: list[Page], *, bottom_zone: float, lone_page_numbers: bool
+) -> dict[int, list[Line]]:
+    """Returns each page's lines without page numbers and repeated headers and footers.
+
+    A segment in the top or bottom zone is furniture if it is a page number, or if similar text is
+    in the same zone of a page within `FURNITURE_REACH`.
+
+    Args:
+        pages: The pages, from `model.pdf.extract.read_pages`.
+        bottom_zone: The share of a page's height below which a line is in the bottom zone.
+        lone_page_numbers: Whether a page number is furniture only when it is alone on its line,
+            so that a number in front of other text, such as the `4.` of a heading, is kept.
+
+    Returns:
+        The kept lines, by page number. A line that loses some segments keeps the rest.
+    """
+
+    def zone(page: Page, line: Line) -> str | None:
+        if line.y < TOP_ZONE * page.height:
+            return "top"
+        if line.y > bottom_zone * page.height:
+            return "bottom"
+        return None
+
+    zoned: dict[int, list[tuple[str, str]]] = {
+        p.number: [
+            (where, letters(s.text))
+            for line in p.lines
+            if (where := zone(p, line))
+            for s in line.segments
+            if len(letters(s.text)) >= FURNITURE_MIN_LETTERS
+        ]
+        for p in pages
+    }
+    out: dict[int, list[Line]] = {}
+    for page in pages:
+        near = [
+            item
+            for q, items in zoned.items()
+            if q != page.number and abs(q - page.number) <= FURNITURE_REACH
+            for item in items
+        ]
+        kept: list[Line] = []
+        for line in page.lines:
+            where = zone(page, line)
+            segments = line.segments
+            if where:
+                alone = len(segments) == 1
+                segments = [
+                    s
+                    for s in segments
+                    if not ((alone or not lone_page_numbers) and PAGE_NUMBER.match(s.text))
+                    and not repeats(where, s.text, near)
+                ]
+            if segments:
+                kept.append(line.model_copy(update={"segments": segments}))
+        out[page.number] = kept
+    return out

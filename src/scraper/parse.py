@@ -9,9 +9,9 @@ parsing again. `parse_item` never deletes: the model file of an earlier parse is
 `ParseResult.superseded`, for the caller to delete once the state refers to the new one.
 
 An item with no CLML text has a PDF as its source, and its body is built from that, on the item's
-CLML metadata (`model.pdf`). The body is read from the transcript that the transcribe stage stored
-if there is one, and otherwise from the PDF's text layer, so the parse still needs no network. An
-item whose PDF the site lists but does not serve has the metadata with an empty body and
+CLML metadata (`model.legislation.pdf`). The body is read from the transcript that the transcribe
+stage stored if there is one, and otherwise from the PDF's text layer, so the parse still needs no
+network. An item whose PDF the site lists but does not serve has the metadata with an empty body and
 `has_text` false; its parsed source is `PDF_TEXT`.
 
 The kind of change is decided from the earlier fingerprint and the earlier and new parsed
@@ -28,8 +28,8 @@ from pydantic import BaseModel, ConfigDict
 from model.clml import Parser
 from model.fingerprint import Fingerprint, diff, fingerprint
 from model.legislation import Legislation, Source, SourceKind
-from model.pdf.build import legislation_from_text_pdf, legislation_from_transcript
-from model.pdf.select import choose_pdf
+from model.legislation.pdf.build import legislation_from_text_pdf, legislation_from_transcript
+from model.legislation.pdf.select import choose_pdf
 from scraper.http import SITE
 from scraper.report import ChangeKind, ItemChange
 from scraper.source import clml_source, load_transcript, read_metadata

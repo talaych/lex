@@ -4,22 +4,23 @@ This is for explanatory memoranda, executive notes and policy notes of statutory
 which are published only as PDFs, and for the PDF of an Act's explanatory notes, which is used
 when the item has no XML or HTML note. All of them are typeset digitally, and none is
 structured like legislation: the paragraphs are numbered `4.1` or `18.` and run on through the
-document, and what groups them is a heading. The numbering rules of `model.pdf.structure` do not
-apply, so this module reads its own.
+document, and what groups them is a heading. The numbering rules that a legislation PDF is read by
+do not apply, so this module reads its own.
 
     PDF bytes --read_pages--> pages of lines --> rows --> blocks --> headings --> tree
       --> `ExplanatoryNote`
 
 A PDF is read as follows.
 
-1. **Clean or raw.** The first `PROBE_PAGES` pages decide, as `model.pdf.route.choose_route` does
-   under `TranscriptionPolicy.ALL_SCANNED`: a PDF whose probe pages include a scan is not read,
-   whatever recognition layer the scan carries, and one with fewer than `MIN_CHARS` characters
-   in all has no text layer. Either is an `ExplanatoryNote` with `ExplanatoryNoteForm.PDF_RAW`,
-   which holds the file's hash and no text. The check of the text against the item's title is left
-   out, because a note is named for the instrument that it explains and the title that the caller
-   holds is the note's own. A scanned page after the probe pages, or a page with no text, adds
-   nothing to an otherwise clean note, and a warning says how many were left out.
+1. **Clean or raw.** The first `PROBE_PAGES` pages decide, as the choice of how to read a
+   legislation PDF does under its `ALL_SCANNED` policy: a PDF whose probe pages include a scan is
+   not read, whatever recognition layer the scan carries, and one with fewer than `MIN_CHARS`
+   characters in all has no text layer. Either is an `ExplanatoryNote` with
+   `ExplanatoryNoteForm.PDF_RAW`, which holds the file's hash and no text. The check of the text
+   against the item's title is left out, because a note is named for the instrument that it
+   explains and the title that the caller holds is the note's own. A scanned page after the probe
+   pages, or a page with no text, adds nothing to an otherwise clean note, and a warning says how
+   many were left out.
 2. **Rows.** The segments of a line are put in order from the left, which brings a hanging
    paragraph number (`4.1`, drawn after the text on some PDFs) back to the front, and a number
    alone in front of its text is joined to it. Page numbers, running headers and footers are
@@ -71,16 +72,9 @@ from model.explanatory_notes.explanatory_note import (
 )
 from model.explanatory_notes.passages import passages
 from model.identity import LegislationId
-from model.pdf.chunks import SOFT_HYPHEN, join_lines
-from model.pdf.extract import WORD_GAP_EM, Line, Page, Segment, read_pages
-from model.pdf.furniture import (
-    FURNITURE_MIN_LETTERS,
-    FURNITURE_REACH,
-    PAGE_NUMBER,
-    letters,
-    repeats,
-)
-from model.pdf.route import MIN_CHARS, PROBE_PAGES
+from model.pdf.extract import MIN_CHARS, PROBE_PAGES, WORD_GAP_EM, Line, Page, Segment, read_pages
+from model.pdf.furniture import strip_furniture
+from model.pdf.lines import SOFT_HYPHEN, join_lines, table_rows
 from model.provision import Provision, ProvisionKind
 from utils.hashing import content_hash
 
@@ -89,8 +83,7 @@ log = logging.getLogger(__name__)
 # The pages of a long PDF with no heading that make up one section.
 SECTION_PAGES = 5
 
-# The top and bottom zones of a page, as shares of its height, where furniture is looked for.
-_TOP_ZONE = 0.12
+# The bottom zone of a page, as a share of its height, where furniture is looked for.
 _BOTTOM_ZONE = 0.86
 # A page is rotated text, as on a cover, if at least this share of its lines are one character.
 _ROTATED_SHARE = 0.5
@@ -123,11 +116,8 @@ _CENTRE_INSET = 8.0
 _TITLE_SLACK = 30.0
 _TITLE_START = 3
 _TITLE_PAGES = 1
-# Cells that line up: x positions within `_COLUMN_BIN` points, in at least `_TABLE_COLUMNS`
-# columns, among rows up to `_TABLE_REACH` rows apart.
-_COLUMN_BIN = 3.0
-_TABLE_REACH = 4
-_TABLE_COLUMNS = 2
+# A row after a table row is a wrapped cell if it starts more than this many points to the right
+# of the table's first column.
 _TABLE_INDENT_SLACK = 3.0
 # The right edge of the text is a high percentile of the ends of its long lines.
 _EDGE_MIN_CHARS = 40
@@ -375,7 +365,7 @@ def _glyph(match: re.Match[str]) -> str:
 def _rows(pages: list[Page]) -> tuple[dict[int, list[_Row]], dict[int, Page]]:
     """Returns the rows of each page that holds text, without furniture or contents pages."""
     pages = [p for p in pages if not _rotated(p)]
-    lines = _strip_furniture(pages)
+    lines = strip_furniture(pages, bottom_zone=_BOTTOM_ZONE, lone_page_numbers=True)
     rows = {p.number: _join_raised([_row(line) for line in lines[p.number]]) for p in pages}
     skip = _contents_pages(rows)
     return (
@@ -389,57 +379,6 @@ def _rotated(page: Page) -> bool:
     return len(page.lines) > 8 and (
         sum(len(line.text) <= 1 for line in page.lines) >= _ROTATED_SHARE * len(page.lines)
     )
-
-
-def _zone(page: Page, line: Line) -> str | None:
-    """Returns `top` or `bottom` if the line is in a furniture zone of its page."""
-    if line.y < _TOP_ZONE * page.height:
-        return "top"
-    if line.y > _BOTTOM_ZONE * page.height:
-        return "bottom"
-    return None
-
-
-def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
-    """Returns each page's lines without page numbers and repeated headers and footers.
-
-    A segment in the top or bottom zone is furniture if it is a page number on a line of its own,
-    or if similar text is in the same zone of a page within `FURNITURE_REACH`. A number that
-    stands in front of other text, such as the `4.` of a heading, is not a page number.
-    """
-    zoned = {
-        p.number: [
-            (zone, letters(s.text))
-            for line in p.lines
-            if (zone := _zone(p, line))
-            for s in line.segments
-            if len(letters(s.text)) >= FURNITURE_MIN_LETTERS
-        ]
-        for p in pages
-    }
-    out: dict[int, list[Line]] = {}
-    for page in pages:
-        near = [
-            entry
-            for q, entries in zoned.items()
-            if q != page.number and abs(q - page.number) <= FURNITURE_REACH
-            for entry in entries
-        ]
-        kept: list[Line] = []
-        for line in page.lines:
-            zone = _zone(page, line)
-            segments = line.segments
-            if zone:
-                alone = len(segments) == 1
-                segments = [
-                    s
-                    for s in segments
-                    if not (alone and PAGE_NUMBER.match(s.text)) and not repeats(zone, s.text, near)
-                ]
-            if segments:
-                kept.append(line.model_copy(update={"segments": segments}))
-        out[page.number] = kept
-    return out
 
 
 def _row(line: Line) -> _Row:
@@ -538,7 +477,7 @@ def _blocks(rows: dict[int, list[_Row]], pages: dict[int, Page]) -> list[_Block]
         page = pages[number]
         body, notes = _split_footnotes(rows[number], page, body_size)
         right = _right_edge(body) or _right_edge(all_rows) or page.width
-        marks = _table_rows(body)
+        marks = table_rows([row.cells for row in body])
         columns: list[float] | None = None
         for i, row in enumerate(body):
             if len(row.cells) >= 2 and not marks[i]:
@@ -767,28 +706,6 @@ def _note_blocks(notes: list[list[_Row]], page: Page, left: float) -> list[_Bloc
             block.text = join_lines(block.text, row.text)
         out.append(block)
     return out
-
-
-def _table_rows(rows: list[_Row]) -> list[bool]:
-    """Marks the rows that belong to a table.
-
-    A row of several cells is part of a table if a row within `_TABLE_REACH` rows has cells at the
-    same x positions in at least two columns. Any other row of several cells has a stray gap in
-    running text.
-    """
-    columns = [
-        {round(c.x0 / _COLUMN_BIN) for c in r.cells} if len(r.cells) >= 2 else set() for r in rows
-    ]
-    marks = []
-    for i, mine in enumerate(columns):
-        near = [
-            columns[j]
-            for j in range(max(0, i - _TABLE_REACH), min(len(columns), i + _TABLE_REACH + 1))
-            if j != i and columns[j]
-        ]
-        spread = {c + d for c in mine for d in (-1, 0, 1)}
-        marks.append(bool(mine) and any(len(spread & other) >= _TABLE_COLUMNS for other in near))
-    return marks
 
 
 # ---- headings -------------------------------------------------------------------------------

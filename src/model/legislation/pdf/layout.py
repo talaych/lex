@@ -12,7 +12,7 @@ A `Chunk` is one paragraph, heading, table or footnote, in reading order. The co
 5. makes a table of a run of lines whose segments line up in the same columns.
 
 Everything it knows about a page is its geometry. What the paragraphs mean is for
-`model.pdf.structure`.
+`model.legislation.pdf.structure`.
 """
 
 from __future__ import annotations
@@ -23,19 +23,13 @@ import statistics
 from dataclasses import dataclass
 from collections import Counter
 
-from model.pdf.chunks import Chunk, ChunkKind, join_lines
+from model.legislation.pdf.chunks import Chunk, ChunkKind
+from model.legislation.pdf.labels import read_label
 from model.pdf.extract import Line, Page, Segment
-from model.pdf.furniture import (
-    FURNITURE_MIN_LETTERS,
-    FURNITURE_REACH,
-    PAGE_NUMBER,
-    letters,
-    repeats,
-)
-from model.pdf.labels import read_label
+from model.pdf.furniture import strip_furniture
+from model.pdf.lines import join_lines, table_rows
 
-# The top and bottom zones of a page, as shares of its height, where furniture is looked for.
-TOP_ZONE = 0.12
+# The bottom zone of a page, as a share of its height, where furniture is looked for.
 BOTTOM_ZONE = 0.90
 # A line is footnote text if its font size is below this share of the body size, it is in the
 # lower part of the page, and a footnote began above it. Footnotes begin `(a)`.
@@ -61,11 +55,8 @@ NOTE_ALIGN_Y = 8.0
 SHORT_EM = 1.5
 INDENT_EM = 0.5
 PARAGRAPH_GAP = 1.3
-# Segments of neighbouring lines are in the same columns if their x positions agree within
-# `COLUMN_SLACK` points on at least two columns, for lines up to `TABLE_REACH` lines apart.
-COLUMN_BIN = 3.0
-TABLE_REACH = 4
-TABLE_COLUMNS = 2
+# A line after a table row is a wrapped cell if it starts more than this many points to the right
+# of the table's first column.
 TABLE_INDENT_SLACK = 3.0
 
 
@@ -78,7 +69,7 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
     Returns:
         The chunks. Footnotes are in the list too, after the other chunks of their page.
     """
-    lines = _strip_furniture(pages)
+    lines = strip_furniture(pages, bottom_zone=BOTTOM_ZONE, lone_page_numbers=False)
     footnotes = _take_footnotes(pages, lines)
     pitch = _line_pitch(lines)
     keyed: list[tuple[tuple[int, float], Chunk]] = []
@@ -103,51 +94,6 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
 
 
 # ---- furniture and footnotes ----------------------------------------------------------------
-
-
-def _zone(page: Page, line: Line) -> str | None:
-    """Returns `top` or `bottom` if the line is in a furniture zone of its page."""
-    if line.y < TOP_ZONE * page.height:
-        return "top"
-    if line.y > BOTTOM_ZONE * page.height:
-        return "bottom"
-    return None
-
-
-def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
-    """Returns each page's lines without page numbers and repeated headers and footers."""
-    zoned: dict[int, list[tuple[str, str]]] = {
-        p.number: [
-            (zone, letters(s.text))
-            for line in p.lines
-            if (zone := _zone(p, line))
-            for s in line.segments
-            if len(letters(s.text)) >= FURNITURE_MIN_LETTERS
-        ]
-        for p in pages
-    }
-    out: dict[int, list[Line]] = {}
-    for page in pages:
-        near = [
-            item
-            for q, items in zoned.items()
-            if q != page.number and abs(q - page.number) <= FURNITURE_REACH
-            for item in items
-        ]
-        kept: list[Line] = []
-        for line in page.lines:
-            zone = _zone(page, line)
-            segments = line.segments
-            if zone:
-                segments = [
-                    s
-                    for s in segments
-                    if not PAGE_NUMBER.match(s.text) and not repeats(zone, s.text, near)
-                ]
-            if segments:
-                kept.append(line.model_copy(update={"segments": segments}))
-        out[page.number] = kept
-    return out
 
 
 def _take_footnotes(pages: list[Page], lines: dict[int, list[Line]]) -> list[Chunk]:
@@ -302,7 +248,7 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
     if not lines:
         return []
     page = lines[0].page
-    table_row = _table_rows(lines)
+    table_row = table_rows([line.segments for line in lines])
     out: list[_Open] = []
     columns: list[float] | None = None
     previous: Line | None = None
@@ -338,29 +284,6 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
             out[-1].text = join_lines(out[-1].text, line.text)
         previous = line
     return [Chunk(kind=c.kind, text=c.text, page=page, y=c.y, indented=c.indented) for c in out]
-
-
-def _table_rows(lines: list[Line]) -> list[bool]:
-    """Marks the lines that are rows of a table.
-
-    A line of several segments is a table row if a line within `TABLE_REACH` lines has segments at
-    the same x positions in at least two columns. Any other line of several segments has a
-    stray gap in running text, and is read as text.
-    """
-    columns = [
-        {round(s.x0 / COLUMN_BIN) for s in ln.segments} if len(ln.segments) >= 2 else set()
-        for ln in lines
-    ]
-    marks = []
-    for i, mine in enumerate(columns):
-        near = [
-            columns[j]
-            for j in range(max(0, i - TABLE_REACH), min(len(columns), i + TABLE_REACH + 1))
-            if j != i and columns[j]
-        ]
-        spread = {c + d for c in mine for d in (-1, 0, 1)}
-        marks.append(bool(mine) and any(len(spread & other) >= TABLE_COLUMNS for other in near))
-    return marks
 
 
 def _continues(previous: Chunk, first: Chunk) -> bool:

@@ -50,6 +50,12 @@ EDGE_MIN_GAP_EM = 0.3
 SCAN_COVERAGE = 0.7
 
 
+# The pages read to decide whether a PDF has a text layer, from the start of the PDF.
+PROBE_PAGES = 3
+# The PDF has text if its probe pages hold at least this many characters in all.
+MIN_CHARS = 100
+
+
 class Segment(BaseModel):
     """A run of text on one line with no wide gap in it."""
 

@@ -36,8 +36,8 @@ creates one converter for each layer and keeps them as its attributes `metadata`
 * The static `Parser.has_text` reports whether the document has a class container.
 
 A document with no class container, such as an item that exists only as a PDF, yields metadata
-only. `parse_metadata` serves that case, and the PDF fallbacks in `model.pdf` build on it. A
-parser can convert any number of documents in turn. `Parser.parse` lists the steps it takes.
+only. `parse_metadata` serves that case, and the PDF fallbacks in `model.legislation.pdf` build on
+it. A parser can convert any number of documents in turn. `Parser.parse` lists the steps it takes.
 
 `drift.py` holds `Drift`, which records what the document contains that the model does not
 understand. It is available as `Parser.drift`. Nothing in this package raises on unfamiliar
