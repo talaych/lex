@@ -17,7 +17,6 @@ from lxml.etree import _Element
 
 from model.clml.xml import (
     COMMON_ATTRIBUTES,
-    attrs as attributes,
     check_attributes,
     children,
     flag,
@@ -25,6 +24,9 @@ from model.clml.xml import (
     parse_date,
     parse_extent,
     part_attrs,
+)
+from model.clml.xml import (
+    attrs as attributes,
 )
 from model.content import Amendment, Block, Elision, Image, Inline, NoteRef, Text
 from model.extent import Extent

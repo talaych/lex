@@ -14,7 +14,7 @@ from lxml.etree import _Element
 
 from model.clml.drift import Drift
 from model.clml.xml import ATOM, child_text, parse_value
-from scraper.http import FetchError, Fetcher
+from scraper.http import Fetcher, FetchError
 
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 

@@ -17,8 +17,8 @@ from lxml.etree import _Element
 
 from model.clml.provisions import CLASS_CONTAINERS, GROUPS, PARA_WRAPPERS, STRUCTURAL_KINDS
 from model.clml.xml import (
-    attrs,
     COMMON_ATTRIBUTES,
+    attrs,
     build_node,
     check_attributes,
     check_children,

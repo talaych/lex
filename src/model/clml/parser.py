@@ -32,11 +32,13 @@ from model.clml.xml import (
     element_text,
     find_first,
     local,
-    attrs as attributes,
     parse_date,
     parse_extent,
     parse_value,
     part_attrs,
+)
+from model.clml.xml import (
+    attrs as attributes,
 )
 from model.extent import Extent
 from model.identity import LegislationId, normalise_uri

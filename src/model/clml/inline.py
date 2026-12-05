@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Literal
 from lxml.etree import _Element
 
 from model.clml.xml import (
-    attrs,
     COMMON_ATTRIBUTES,
+    attrs,
     build_node,
     check_attributes,
     check_children,
