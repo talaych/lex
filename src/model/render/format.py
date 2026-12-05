@@ -15,13 +15,31 @@ def number_label(provision: Provision) -> str:
     """Returns the provision's number as it is printed.
 
     The printed form is the bare number with its punctuation. The punctuation is taken from
-    `punc_before` and `punc_after` when they are set. Otherwise it is implied by the level: a
-    full stop after a top-level provision and brackets for lower levels.
+    `punc_before` and `punc_after` when they are set, and an empty string suppresses it.
+    Otherwise it is implied by the level: a full stop after a top-level provision and brackets
+    for lower levels. A provision with no level, such as a part or a schedule, has none.
 
     Args:
         provision: The provision whose number is wanted.
+
+    Returns:
+        The printed number, or an empty string if the provision has none.
     """
-    raise NotImplementedError
+    number = provision.number
+    if not number:
+        return ""
+    level = provision.level
+    if level is None:
+        before, after = "", ""
+    elif level == 1:
+        before, after = "", "."
+    else:
+        before, after = "(", ")"
+    if provision.punc_before is not None:
+        before = provision.punc_before
+    if provision.punc_after is not None:
+        after = provision.punc_after
+    return f"{before}{number}{after}"
 
 
 def list_label(block: ListBlock, index: int, item: ListItem) -> str:

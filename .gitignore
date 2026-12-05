@@ -249,3 +249,6 @@ src/backend/_version.py
 
 # Frontend build artifacts
 app/tsconfig.tsbuildinfo
+
+# Deployment-only tooling and settings
+tooling/

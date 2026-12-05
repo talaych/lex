@@ -1,0 +1,253 @@
+"""The reader: hybrid search over the provisions collection, and lookups by field.
+
+`Searcher` queries the alias that `Index.publish` sets, and reads the spec from the collection
+that the alias points to, so a query is always embedded the way the records were. It is
+asynchronous, for a server. The dense query vector is made with the embedder, off the event loop,
+and kept for repeated queries.
+
+A search is a sparse query, and a dense one when the spec has a dense model, joined by rank fusion
+(`dbsf` or `rrf`) inside Qdrant. `lookup` reads records by their fields, in document order.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+from qdrant_client import AsyncQdrantClient, models
+
+from index.embed import Embedder
+from index.records import Kind
+from index.spec import EmbeddingSpec
+from index.writer import DENSE, SPARSE
+
+Fusion = Literal["dbsf", "rrf"]
+
+_FUSION = {"dbsf": models.Fusion.DBSF, "rrf": models.Fusion.RRF}
+
+
+class Filters(BaseModel):
+    """Conditions on records. Every condition that is set must hold."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kinds: list[Kind] | None = None
+    items: list[str] | None = None  # paths, such as `ukpga/2018/12`
+    types: list[str] | None = None
+    categories: list[str] | None = None
+    legislatures: list[str] | None = None
+    year_from: int | None = None
+    year_to: int | None = None
+    # Provisions whose extent includes at least one of these regions (`E`, `W`, `S`, `N.I.`).
+    extent: list[str] | None = None
+    exclude_status: list[str] | None = None  # leaves out provisions with any of these statuses
+    confers_power: bool | None = None
+    commentary_types: list[str] | None = None  # provisions with a note of any of these types
+    parts: list[str] | None = None  # `body`, `schedule`, ...
+    title: str | None = None  # documents whose title has all of these words
+    uri: str | None = None  # the provision's own URI
+    ancestor: str | None = None  # provisions below this container's URI
+
+    def to_qdrant(self) -> models.Filter | None:
+        """Returns the Qdrant filter, or None if no condition is set."""
+        must: list[models.Condition] = []
+        must_not: list[models.Condition] = []
+        for key, values in (
+            ("kind", self.kinds),
+            ("item", self.items),
+            ("type", self.types),
+            ("category", self.categories),
+            ("legislature", self.legislatures),
+            ("extent", self.extent),
+            ("commentary_types", self.commentary_types),
+            ("part", self.parts),
+        ):
+            if values:
+                must.append(models.FieldCondition(key=key, match=models.MatchAny(any=values)))
+        if self.year_from is not None or self.year_to is not None:
+            must.append(
+                models.FieldCondition(
+                    key="year", range=models.Range(gte=self.year_from, lte=self.year_to)
+                )
+            )
+        if self.exclude_status:
+            must_not.append(
+                models.FieldCondition(key="status", match=models.MatchAny(any=self.exclude_status))
+            )
+        if self.confers_power is not None:
+            must.append(
+                models.FieldCondition(
+                    key="confers_power", match=models.MatchValue(value=self.confers_power)
+                )
+            )
+        if self.title:
+            must.append(models.FieldCondition(key="title", match=models.MatchText(text=self.title)))
+        if self.uri:
+            must.append(models.FieldCondition(key="uri", match=models.MatchValue(value=self.uri)))
+        if self.ancestor:
+            must.append(
+                models.FieldCondition(key="ancestors", match=models.MatchValue(value=self.ancestor))
+            )
+        return models.Filter(must=must, must_not=must_not) if must or must_not else None
+
+
+class Hit(BaseModel):
+    """A record found by a search or a lookup."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    score: float | None = None  # None for a lookup
+    payload: dict[str, Any]
+
+
+class Searcher:
+    """Searches the collection that an alias points to."""
+
+    def __init__(
+        self,
+        client: AsyncQdrantClient,
+        name: str,
+        embedder: Embedder | None = None,
+        *,
+        query_cache_size: int = 2048,
+    ) -> None:
+        """Sets up the searcher.
+
+        Args:
+            client: The Qdrant client.
+            name: The alias, such as `lex_provisions`.
+            embedder: The embedder for dense queries. It must be the one of the collection's
+                spec if that has a dense model.
+            query_cache_size: How many dense query vectors to keep.
+        """
+        self._client = client
+        self._name = name
+        self._embedder = embedder
+        self._spec: EmbeddingSpec | None = None
+        self._cache: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
+        self._cache_size = query_cache_size
+
+    async def spec(self) -> EmbeddingSpec:
+        """Returns the spec of the collection, which is read once."""
+        if self._spec is None:
+            info = await self._client.get_collection(self._name)
+            metadata = info.config.metadata or {}
+            self._spec = EmbeddingSpec.model_validate(metadata["spec"])
+            dense = self._spec.dense_model
+            if dense is not None and (
+                self._embedder is None
+                or self._embedder.model != dense
+                or self._embedder.dimensions != self._spec.dimensions
+            ):
+                raise ValueError("the collection has dense vectors and the embedder is not theirs")
+        return self._spec
+
+    async def search(
+        self,
+        query: str,
+        filters: Filters | None = None,
+        *,
+        limit: int = 10,
+        offset: int = 0,
+        fusion: Fusion = "dbsf",
+        candidates: int | None = None,
+    ) -> list[Hit]:
+        """Finds records for a query.
+
+        Args:
+            query: The text to search for.
+            filters: Conditions on the records.
+            limit: The most records to return.
+            offset: How many of the best records to skip.
+            fusion: How the dense and sparse ranks are joined: `dbsf` or `rrf`.
+            candidates: How many records each of the two queries gives to the fusion. The default
+                is five times `limit` plus `offset`, at least 50.
+
+        Returns:
+            The records, best first.
+
+        Raises:
+            ValueError: If the query is blank.
+        """
+        condition = (filters or Filters()).to_qdrant()
+        if not query.strip():
+            raise ValueError("the query is blank; use `lookup` to read records by their fields")
+        spec = await self.spec()
+        sparse_query = models.Document(text=query, model=spec.sparse_model)
+        if spec.dense_model is None:
+            response = await self._client.query_points(
+                self._name,
+                query=sparse_query,
+                using=SPARSE,
+                query_filter=condition,
+                limit=limit,
+                offset=offset,
+                with_payload=True,
+            )
+        else:
+            depth = candidates or max(50, 5 * (limit + offset))
+            prefetch = [
+                models.Prefetch(query=await self._dense(spec, query), using=DENSE, limit=depth),
+                models.Prefetch(query=sparse_query, using=SPARSE, limit=depth),
+            ]
+            response = await self._client.query_points(
+                self._name,
+                prefetch=prefetch,
+                query=models.FusionQuery(fusion=_FUSION[fusion]),
+                query_filter=condition,
+                limit=limit,
+                offset=offset,
+                with_payload=True,
+            )
+        return [Hit(id=str(p.id), score=p.score, payload=p.payload or {}) for p in response.points]
+
+    async def lookup(self, filters: Filters, *, limit: int = 10_000) -> list[Hit]:
+        """Returns the records that match the filters, in document order, with no scores.
+
+        This reads every match up to `limit` and sorts them, so it is for the records of an item
+        or of a container, not for a filter that matches much of the collection.
+        """
+        condition = filters.to_qdrant()
+        hits: list[Hit] = []
+        position = None
+        while len(hits) < limit:
+            points, position = await self._client.scroll(
+                self._name,
+                scroll_filter=condition,
+                limit=min(limit - len(hits), 1000),
+                offset=position,
+                with_payload=True,
+                with_vectors=False,
+            )
+            hits.extend(Hit(id=str(p.id), payload=p.payload or {}) for p in points)
+            if position is None:
+                break
+        return sorted(hits, key=_document_order)
+
+    async def document(self, item: str) -> Hit | None:
+        """Returns the document record of an item, or None if it is not indexed."""
+        hits = await self.lookup(Filters(items=[item], kinds=["document"]), limit=1)
+        return hits[0] if hits else None
+
+    async def _dense(self, spec: EmbeddingSpec, query: str) -> list[float]:
+        """Returns the dense vector of a query, from the cache if it was made before."""
+        key = (spec.id, query)
+        cached = self._cache.get(key)
+        if cached is not None:
+            self._cache.move_to_end(key)
+            return cached
+        assert self._embedder is not None
+        vector = (await asyncio.to_thread(self._embedder.embed, [query]))[0]
+        self._cache[key] = vector
+        if len(self._cache) > self._cache_size:
+            self._cache.popitem(last=False)
+        return vector
+
+
+def _document_order(hit: Hit) -> tuple[int, int, int]:
+    """Sorts a document record first, then provision records by position and chunk."""
+    payload = hit.payload
+    return (payload.get("kind") != "document", payload.get("order", 0), payload.get("chunk", 0))

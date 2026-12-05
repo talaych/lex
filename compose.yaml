@@ -1,4 +1,5 @@
-# Local services for running the scraper: Postgres for its state.
+# Local services for running the scraper and the index: Postgres for the scraper's state, and
+# Qdrant for the index.
 services:
   postgres:
     image: postgres:16
@@ -15,5 +16,14 @@ services:
       interval: 5s
       retries: 10
 
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    ports:
+      - "6340:6333"
+      - "6341:6334"
+    volumes:
+      - lex-qdrant:/qdrant/storage
+
 volumes:
   lex-postgres:
+  lex-qdrant:

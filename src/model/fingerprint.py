@@ -170,7 +170,7 @@ def fingerprint(legislation: Legislation) -> Fingerprint:
     )
     return Fingerprint(
         metadata=_hash(_canonical(outside)),
-        provisions={key: ProvisionPrint.of(p) for key, p in _keyed(legislation.body)},
+        provisions={key: ProvisionPrint.of(p) for key, p in keyed(legislation.body)},
     )
 
 
@@ -300,8 +300,10 @@ def _base_key(provision: Provision, parent: str) -> str:
     return f"{parent}/{provision.tag}"
 
 
-def _keyed(body: list[Provision]) -> Iterator[tuple[str, Provision]]:
+def keyed(body: list[Provision]) -> Iterator[tuple[str, Provision]]:
     """Yields every provision with its key, in document order.
+
+    The keys are those of `Fingerprint.provisions`, which `diff` reports changes by.
 
     A provision comes before its children, and its concurrent variants follow the whole subtree of
     its children.
