@@ -1,10 +1,10 @@
-"""Choice of which documents of an item are notes to fetch, and by which route.
+"""Choice of which documents of an item are explanatory notes to fetch, and by which route.
 
 The metadata of an item lists its explanatory notes in one of two shapes. The notes resource
 (`ukm:Note`) has only an address, and says nothing about the form that the notes take: the site
 serves it as XML (`AssociatedDocument.has_xml`), as static HTML pages, or as a stub that points to
 a PDF. The PDF renditions (`ukm:Alternatives` under `ukm:Notes`) are files, with a date, a size
-and a title. `choose_notes` picks the documents, `routes` says how to try each, and
+and a title. `choose_explanatory_notes` picks the documents, `routes` says how to try each, and
 `is_fallback` says which PDFs are used only when the resource gave nothing.
 
 The choice is made from the metadata alone, so it needs no request. A document can still turn out
@@ -17,13 +17,13 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
+from model.explanatory_notes.explanatory_note import ExplanatoryNoteKind
 from model.legislation import AssociatedDocument, AssociatedKind, AttachedTo, LegislationMetadata
-from model.notes.note import NoteKind
 from model.registry import Category, UnknownDocumentType, get_type
 
 
-class NoteRoute(StrEnum):
-    """A way of obtaining the text of a note."""
+class ExplanatoryNoteRoute(StrEnum):
+    """A way of obtaining the text of an explanatory note."""
 
     XML = "xml"  # `<notes>/data.xml`, the XML of the whole note
     HTML = "html"  # `<notes>/division/<k>/index.htm`, the pages of its divisions
@@ -36,20 +36,20 @@ _LANGUAGE = re.compile(r"_([a-z]{2})(?:_\d+)?\.pdf$", re.IGNORECASE)
 # The code that starts the file name of a PDF, which says what kind of document it is.
 _CODE = re.compile(r"/([a-z]+)_[^/]*$", re.IGNORECASE)
 _CODES = {
-    "uksiem": NoteKind.EXPLANATORY_MEMORANDUM,
-    "nisrem": NoteKind.EXPLANATORY_MEMORANDUM,
-    "ssien": NoteKind.EXECUTIVE_NOTE,
-    "ssipn": NoteKind.POLICY_NOTE,
-    "ssirpn": NoteKind.POLICY_NOTE,
+    "uksiem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
+    "nisrem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
+    "ssien": ExplanatoryNoteKind.EXECUTIVE_NOTE,
+    "ssipn": ExplanatoryNoteKind.POLICY_NOTE,
+    "ssirpn": ExplanatoryNoteKind.POLICY_NOTE,
 }
 _TITLES = (
-    ("memorandum", NoteKind.EXPLANATORY_MEMORANDUM),
-    ("policy note", NoteKind.POLICY_NOTE),
-    ("executive note", NoteKind.EXECUTIVE_NOTE),
+    ("memorandum", ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM),
+    ("policy note", ExplanatoryNoteKind.POLICY_NOTE),
+    ("executive note", ExplanatoryNoteKind.EXECUTIVE_NOTE),
 )
 
 
-def choose_notes(metadata: LegislationMetadata) -> list[AssociatedDocument]:
+def choose_explanatory_notes(metadata: LegislationMetadata) -> list[AssociatedDocument]:
     """Chooses the documents of an item that are its explanatory notes.
 
     A document is a candidate if it is of kind `EXPLANATORY_NOTE` and attached to the item (a
@@ -78,7 +78,9 @@ def choose_notes(metadata: LegislationMetadata) -> list[AssociatedDocument]:
     return list(chosen.values())
 
 
-def routes(metadata: LegislationMetadata, document: AssociatedDocument) -> tuple[NoteRoute, ...]:
+def routes(
+    metadata: LegislationMetadata, document: AssociatedDocument
+) -> tuple[ExplanatoryNoteRoute, ...]:
     """Returns the routes to try for a chosen document, in order.
 
     A PDF has the one route, the PDF. A notes resource has XML if the metadata gives it a
@@ -90,16 +92,16 @@ def routes(metadata: LegislationMetadata, document: AssociatedDocument) -> tuple
 
     Args:
         metadata: The metadata of the item.
-        document: One of the documents that `choose_notes` returned.
+        document: One of the documents that `choose_explanatory_notes` returned.
 
     Returns:
         The routes, possibly none.
     """
     if document.is_file:
-        return (NoteRoute.PDF,)
-    found = [NoteRoute.XML] if document.has_xml else []
+        return (ExplanatoryNoteRoute.PDF,)
+    found = [ExplanatoryNoteRoute.XML] if document.has_xml else []
     if _category(metadata) is Category.PRIMARY:
-        found.append(NoteRoute.HTML)
+        found.append(ExplanatoryNoteRoute.HTML)
     return tuple(found)
 
 
@@ -113,18 +115,21 @@ def is_fallback(metadata: LegislationMetadata, document: AssociatedDocument) -> 
 
     Args:
         metadata: The metadata of the item.
-        document: One of the documents that `choose_notes` returned.
+        document: One of the documents that `choose_explanatory_notes` returned.
 
     Returns:
         True if the document is a fallback.
     """
     return document.is_file and any(
-        not other.is_file and routes(metadata, other) for other in choose_notes(metadata)
+        not other.is_file and routes(metadata, other)
+        for other in choose_explanatory_notes(metadata)
     )
 
 
-def note_kind(metadata: LegislationMetadata, document: AssociatedDocument) -> NoteKind:
-    """Returns the kind of note that a chosen document is.
+def explanatory_note_kind(
+    metadata: LegislationMetadata, document: AssociatedDocument
+) -> ExplanatoryNoteKind:
+    """Returns the kind of explanatory note that a chosen document is.
 
     The kind is read from the code that starts a PDF's file name (`uksiem` for an explanatory
     memorandum, `ssipn` for a policy note), else from its title, else from the item: a memorandum
@@ -132,7 +137,7 @@ def note_kind(metadata: LegislationMetadata, document: AssociatedDocument) -> No
 
     Args:
         metadata: The metadata of the item.
-        document: One of the documents that `choose_notes` returned.
+        document: One of the documents that `choose_explanatory_notes` returned.
 
     Returns:
         The kind.
@@ -144,8 +149,8 @@ def note_kind(metadata: LegislationMetadata, document: AssociatedDocument) -> No
         if text in title:
             return kind
     if _category(metadata) is Category.SECONDARY:
-        return NoteKind.EXPLANATORY_MEMORANDUM
-    return NoteKind.EXPLANATORY_NOTE
+        return ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM
+    return ExplanatoryNoteKind.EXPLANATORY_NOTE
 
 
 def _welsh(document: AssociatedDocument) -> bool:

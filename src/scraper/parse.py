@@ -42,10 +42,10 @@ from utils.blobs import RawStore
 # entirely changed.
 PARSE_VERSION = "4"
 
-# The same for the notes of an item (`scraper.parse_notes`): an item whose notes were parsed with
-# another value is pending a notes parse. It is raised whenever a change to the notes model or to
-# one of the notes converters can alter the output.
-NOTES_PARSE_VERSION = "1"
+# The same for the explanatory notes of an item (`scraper.parse_explanatory_notes`): an item whose
+# notes were parsed with another value is pending an explanatory notes parse. It is raised whenever
+# a change to the explanatory notes model or to one of its converters can alter the output.
+EXPLANATORY_NOTES_PARSE_VERSION = "1"
 
 _PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_VISION)
 

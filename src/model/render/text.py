@@ -15,9 +15,9 @@ from collections.abc import Sequence
 from pydantic import BaseModel
 
 from model import content
+from model.explanatory_notes.explanatory_note import ExplanatoryNote
 from model.extent import Extent
 from model.legislation import Legislation
-from model.notes.note import Note
 from model.provision import Content, Provision
 from model.render.format import number_label
 
@@ -37,7 +37,7 @@ _INLINE = (
 
 
 def to_text(
-    node: Legislation | Note | Provision,
+    node: Legislation | ExplanatoryNote | Provision,
     *,
     include_children: bool = True,
     include_titles: bool = True,
@@ -60,7 +60,7 @@ def to_text(
 
 
 def to_lines(
-    node: Legislation | Note | Provision,
+    node: Legislation | ExplanatoryNote | Provision,
     *,
     include_children: bool = True,
     include_titles: bool = True,
@@ -70,7 +70,7 @@ def to_lines(
     A provision's lines start with its number and title.
     """
     lines = _Lines(include_children, include_titles)
-    if isinstance(node, Legislation | Note):
+    if isinstance(node, Legislation | ExplanatoryNote):
         for provision in node.body:
             _provision(provision, lines)
     else:

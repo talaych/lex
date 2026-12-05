@@ -24,21 +24,21 @@ from qdrant_client import AsyncQdrantClient
 from api import outline, schemas
 from api.config import Settings
 from api.documents import Documents
-from api.notes import (
-    NotesUnavailable,
+from api.explanatory_notes import (
+    ExplanatoryNotesUnavailable,
+    ExplanatoryNotes,
     NoText,
-    Notes,
     explains,
     group,
     link,
     passage_out,
-    provision_notes,
+    provision_explanatory_notes,
     ref,
 )
 from api.search import (
     search_content,
+    search_explanatory_notes,
     search_legislation,
-    search_notes,
     search_provisions,
     summary,
 )
@@ -82,7 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store = open_raw_store(settings.raw_store)
         app.state.searcher = searcher
         app.state.documents = Documents(searcher, store, settings.document_cache_size)
-        app.state.notes = Notes(
+        app.state.explanatory_notes = ExplanatoryNotes(
             Searcher(client, settings.auxiliary_index_name, embedder),
             client,
             settings.auxiliary_index_name,
@@ -98,8 +98,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    @app.exception_handler(NotesUnavailable)
-    async def notes_unavailable(request: Request, error: NotesUnavailable) -> JSONResponse:
+    @app.exception_handler(ExplanatoryNotesUnavailable)
+    async def explanatory_notes_unavailable(
+        request: Request, error: ExplanatoryNotesUnavailable
+    ) -> JSONResponse:
         return JSONResponse({"detail": f"{error}; notes cannot be read yet"}, status_code=503)
 
     _routes(app)
@@ -114,13 +116,13 @@ def _documents(request: Request) -> Documents:
     return request.app.state.documents
 
 
-def _notes(request: Request) -> Notes:
-    return request.app.state.notes
+def _explanatory_notes(request: Request) -> ExplanatoryNotes:
+    return request.app.state.explanatory_notes
 
 
 _SEARCHER = Annotated[Searcher, Depends(_searcher)]
 _DOCUMENTS = Annotated[Documents, Depends(_documents)]
-_NOTES = Annotated[Notes, Depends(_notes)]
+_EXPLANATORY_NOTES = Annotated[ExplanatoryNotes, Depends(_explanatory_notes)]
 
 
 def _path(value: str) -> str:
@@ -145,7 +147,7 @@ async def _load(documents: Documents, item: str) -> Legislation:
 
 def _routes(app: FastAPI) -> None:
     @app.get("/health")
-    async def health(searcher: _SEARCHER, notes: _NOTES) -> dict[str, str]:
+    async def health(searcher: _SEARCHER, explanatory_notes: _EXPLANATORY_NOTES) -> dict[str, str]:
         """Checks that the index can be read, and says which embedding it holds.
 
         `notes` says whether the notes collection exists, which the rest does not depend on.
@@ -158,7 +160,7 @@ def _routes(app: FastAPI) -> None:
         return {
             "status": "ok",
             "embedding": spec.id,
-            "notes": "ok" if await notes.available() else "unavailable",
+            "notes": "ok" if await explanatory_notes.available() else "unavailable",
         }
 
     @app.post("/provisions/search", tags=["search"])
@@ -200,7 +202,9 @@ def _routes(app: FastAPI) -> None:
         return await search_content(searcher, request)
 
     @app.post("/notes/search", tags=["search"])
-    async def notes_search(request: schemas.NoteSearch, notes: _NOTES) -> list[schemas.NoteHit]:
+    async def explanatory_notes_search(
+        request: schemas.ExplanatoryNoteSearch, explanatory_notes: _EXPLANATORY_NOTES
+    ) -> list[schemas.ExplanatoryNoteHit]:
         """Finds the passages of explanatory notes, memoranda and policy notes.
 
         Use this to find what a note says about something, in the notes' own words. A result is
@@ -210,7 +214,7 @@ def _routes(app: FastAPI) -> None:
         describe an Act as enacted. The filters narrow by item (type, year, legislature), and by
         kind and form of note.
         """
-        return await search_notes(notes, request)
+        return await search_explanatory_notes(explanatory_notes, request)
 
     @app.get("/legislation", tags=["legislation"])
     async def legislation(item: _ITEM, documents: _DOCUMENTS) -> LegislationMetadata:
@@ -314,25 +318,27 @@ def _routes(app: FastAPI) -> None:
         ]
 
     @app.get("/legislation/notes", tags=["notes"])
-    async def legislation_notes(item: _ITEM, notes: _NOTES) -> schemas.Notes:
+    async def legislation_explanatory_notes(
+        item: _ITEM, explanatory_notes: _EXPLANATORY_NOTES
+    ) -> schemas.ExplanatoryNotes:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
         An item has none, one or several. Each says what it was read from, whether it has text,
         how many of its passages are joined to a provision of the item, and where to read it.
         """
         path = _path(item)
-        records = await notes.of_item(path)
-        return schemas.Notes(
+        records = await explanatory_notes.of_item(path)
+        return schemas.ExplanatoryNotes(
             item=path,
             document=summary(records[0].payload) if records else None,
-            notes=[await notes.info(record) for record in records],
+            notes=[await explanatory_notes.info(record) for record in records],
         )
 
     @app.get("/legislation/notes/passages", tags=["notes"])
-    async def legislation_notes_passages(
+    async def legislation_explanatory_notes_passages(
         documents: _DOCUMENTS,
         searcher: _SEARCHER,
-        notes: _NOTES,
+        explanatory_notes: _EXPLANATORY_NOTES,
         item: Annotated[str | None, Query(description="Needed with `number`.")] = None,
         uri: Annotated[
             str | None,
@@ -346,7 +352,7 @@ def _routes(app: FastAPI) -> None:
             bool, Query(description="Include the passages that only mention the provision.")
         ] = False,
         format: _FORMAT = "text",
-    ) -> list[schemas.ProvisionNotes]:
+    ) -> list[schemas.ProvisionExplanatoryNotes]:
         """Returns the passages of the item's notes that explain a provision.
 
         The provision is chosen as for `/legislation/provisions`. A passage explains it if its
@@ -370,13 +376,13 @@ def _routes(app: FastAPI) -> None:
         if not found:
             raise HTTPException(404, "no such provision")
         about = summary(_summary_fields(document))
-        records = {r.payload["note"]: r for r in await notes.of_item(document.id.path)}
+        records = {r.payload["note"]: r for r in await explanatory_notes.of_item(document.id.path)}
         results = []
         try:
             for located in found:
                 results.append(
-                    await provision_notes(
-                        notes,
+                    await provision_explanatory_notes(
+                        explanatory_notes,
                         searcher,
                         document,
                         located,
@@ -391,20 +397,20 @@ def _routes(app: FastAPI) -> None:
         return results
 
     @app.get("/legislation/notes/passage", tags=["notes"])
-    async def legislation_notes_passage(
+    async def legislation_explanatory_notes_passage(
         note: _NOTE,
         key: Annotated[str, Query(description="The passage's `key`, from a result.", min_length=1)],
-        notes: _NOTES,
+        explanatory_notes: _EXPLANATORY_NOTES,
         format: _FORMAT = "text",
     ) -> schemas.PassageRead:
         """Returns one passage of a note, whole: a search result is cut at 2,000 characters."""
-        record = await notes.record(note)
-        hits = await notes.passage(note, key) if record else []
+        record = await explanatory_notes.record(note)
+        hits = await explanatory_notes.passage(note, key) if record else []
         if record is None or not hits:
             raise HTTPException(404, f"no such passage {key!r} in {note!r}")
         [found] = group(hits)
         try:
-            [text] = await notes.texts(record, [found], format)
+            [text] = await explanatory_notes.texts(record, [found], format)
         except LookupError as error:
             raise HTTPException(503, f"{error}; the item may be being updated") from None
         payload = found.payload
@@ -416,19 +422,19 @@ def _routes(app: FastAPI) -> None:
         )
 
     @app.get("/legislation/notes/text", tags=["notes"])
-    async def legislation_notes_text(
-        note: _NOTE, notes: _NOTES, format: _FORMAT = "text"
-    ) -> schemas.NoteText:
+    async def legislation_explanatory_notes_text(
+        note: _NOTE, explanatory_notes: _EXPLANATORY_NOTES, format: _FORMAT = "text"
+    ) -> schemas.ExplanatoryNoteText:
         """Returns the whole text of a note, rendered from its parsed form.
 
         A PDF that has no usable text layer has no text and gets a 409: read its file from
         `/legislation/notes/original`, or the addresses in `urls`.
         """
-        record = await notes.record(note)
+        record = await explanatory_notes.record(note)
         if record is None:
             raise HTTPException(404, f"no such note {note!r}")
         try:
-            text = await notes.render(record, format)
+            text = await explanatory_notes.render(record, format)
         except NoText:
             raise HTTPException(
                 409,
@@ -437,7 +443,7 @@ def _routes(app: FastAPI) -> None:
             ) from None
         except LookupError as error:
             raise HTTPException(503, f"{error}; the item may be being updated") from None
-        return schemas.NoteText(
+        return schemas.ExplanatoryNoteText(
             document=summary(record.payload),
             note=ref(record.payload),
             format=format,
@@ -458,23 +464,25 @@ def _routes(app: FastAPI) -> None:
             }
         },
     )
-    async def legislation_notes_original(note: _NOTE, notes: _NOTES) -> Response:
+    async def legislation_explanatory_notes_original(
+        note: _NOTE, explanatory_notes: _EXPLANATORY_NOTES
+    ) -> Response:
         """Returns the file that a note was read from, as it was downloaded.
 
         That is the XML (`application/xml`) or the PDF (`application/pdf`). An HTML note is
         several pages, which are not served: the response is JSON that lists their addresses on
         legislation.gov.uk. The PDF is untrusted data, served so that it is never run or sniffed.
         """
-        record = await notes.record(note)
+        record = await explanatory_notes.record(note)
         if record is None:
             raise HTTPException(404, f"no such note {note!r}")
         try:
-            found = await notes.original(record)
+            found = await explanatory_notes.original(record)
         except LookupError as error:
             raise HTTPException(503, f"{error}; the note may be being updated") from None
         if found is None:
             return JSONResponse(
-                schemas.NoteFiles(
+                schemas.ExplanatoryNoteFiles(
                     note=ref(record.payload),
                     urls=record.payload.get("urls", []),
                     detail="this note is several files, or none is held: read them at `urls`",

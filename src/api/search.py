@@ -1,11 +1,11 @@
-"""Search: provisions, documents by their own record, documents by their provisions, and notes."""
+"""Search: provisions, documents by their own record, by their provisions, and explanatory notes."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from api import schemas
-from api.notes import Notes, explains, link, ref
+from api.explanatory_notes import ExplanatoryNotes, explains, link, ref
 from api.outline import site_url
 from index.reader import Filters, Hit, Searcher
 
@@ -132,8 +132,8 @@ async def search_content(
     return results
 
 
-def note_hit(hit: Hit, titles: dict[str, str | None]) -> schemas.NoteHit:
-    """Returns a note record or a passage record of the notes collection as a search result.
+def explanatory_note_hit(hit: Hit, titles: dict[str, str | None]) -> schemas.ExplanatoryNoteHit:
+    """Returns a note or passage record of the explanatory notes collection as a search result.
 
     Args:
         hit: The record.
@@ -144,7 +144,7 @@ def note_hit(hit: Hit, titles: dict[str, str | None]) -> schemas.NoteHit:
     passage = payload["kind"] == "passage"
     text = payload.get("text")
     named = explains(payload)
-    return schemas.NoteHit(
+    return schemas.ExplanatoryNoteHit(
         document=summary(payload),
         kind=payload["kind"],
         note=ref(payload, titles.get(note)),
@@ -168,8 +168,10 @@ def note_hit(hit: Hit, titles: dict[str, str | None]) -> schemas.NoteHit:
     )
 
 
-async def search_notes(notes: Notes, request: schemas.NoteSearch) -> list[schemas.NoteHit]:
-    """Finds passages of notes, and notes by their title.
+async def search_explanatory_notes(
+    explanatory_notes: ExplanatoryNotes, request: schemas.ExplanatoryNoteSearch
+) -> list[schemas.ExplanatoryNoteHit]:
+    """Finds passages of explanatory notes, and explanatory notes by their title.
 
     Passages carry no `has_text`, so that filter chooses the kind of record: the passages of notes
     that have text, or the records of notes that have none.
@@ -180,7 +182,7 @@ async def search_notes(notes: Notes, request: schemas.NoteSearch) -> list[schema
         kinds = ["passage"]
     elif filters.has_text is False:
         kinds, more = ["note"], {"has_text": False}
-    hits = await notes.search(
+    hits = await explanatory_notes.search(
         request.query,
         index_filters(filters.model_copy(update={"has_text": None}), kinds=kinds, **more),
         limit=request.limit,
@@ -188,6 +190,6 @@ async def search_notes(notes: Notes, request: schemas.NoteSearch) -> list[schema
         fusion=request.fusion,
         mode=request.mode,
     )
-    records = await notes.records(sorted({h.payload["note"] for h in hits}))
+    records = await explanatory_notes.records(sorted({h.payload["note"] for h in hits}))
     titles = {note: record.payload.get("heading") for note, record in records.items()}
-    return [note_hit(hit, titles) for hit in hits]
+    return [explanatory_note_hit(hit, titles) for hit in hits]

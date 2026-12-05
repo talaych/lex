@@ -37,7 +37,7 @@ class ProvisionKind(StrEnum):
     CHAPTER = "chapter"
     # An EU heading level with no generic equivalent (`EUTitle`, `EUSection`, `EUSubsection`),
     # and `Division`, which holds one recital of an EU preamble.
-    DIVISION = "division"  # also a division of a note (`model.notes`)
+    DIVISION = "division"  # also a division of a note (`model.explanatory_notes`)
     CROSSHEADING = "crossheading"  # Pblock
     SUBHEADING = "subheading"  # PsubBlock
     GROUP = "group"  # P1group: a heading shared by one or more P1 provisions

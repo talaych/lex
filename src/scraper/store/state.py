@@ -23,22 +23,26 @@ columns of the item, because there is one collection per embedding spec and a ne
 while the old one serves. The row holds the fingerprint and the parsed model's hash that the target
 was written for, and an item is pending for the target until both match the item's.
 
-The notes of an item (explanatory notes, memoranda and policy notes) are a separate track with
-their own columns, failure count and lease, so that a notes stage neither blocks nor is blocked by
-the item's other stages, and a failing notes fetch never demotes its legislation:
+The explanatory notes of an item (explanatory notes, memoranda and policy notes) are a separate
+track with their own columns, failure count and lease, so that an explanatory notes stage neither
+blocks nor is blocked by the item's other stages, and a failing explanatory notes fetch never
+demotes its legislation:
 
-    fetch notes   `notes_stale` is set, or the marker of the notes that the metadata lists
-                  (`notes_marker`) is not the one at the last notes fetch (`notes_fetched_marker`)
-    parse notes   the item has notes and a parsed model, and `notes_parsed_key` is not made of the
-                  current `notes_hash`, `model_hash` and notes parse version
-    index notes   for a target (the notes collection), the item's notes are parsed as they are now
-                  and the target does not hold the item's `notes_parsed_key` for the current
-                  embedding spec; or the item has no notes any more and the target holds some
+    fetch explanatory notes   `notes_stale` is set, or the marker of the notes that the metadata
+                  lists (`notes_marker`) is not the one at the last fetch (`notes_fetched_marker`)
+    parse explanatory notes   the item has notes and a parsed model, and `notes_parsed_key` is not
+                  made of the current `notes_hash`, `model_hash` and explanatory notes parse
+                  version
+    index explanatory notes   for a target (the explanatory notes collection), the item's notes are
+                  parsed as they are now and the target does not hold the item's
+                  `notes_parsed_key` for the current embedding spec; or the item has no notes any
+                  more and the target holds some
 
-One row of `note` for each document records what was fetched and where it is stored. What a notes
-target holds of an item is one row of `notes_indexed` (`NotesIndexedRecord`). The key of a notes
-parse is made of the item's parsed model as well as the notes, so a new parse of the item is a new
-key, and the target is written again, which changes the links of the passages and no vectors.
+One row of `note` for each document records what was fetched and where it is stored. What an
+explanatory notes target holds of an item is one row of `notes_indexed`
+(`ExplanatoryNotesIndexedRecord`). The key of an explanatory notes parse is made of the item's
+parsed model as well as the notes, so a new parse of the item is a new key, and the target is
+written again, which changes the links of the passages and no vectors.
 
 Other tables hold aliases (an id that redirects to another), discovery cursors, the snapshot of
 types, runs and the changes of each run.
@@ -57,10 +61,10 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict
 
+from model.explanatory_notes.explanatory_note import ExplanatoryNoteForm, ExplanatoryNoteKind
 from model.fingerprint import Fingerprint
 from model.identity import LegislationId
 from model.legislation import SourceKind
-from model.notes.note import NoteForm, NoteKind
 from model.registry import REGISTRY
 from scraper.config import Mode, Scope
 from scraper.feeds.listing import ListingEntry
@@ -137,14 +141,14 @@ class ItemRecord(BaseModel):
     notes_stale: bool = False
     notes_fetched_at: dt.datetime | None = None
     notes_hash: str | None = None  # of the content of every note document; None if there are none
-    # What the last notes parse was of: `notes_parse_key` of the notes, the parsed model and the
-    # notes parse version.
+    # What the last notes parse was of: `explanatory_notes_parse_key` of the notes, the parsed model
+    # and the notes parse version.
     notes_parsed_key: str | None = None
     notes_failures: int = 0  # kept apart from `failures`, which demotes the legislation stages
     notes_error: str | None = None
 
 
-class NoteRecord(BaseModel):
+class ExplanatoryNoteRecord(BaseModel):
     """One note document of an item, as fetched and stored."""
 
     model_config = ConfigDict(frozen=True)
@@ -152,8 +156,8 @@ class NoteRecord(BaseModel):
     id: LegislationId  # the item
     uri: str  # the address that the metadata gives the document, which with `id` is its key
     # `EN_XML` or `EN_HTML` as fetched, and for a PDF `PDF_RAW` until a parse reads its text layer.
-    form: NoteForm
-    kind: NoteKind
+    form: ExplanatoryNoteForm
+    kind: ExplanatoryNoteKind
     title: str | None = None  # of a PDF, as the metadata gives it
     date: dt.date | None = None  # of a PDF, as the metadata gives it
     fallback: bool = False  # a PDF of an Act's notes, used because it has no XML or HTML note
@@ -162,7 +166,7 @@ class NoteRecord(BaseModel):
     urls: list[str]  # the address of each raw file, in order
     raw_hashes: list[str]  # the raw files in the store, in the same order
     has_text: bool = False  # false for a PDF that has no usable text layer
-    model_hash: str | None = None  # the parsed `Note`, as gzipped JSON, in the raw store
+    model_hash: str | None = None  # the parsed `ExplanatoryNote`, as gzipped JSON, in the raw store
     fetched_at: dt.datetime
 
 
@@ -179,7 +183,7 @@ class IndexedRecord(BaseModel):
     indexed_at: dt.datetime
 
 
-class NotesIndexedRecord(BaseModel):
+class ExplanatoryNotesIndexedRecord(BaseModel):
     """What one notes index target holds of the notes of one item."""
 
     model_config = ConfigDict(frozen=True)
@@ -199,8 +203,10 @@ _COPIED_FIELDS = tuple(
 )
 
 
-# The fields of `NoteRecord` that are columns of `note` of the same name.
-_NOTE_FIELDS = tuple(name for name in NoteRecord.model_fields if name != "id")
+# The fields of `ExplanatoryNoteRecord` that are columns of `note` of the same name.
+_EXPLANATORY_NOTE_FIELDS = tuple(
+    name for name in ExplanatoryNoteRecord.model_fields if name != "id"
+)
 
 # The condition that makes an item pending for the index stage: it has a parsed model and the
 # target has no record of it with the same spec and fingerprint. Its placeholders are the target
@@ -217,7 +223,7 @@ _INDEX_PENDING = (
 # document lacks a model) and the target does not hold that key for the spec; or the item has no
 # notes and the target holds some, which are to be deleted. Its placeholders are the parse version,
 # the target, the spec and the target.
-_NOTES_INDEX_PENDING = (
+_EXPLANATORY_NOTES_INDEX_PENDING = (
     "((notes_hash IS NOT NULL AND model_hash IS NOT NULL"
     " AND notes_parsed_key = notes_hash || '+' || model_hash || '+' || %s"
     " AND NOT EXISTS (SELECT 1 FROM note WHERE note.path = item.path AND note.model_hash IS NULL)"
@@ -230,22 +236,22 @@ _NOTES_INDEX_PENDING = (
 # The condition that makes an item's notes pending a fetch: its metadata lists notes that have not
 # been fetched, lists none and notes were fetched, or something has marked them. An item whose
 # marker is not worked out yet is pending, and the stage works it out.
-_NOTES_FETCH_PENDING = (
+_EXPLANATORY_NOTES_FETCH_PENDING = (
     "xml_hash IS NOT NULL AND (notes_stale OR coalesce(notes_marker, '?')"
     " IS DISTINCT FROM coalesce(notes_fetched_marker, ''))"
 )
 
 
-def notes_parse_key(notes_hash: str, model_hash: str, parse_version: str) -> str:
+def explanatory_notes_parse_key(notes_hash: str, model_hash: str, parse_version: str) -> str:
     """Returns what a notes parse is of: the notes, the item's parsed model and the version.
 
-    `State.claim_notes_parse` forms the same string in SQL, so the two must agree.
+    `State.claim_explanatory_notes_parse` forms the same string in SQL, so the two must agree.
 
     Args:
         notes_hash: `ItemRecord.notes_hash`.
         model_hash: `ItemRecord.model_hash`, the item's parsed model that the links are resolved
             against.
-        parse_version: `scraper.parse.NOTES_PARSE_VERSION`.
+        parse_version: `scraper.parse.EXPLANATORY_NOTES_PARSE_VERSION`.
 
     Returns:
         The three joined by `+`.
@@ -718,22 +724,22 @@ class State:
                 (error, id.path),
             )
 
-    def release(self, ids: Iterable[LegislationId], *, notes: bool = False) -> None:
+    def release(self, ids: Iterable[LegislationId], *, explanatory_notes: bool = False) -> None:
         """Releases claimed items. Releasing an item that is not claimed is not an error.
 
         Args:
             ids: The items.
-            notes: Whether to release the lease of the notes stages, which is kept apart from the
-                lease of the others.
+            explanatory_notes: Whether to release the lease of the explanatory notes stages, which
+                is kept apart from the lease of the others.
         """
         paths = [i.path for i in ids]
-        lease = "notes_claimed_until" if notes else "claimed_until"
+        lease = "notes_claimed_until" if explanatory_notes else "claimed_until"
         with self._pool.connection() as conn:
             conn.execute(f"UPDATE item SET {lease} = NULL WHERE path = ANY(%s)", (paths,))
 
     # Notes.
 
-    def get_notes(self, id: LegislationId) -> list[NoteRecord]:
+    def get_explanatory_notes(self, id: LegislationId) -> list[ExplanatoryNoteRecord]:
         """Reads the note documents of an item.
 
         Args:
@@ -750,14 +756,14 @@ class State:
                 {"p": id.path},
             ).fetchall()
         return [
-            NoteRecord(
+            ExplanatoryNoteRecord(
                 id=LegislationId(type=row["type"], year=row["year"], number=row["number"]),
-                **{name: row[name] for name in _NOTE_FIELDS},
+                **{name: row[name] for name in _EXPLANATORY_NOTE_FIELDS},
             )
             for row in rows
         ]
 
-    def mark_notes_stale(self, ids: Iterable[LegislationId]) -> None:
+    def mark_explanatory_notes_stale(self, ids: Iterable[LegislationId]) -> None:
         """Marks the notes of items as needing a fetch, whether or not their markers have moved.
 
         An id that is an alias marks the item it redirects to. An item that is not known is left
@@ -774,7 +780,7 @@ class State:
                 {"p": paths},
             )
 
-    def claim_notes_fetch(
+    def claim_explanatory_notes_fetch(
         self, scope: Scope, limit: int, *, fetched_before: dt.datetime | None = None
     ) -> list[ItemRecord]:
         """Claims fetched items whose notes are pending a fetch.
@@ -794,7 +800,7 @@ class State:
             The claimed records, those that have failed least first and then those whose notes
             were fetched longest ago, or never.
         """
-        condition, params = _NOTES_FETCH_PENDING, []
+        condition, params = _EXPLANATORY_NOTES_FETCH_PENDING, []
         if fetched_before is not None:
             condition = (
                 f"({condition} OR (xml_hash IS NOT NULL AND notes_fetched_at < %s"
@@ -802,16 +808,18 @@ class State:
             )
             params = [fetched_before]
         return self._claim(
-            condition, params, "notes_fetched_at NULLS FIRST", scope, limit, notes=True
+            condition, params, "notes_fetched_at NULLS FIRST", scope, limit, explanatory_notes=True
         )
 
-    def claim_notes_parse(self, scope: Scope, parse_version: str, limit: int) -> list[ItemRecord]:
+    def claim_explanatory_notes_parse(
+        self, scope: Scope, parse_version: str, limit: int
+    ) -> list[ItemRecord]:
         """Claims items whose fetched notes are pending a parse.
 
         An item is pending if it has notes and a parsed model and its `notes_parsed_key` is not
-        the one that the notes, the model and `parse_version` now make (`notes_parse_key`), or a
-        note document has no parsed model. The items are leased, with the lease of the notes stages, until `release` or until the lease
-        runs out.
+        the one that the notes, the model and `parse_version` now make
+        (`explanatory_notes_parse_key`), or a note document has no parsed model. The items are
+        leased, with the lease of the notes stages, until `release` or until the lease runs out.
 
         Args:
             scope: Only items in scope.
@@ -830,21 +838,23 @@ class State:
             "notes_fetched_at",
             scope,
             limit,
-            notes=True,
+            explanatory_notes=True,
         )
 
-    def record_notes_fetch(self, record: ItemRecord, notes: list[NoteRecord]) -> None:
+    def record_explanatory_notes_fetch(
+        self, record: ItemRecord, explanatory_notes: list[ExplanatoryNoteRecord]
+    ) -> None:
         """Stores the result of a notes fetch, and clears the item's notes failure count.
 
-        The item's notes are replaced by `notes` as a whole, so a document that is no longer
-        listed or served is dropped, and an empty list records that the item has no notes. The
-        caller keeps the parsed model of a document that did not change (`NoteRecord.model_hash`)
-        and deletes the files that the new ones replace.
+        The item's notes are replaced by `explanatory_notes` as a whole, so a document that is no
+        longer listed or served is dropped, and an empty list records that the item has no notes.
+        The caller keeps the parsed model of a document that did not change
+        (`ExplanatoryNoteRecord.model_hash`) and deletes the files that the new ones replace.
 
         Args:
             record: The record with its notes fetch fields set: `notes_marker`,
                 `notes_fetched_marker`, `notes_fetched_at` and `notes_hash`.
-            notes: Every note document of the item after the fetch.
+            explanatory_notes: Every note document of the item after the fetch.
 
         Raises:
             KeyError: If the item is not known.
@@ -870,17 +880,21 @@ class State:
             conn.execute("DELETE FROM note WHERE path = %s", (record.id.path,))
             with conn.cursor() as cursor:
                 cursor.executemany(
-                    f"INSERT INTO note (path, {', '.join(_NOTE_FIELDS)})"
-                    f" VALUES (%(path)s, {', '.join(f'%({f})s' for f in _NOTE_FIELDS)})",
-                    [n.model_dump() | {"path": record.id.path} for n in notes],
+                    f"INSERT INTO note (path, {', '.join(_EXPLANATORY_NOTE_FIELDS)})"
+                    " VALUES (%(path)s, "
+                    f"{', '.join(f'%({f})s' for f in _EXPLANATORY_NOTE_FIELDS)})",
+                    [n.model_dump() | {"path": record.id.path} for n in explanatory_notes],
                 )
 
-    def record_notes_parse(self, record: ItemRecord, notes: list[NoteRecord]) -> None:
+    def record_explanatory_notes_parse(
+        self, record: ItemRecord, explanatory_notes: list[ExplanatoryNoteRecord]
+    ) -> None:
         """Stores the result of a notes parse, and clears the item's notes failure count.
 
         Args:
             record: The record with `notes_parsed_key` set.
-            notes: The note documents with their `form`, `kind`, `has_text` and `model_hash` set.
+            explanatory_notes: The note documents with their `form`, `kind`, `has_text` and
+                `model_hash` set.
 
         Raises:
             KeyError: If the item is not known.
@@ -899,11 +913,11 @@ class State:
                     " WHERE path = %s AND uri = %s",
                     [
                         (n.form, n.kind, n.has_text, n.model_hash, record.id.path, n.uri)
-                        for n in notes
+                        for n in explanatory_notes
                     ],
                 )
 
-    def claim_notes_index(
+    def claim_explanatory_notes_index(
         self, target: str, spec: str, parse_version: str, scope: Scope, limit: int
     ) -> list[ItemRecord]:
         """Claims items whose notes a notes target does not yet hold as they are now.
@@ -925,18 +939,18 @@ class State:
             parsed.
         """
         return self._claim(
-            _NOTES_INDEX_PENDING,
+            _EXPLANATORY_NOTES_INDEX_PENDING,
             [parse_version, target, spec, target],
             "notes_parsed_at NULLS FIRST",
             scope,
             limit,
-            notes=True,
+            explanatory_notes=True,
         )
 
-    def count_notes_index_pending(
+    def count_explanatory_notes_index_pending(
         self, target: str, spec: str, parse_version: str, scope: Scope
     ) -> int:
-        """Counts the items that `claim_notes_index` would claim, whether or not they are leased.
+        """Counts the items that `claim_explanatory_notes_index` would claim, leased or not.
 
         Args:
             target: The notes collection.
@@ -947,12 +961,13 @@ class State:
         in_scope, scope_params = _scope_sql(scope)
         with self._pool.connection() as conn:
             row = conn.execute(
-                f"SELECT count(*) AS n FROM item WHERE {_NOTES_INDEX_PENDING} AND {in_scope}",
+                "SELECT count(*) AS n FROM item"
+                f" WHERE {_EXPLANATORY_NOTES_INDEX_PENDING} AND {in_scope}",
                 [parse_version, target, spec, target, *scope_params],
             ).fetchone()
         return row["n"]
 
-    def record_notes_indexed(self, indexed: NotesIndexedRecord) -> None:
+    def record_explanatory_notes_indexed(self, indexed: ExplanatoryNotesIndexedRecord) -> None:
         """Stores that a target holds an item's notes as parsed, replacing any earlier record.
 
         The item's notes failure count is cleared.
@@ -973,7 +988,7 @@ class State:
                 (indexed.id.path,),
             )
 
-    def forget_notes_indexed(self, id: LegislationId, target: str) -> None:
+    def forget_explanatory_notes_indexed(self, id: LegislationId, target: str) -> None:
         """Stores that a target holds no notes of an item, after they have been deleted from it.
 
         The item's notes failure count is cleared.
@@ -991,7 +1006,7 @@ class State:
                 (id.path,),
             )
 
-    def record_notes_failure(self, id: LegislationId, error: str) -> None:
+    def record_explanatory_notes_failure(self, id: LegislationId, error: str) -> None:
         """Records that a notes stage failed on an item, leaving it pending.
 
         Only the notes failure count goes up; the item's own `failures` are not touched.
@@ -1161,7 +1176,7 @@ class State:
         scope: Scope,
         limit: int,
         *,
-        notes: bool = False,
+        explanatory_notes: bool = False,
     ) -> list[ItemRecord]:
         """Leases up to `limit` unleased items in scope that satisfy a condition.
 
@@ -1176,15 +1191,17 @@ class State:
             order: The timestamp column to order by after the failure count.
             scope: Only items in scope.
             limit: The most items to claim.
-            notes: Whether the stage is a notes stage, which takes the notes lease and orders by
-                the notes failure count, so that it neither blocks nor is blocked by the other
-                stages.
+            explanatory_notes: Whether the stage is an explanatory notes stage, which takes the
+                notes lease and orders by the notes failure count, so that it neither blocks nor
+                is blocked by the other stages.
 
         Returns:
             The claimed records, in the claim order.
         """
         lease, failures = (
-            ("notes_claimed_until", "notes_failures") if notes else ("claimed_until", "failures")
+            ("notes_claimed_until", "notes_failures")
+            if explanatory_notes
+            else ("claimed_until", "failures")
         )
         in_scope, scope_params = _scope_sql(scope)
         with self._pool.connection() as conn:

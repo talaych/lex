@@ -18,9 +18,10 @@ The model describes one version of one item of legislation. These modules define
 
 The explanatory notes that accompany an item are modelled apart from it:
 
-    notes/           `Note`: an explanatory note, memorandum or policy note of an item, as a tree
-                     of provisions with its links to the item's provisions; its `Passage`s, the
-                     units that are searched; and the choice of an item's notes to fetch
+    explanatory_notes/  `ExplanatoryNote`: an explanatory note, memorandum or policy note of an
+                     item, as a tree of provisions with its links to the item's provisions; its
+                     `Passage`s, the units that are searched; and the choice of an item's
+                     explanatory notes to fetch
 
 These packages convert a source into the model:
 
@@ -29,6 +30,6 @@ These packages convert a source into the model:
 
 The model is rendered for reading by:
 
-    render/          plain text, Markdown and HTML from a `Legislation`, a `Note` or a
+    render/          plain text, Markdown and HTML from a `Legislation`, an `ExplanatoryNote` or a
                      `Provision`
 """

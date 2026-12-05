@@ -10,8 +10,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from model.content import Amendment, Block, Citation, Elision, Inline, Link, ListBlock, ListItem
+from model.explanatory_notes.explanatory_note import ExplanatoryNote
 from model.legislation import Legislation
-from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision
 from model.render.options import RenderOptions
 
@@ -252,7 +252,7 @@ class Annotations:
             resolved. A note of legislation holds footnotes only.
     """
 
-    def __init__(self, document: Legislation | NoteDocument | None) -> None:
+    def __init__(self, document: Legislation | ExplanatoryNote | None) -> None:
         self._document = document
         self._notes: dict[tuple[str, str], Note] = {}
         self._counts: dict[str, int] = {}

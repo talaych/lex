@@ -73,7 +73,7 @@ class PublicationEntry(BaseModel):
 # codes of explanatory notes: `uksiem` (memorandum), `ssien` and `ukpgaen` (executive note, note),
 # `ssipn` (policy note).
 _PDF_CODE = re.compile(r"/([a-z]+)_[^/]*\.pdf$", re.IGNORECASE)
-_NOTES_CODE_ENDINGS = ("em", "en", "pn")
+_EXPLANATORY_NOTES_CODE_ENDINGS = ("em", "en", "pn")
 
 
 def publication_log_url(
@@ -208,7 +208,7 @@ def iter_publication_log(
             page += 1
 
 
-def concerns_notes(entry: PublicationEntry) -> bool:
+def concerns_explanatory_notes(entry: PublicationEntry) -> bool:
     """Reports whether an event of the log is about the explanatory notes of its item.
 
     An `associated-documents` event is one if it names the XML or HTML of the notes (an address
@@ -231,5 +231,5 @@ def concerns_notes(entry: PublicationEntry) -> bool:
         return "/notes" in entry.resource and "/notes/welsh" not in entry.resource
     if entry.format == "pdf":
         match = _PDF_CODE.search(entry.resource)
-        return bool(match) and match.group(1).lower().endswith(_NOTES_CODE_ENDINGS)
+        return bool(match) and match.group(1).lower().endswith(_EXPLANATORY_NOTES_CODE_ENDINGS)
     return False

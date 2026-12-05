@@ -1,8 +1,9 @@
-"""Conversion of the XML of an explanatory note (`en.xsd`, root `EN`) into a `Note`.
+"""Conversion of the XML of an explanatory note (`en.xsd`, root `EN`) into an `ExplanatoryNote`.
 
-The document is read with the machinery that converts CLML: the blocks and inline runs of a note
-are those of `model.clml`, so a paragraph, list, table or citation is converted in the same way
-as in legislation. What this module adds is the structure of a note and its links to the item:
+The document is read with the machinery that converts CLML: the blocks and inline runs of an
+explanatory note are those of `model.clml`, so a paragraph, list, table or citation is converted in
+the same way as in legislation. What this module adds is the structure of the note and its links to
+the item:
 
 * **Tree.** A `Division` (and its `SubDivision`s), a `CommentaryGroup`, `CommentaryDivision`,
   `CommentarySubDivision`, `CommentaryPart`, `CommentaryChapter`, `CommentarySchedule` and an
@@ -25,8 +26,8 @@ as in legislation. What this module adds is the structure of a note and its link
   part takes the part of the enclosing `CommentaryPart`, each from the unit's own title link. The
   repaired URI is used only if the item has it. The words of a heading are never read for a link.
   A passage with no link at all is joined to the item as a whole.
-* **Language.** A note in Welsh is refused. The Welsh variant has the `IdURI` of the English note,
-  so the language is read from `xml:lang` and `dc:language`.
+* **Language.** An explanatory note in Welsh is refused. The Welsh variant has the `IdURI` of the
+  English note, so the language is read from `xml:lang` and `dc:language`.
 
 Whatever the converters do not understand is reported to the `Drift` of the conversion, and logged
 as a warning once for each description. Nothing in the content of the note raises.
@@ -60,18 +61,18 @@ from model.clml.xml import (
     parse_date,
 )
 from model.content import Citation, Paragraph, Tagged
-from model.identity import LegislationId, normalise_uri
-from model.legislation import Source, SourceKind
-from model.notes.note import (
+from model.explanatory_notes.explanatory_note import (
+    ExplanatoryNote,
+    ExplanatoryNoteForm,
+    ExplanatoryNoteKind,
+    ExplanatoryNoteSource,
     JoinKind,
-    Note,
-    NoteForm,
-    NoteKind,
-    NoteSource,
     ProvisionRef,
     RefRole,
 )
-from model.notes.passages import passages
+from model.explanatory_notes.passages import passages
+from model.identity import LegislationId, normalise_uri
+from model.legislation import Source, SourceKind
 from model.provision import Content, Provision, ProvisionKind
 from model.render.text import inline_text
 from utils.hashing import content_hash
@@ -106,7 +107,7 @@ _ROOT_ATTRIBUTES = frozenset({"IdURI", "DocumentURI", "SchemaVersion", "schemaLo
 _ROOT_CHILDREN = frozenset(
     {"Metadata", "Contents", "ExplanatoryNotes", "Footnotes", "Versions", "Resources"}
 )
-_NOTES_CHILDREN = frozenset({"ENprelims", "Body", "Annexes"})
+_EXPLANATORY_NOTES_CHILDREN = frozenset({"ENprelims", "Body", "Annexes"})
 
 # The path from the item to a schedule or a part, as a link to one is written.
 _SCHEDULE = re.compile(r"schedule/[^/]+")
@@ -114,24 +115,24 @@ _PART = re.compile(r"part/[^/]+")
 _HOST = re.compile(r"^(https?://[^/]+)/(?!id/)")
 
 
-class NotesXmlError(ValueError):
-    """The bytes are not the XML of a note that can be converted."""
+class ExplanatoryNotesXmlError(ValueError):
+    """The bytes are not the XML of an explanatory note that can be converted."""
 
 
-class NotAnENError(NotesXmlError):
+class NotAnENError(ExplanatoryNotesXmlError):
     """The bytes are not well-formed XML, or their root element is not `EN`."""
 
 
-class NoBodyError(NotesXmlError):
+class NoBodyError(ExplanatoryNotesXmlError):
     """The document is an `EN` that has no `ExplanatoryNotes/Body`, such as a metadata stub."""
 
 
-class WelshNoteError(NotesXmlError):
-    """The document is the Welsh text of a note, which is not modelled."""
+class WelshExplanatoryNoteError(ExplanatoryNotesXmlError):
+    """The document is the Welsh text of an explanatory note, which is not modelled."""
 
 
 def has_body(xml: bytes) -> bool:
-    """Reports whether a document is a note that has text.
+    """Reports whether a document is an explanatory note that has text.
 
     A request for the notes of an item can return a stub: an `EN` that has its metadata and no
     text.
@@ -145,7 +146,7 @@ def has_body(xml: bytes) -> bool:
     """
     try:
         return _find_body(_load(xml)) is not None
-    except NotesXmlError:
+    except ExplanatoryNotesXmlError:
         return False
 
 
@@ -156,8 +157,8 @@ def parse_xml(
     url: str,
     known: AbstractSet[str],
     retrieved_at: dt.datetime | None = None,
-) -> Note:
-    """Converts the XML of an explanatory note or memorandum into a `Note`.
+) -> ExplanatoryNote:
+    """Converts the XML of an explanatory note or memorandum into an `ExplanatoryNote`.
 
     The links of each passage to the item are read as the module docstring describes.
 
@@ -174,19 +175,19 @@ def parse_xml(
 
     Raises:
         NotAnENError: If `xml` is not well-formed, or its root is not `EN`.
-        WelshNoteError: If the note is in Welsh.
+        WelshExplanatoryNoteError: If the note is in Welsh.
         NoBodyError: If the note has no body.
     """
     root = _load(xml)
     if _welsh(root):
-        raise WelshNoteError("the note is in Welsh")
-    notes = _find_body(root)
-    if notes is None:
+        raise WelshExplanatoryNoteError("the note is in Welsh")
+    explanatory_notes = _find_body(root)
+    if explanatory_notes is None:
         raise NoBodyError("the note has no ExplanatoryNotes/Body")
     try:
         return _Reader(root, item, known).read(xml, url, retrieved_at)
     except RecursionError as e:
-        raise NotesXmlError("the note is nested too deeply") from e
+        raise ExplanatoryNotesXmlError("the note is nested too deeply") from e
 
 
 @dataclass(frozen=True)
@@ -216,7 +217,7 @@ class _Reader:
         # The context of each unit that has an `id`, for the repair of the links in it.
         self.contexts: dict[str, _Context] = {}
 
-    def read(self, xml: bytes, url: str, retrieved_at: dt.datetime | None) -> Note:
+    def read(self, xml: bytes, url: str, retrieved_at: dt.datetime | None) -> ExplanatoryNote:
         """Reads the whole document."""
         root, drift = self.root, self.drift
         check_attributes(root, _ROOT_ATTRIBUTES, drift)
@@ -225,25 +226,25 @@ class _Reader:
                 drift.unknown_element(local(child), "EN")
         metadata = root.find(UKM + "Metadata")
         title = date = None
-        kind = NoteKind.EXPLANATORY_NOTE
+        kind = ExplanatoryNoteKind.EXPLANATORY_NOTE
         if metadata is not None:
             title = child_text(metadata, DC + "title")
             date = parse_date(child_text(metadata, DC + "modified"), "modified", "text", drift)
             kind = _kind(metadata, title)
-        notes = _find_body(root)
-        assert notes is not None
-        body = self._read_notes(notes)
+        explanatory_notes = _find_body(root)
+        assert explanatory_notes is not None
+        body = self._read_explanatory_notes(explanatory_notes)
         footnotes = self.parser.annotations.parse_footnotes(root, {})
         resources = self.parser.annotations.parse_resources(root, {})
         self._check_references(footnotes, resources)
-        note = Note(
-            id=self._note_id(),
+        explanatory_note = ExplanatoryNote(
+            id=self._explanatory_note_id(),
             item=self.item,
             kind=kind,
             title=title,
             date=date,
-            source=NoteSource(
-                form=NoteForm.EN_XML,
+            source=ExplanatoryNoteSource(
+                form=ExplanatoryNoteForm.EN_XML,
                 urls=[url],
                 retrieved_at=retrieved_at,
                 content_hash=content_hash(xml),
@@ -253,11 +254,11 @@ class _Reader:
             footnotes=footnotes,
             resources=resources,
         )
-        return note.model_copy(update={"refs": self._refs(note)})
+        return explanatory_note.model_copy(update={"refs": self._refs(explanatory_note)})
 
     # ---- Metadata ---------------------------------------------------------------------------
 
-    def _note_id(self) -> str:
+    def _explanatory_note_id(self) -> str:
         """Returns the identity of the note: its `IdURI`, or one made from the item."""
         raw = self.root.get("IdURI")
         if not raw:
@@ -281,13 +282,13 @@ class _Reader:
 
     # ---- Tree -------------------------------------------------------------------------------
 
-    def _read_notes(self, notes: _Element) -> list[Provision]:
+    def _read_explanatory_notes(self, explanatory_notes: _Element) -> list[Provision]:
         """Reads `ExplanatoryNotes` into the top-level nodes of the note."""
-        for child in children(notes):
-            if local(child) not in _NOTES_CHILDREN:
+        for child in children(explanatory_notes):
+            if local(child) not in _EXPLANATORY_NOTES_CHILDREN:
                 self.drift.unknown_element(local(child), "ExplanatoryNotes")
         out: list[Provision] = []
-        body = notes.find(LEGISLATION + "Body")
+        body = explanatory_notes.find(LEGISLATION + "Body")
         assert body is not None
         check_attributes(body, {"id", "NumberFormat"} | COMMON_ATTRIBUTES, self.drift)
         loose: list[Content] = []
@@ -301,7 +302,7 @@ class _Reader:
                 loose.append(item)
         if loose:
             out.append(Provision(tag="Body", kind=ProvisionKind.BODY, content=loose))
-        annexes = notes.find(LEGISLATION + "Annexes")
+        annexes = explanatory_notes.find(LEGISLATION + "Annexes")
         if annexes is not None:
             check_attributes(annexes, {"id"} | COMMON_ATTRIBUTES, self.drift)
             out.extend(self._content(annexes, _Context(), []))
@@ -428,10 +429,10 @@ class _Reader:
 
     # ---- Links ------------------------------------------------------------------------------
 
-    def _refs(self, note: Note) -> dict[str, list[ProvisionRef]]:
+    def _refs(self, explanatory_note: ExplanatoryNote) -> dict[str, list[ProvisionRef]]:
         """Returns the links of every passage of the note, by passage key."""
         out: dict[str, list[ProvisionRef]] = {}
-        for passage in passages(note):
+        for passage in passages(explanatory_note):
             node = passage.provision
             context = self.contexts.get(node.id or "", _Context())
             # Titles are read first, so a link in both the title and the text is a title link.
@@ -504,10 +505,10 @@ def _load(xml: bytes) -> _Element:
 
 def _find_body(root: _Element) -> _Element | None:
     """Returns the `ExplanatoryNotes` element if it holds a `Body`, else None."""
-    notes = root.find(LEGISLATION + "ExplanatoryNotes")
-    if notes is None or notes.find(LEGISLATION + "Body") is None:
+    explanatory_notes = root.find(LEGISLATION + "ExplanatoryNotes")
+    if explanatory_notes is None or explanatory_notes.find(LEGISLATION + "Body") is None:
         return None
-    return notes
+    return explanatory_notes
 
 
 def _welsh(root: _Element) -> bool:
@@ -520,7 +521,7 @@ def _welsh(root: _Element) -> bool:
     return any(language.strip().lower().split("-")[0] == "cy" for language in languages if language)
 
 
-def _kind(metadata: _Element, title: str | None) -> NoteKind:
+def _kind(metadata: _Element, title: str | None) -> ExplanatoryNoteKind:
     """Returns the kind of note: a memorandum for secondary legislation, else a note.
 
     The category of the document says which it is. A document with no category is a memorandum if
@@ -531,7 +532,11 @@ def _kind(metadata: _Element, title: str | None) -> NoteKind:
         secondary = (category.get("Value") or "").lower() == "secondary"
     else:
         secondary = "memorandum" in (title or "").lower()
-    return NoteKind.EXPLANATORY_MEMORANDUM if secondary else NoteKind.EXPLANATORY_NOTE
+    return (
+        ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM
+        if secondary
+        else ExplanatoryNoteKind.EXPLANATORY_NOTE
+    )
 
 
 def _uri(element: _Element) -> str | None:

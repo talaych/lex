@@ -19,8 +19,9 @@ orphan files. `fetch_item` never deletes: the caller deletes the files that the 
 A transcript of the PDF is dropped from the record when the PDF changes or goes, and the caller
 deletes its file too.
 
-The metadata is also read for the notes that it lists, whose marker (`source.notes_marker`) is set
-on the record. That costs no request: the notes themselves are fetched by `fetch_notes`.
+The metadata is also read for the explanatory notes that it lists, whose marker
+(`source.explanatory_notes_marker`) is set on the record. That costs no request: the notes
+themselves are fetched by `fetch_explanatory_notes`.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
 from model.pdf.select import choose_pdf
 from scraper.http import FetchError, Fetcher
-from scraper.source import notes_marker
+from scraper.source import explanatory_notes_marker
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
 
@@ -146,7 +147,7 @@ def fetch_item(
             "source_hash": source_hash(xml_hash, pdf_hash, transcript_hash),
             "dc_modified": metadata.modified,
             "version_label": metadata.version.label,
-            "notes_marker": notes_marker(metadata),
+            "notes_marker": explanatory_notes_marker(metadata),
         }
     )
     return FetchResult(outcome=outcome, record=fetched)

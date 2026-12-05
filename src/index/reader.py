@@ -1,4 +1,4 @@
-"""The reader: hybrid search over a collection (provisions or notes), and lookups by field.
+"""The reader: hybrid search over a collection (provisions or explanatory notes), and lookups.
 
 `Searcher` queries the alias that `Index.publish` sets, and reads the spec from the collection
 that the alias points to, so a query is always embedded the way the records were. It is
@@ -50,9 +50,9 @@ class Filters(BaseModel):
     parts: list[str] | None = None  # `body`, `schedule`, ...
     uri: str | None = None  # the provision's own URI
     ancestor: str | None = None  # provisions below this container's URI
-    # The auxiliary collection (notes). A passage joins the provision records that the first three
-    # name, and `joins` is any of them: pass a provision's `uri` and its `ancestors` to find the
-    # passages that explain it.
+    # The auxiliary collection (explanatory notes). A passage joins the provision records that the
+    # first three name, and `joins` is any of them: pass a provision's `uri` and its `ancestors` to
+    # find the passages that explain it.
     notes: list[str] | None = None  # by note identity
     note_kinds: list[str] | None = None  # `explanatory_note`, `explanatory_memorandum`, ...
     forms: list[str] | None = None  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`

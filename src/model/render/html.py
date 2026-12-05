@@ -21,8 +21,8 @@ from html import escape
 
 from model import content
 from model.content import Block, Inline
+from model.explanatory_notes.explanatory_note import ExplanatoryNote
 from model.legislation import Legislation
-from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
@@ -48,11 +48,11 @@ _MARKS = {
 
 
 def to_html(
-    node: Legislation | NoteDocument | Provision,
+    node: Legislation | ExplanatoryNote | Provision,
     options: RenderOptions | None = None,
     *,
     fragment: bool = True,
-    document: Legislation | NoteDocument | None = None,
+    document: Legislation | ExplanatoryNote | None = None,
 ) -> str:
     """Renders a document, a note or a provision as HTML.
 
@@ -70,18 +70,18 @@ def to_html(
         The HTML.
     """
     options = options or RenderOptions()
-    holder = node if isinstance(node, Legislation | NoteDocument) else document
+    holder = node if isinstance(node, Legislation | ExplanatoryNote) else document
     writer = _Writer(options, holder)
     if isinstance(node, Legislation):
         body = writer.whole(node)
-    elif isinstance(node, NoteDocument):
-        body = writer.note(node)
+    elif isinstance(node, ExplanatoryNote):
+        body = writer.explanatory_note(node)
     else:
         body = writer.provision(node, 0)
     body += writer.notes()
     if fragment:
         return body
-    title = escape(node.title or "") if isinstance(node, Legislation | NoteDocument) else ""
+    title = escape(node.title or "") if isinstance(node, Legislation | ExplanatoryNote) else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         f"<title>{title}</title></head><body>{body}</body></html>"
@@ -91,7 +91,9 @@ def to_html(
 class _Writer:
     """Writes the HTML of one rendering, and collects the notes that it cites."""
 
-    def __init__(self, options: RenderOptions, document: Legislation | NoteDocument | None) -> None:
+    def __init__(
+        self, options: RenderOptions, document: Legislation | ExplanatoryNote | None
+    ) -> None:
         self.options = options
         self.document = document
         self.annotations = fmt.Annotations(document)
@@ -109,14 +111,20 @@ class _Writer:
             + "</article>"
         )
 
-    def note(self, note: NoteDocument) -> str:
+    def explanatory_note(self, explanatory_note: ExplanatoryNote) -> str:
         """Writes a note: its title, if it has one, then its body."""
         level = max(1, min(6, self.options.heading_base))
-        parts = [f'<h{level} class="title">{escape(note.title)}</h{level}>'] if note.title else []
-        parts += [self.provision(p, 1) for p in note.body]
+        parts = (
+            [f'<h{level} class="title">{escape(explanatory_note.title)}</h{level}>']
+            if explanatory_note.title
+            else []
+        )
+        parts += [self.provision(p, 1) for p in explanatory_note.body]
         return (
-            f'<article class="note" data-item="{escape(note.item.path)}"'
-            f' data-kind="{escape(note.kind.value)}" lang="en">' + "".join(parts) + "</article>"
+            f'<article class="note" data-item="{escape(explanatory_note.item.path)}"'
+            f' data-kind="{escape(explanatory_note.kind.value)}" lang="en">'
+            + "".join(parts)
+            + "</article>"
         )
 
     def provision(self, provision: Provision, depth: int) -> str:

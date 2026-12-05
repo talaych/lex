@@ -14,14 +14,15 @@ entry that has been released is never edited.
     snapshot  the one stored snapshot of the site's types
     run       one row per run, with its mode, scope, counts and the work the index stage did
     change    what a run did to an item
-    note      one row per note document of an item (`NoteRecord`)
-    notes_indexed  what a notes index target holds of an item's notes (`NotesIndexedRecord`): the
-                   item's `notes_parsed_key` that it was written for, and the embedding spec
+    note      one row per explanatory note document of an item (`ExplanatoryNoteRecord`)
+    notes_indexed  what an explanatory notes index target holds of an item's notes
+                   (`ExplanatoryNotesIndexedRecord`): the item's `notes_parsed_key` that it was
+                   written for, and the embedding spec
 
-The notes of an item have their own state, so that a failing or slow notes fetch never touches
-the item's legislation stages: columns of `item` that start `notes_` (what the list of notes in the
-metadata is, what was fetched and when, what was parsed, a failure count, and a lease of their own),
-and the `note` table for the documents.
+The explanatory notes of an item have their own state, so that a failing or slow explanatory notes
+fetch never touches the item's legislation stages: columns of `item` that start `notes_` (what the
+list of notes in the metadata is, what was fetched and when, what was parsed, a failure count, and
+a lease of their own), and the `note` table for the documents.
 
 An item's identity is kept as its parts (`type`, `year`, `number`) as well as its path, so that
 the id is rebuilt from them and not by parsing the path. `year` is the id's year, as text, and may

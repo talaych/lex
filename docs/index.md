@@ -91,13 +91,13 @@ Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and op
 
 `python -m scraper index [--types ...] [--years ...] [--no-dense] [--dry-run]` indexes the items that are parsed and not yet in the collection, and `python -m scraper publish` moves the alias to the collection when nothing is pending. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_INDEX_NAME` and `LEX_EMBEDDING_CACHE` are the settings. `--dry-run` reports the records and tokens that would be embedded and writes nothing.
 
-`index-notes` and `publish --notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the notes stage. An item's notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec, or when the item has no notes and the collection holds some, whose records are then deleted. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
+`index-explanatory-notes` and `publish --explanatory-notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the explanatory notes stage. An item's explanatory notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec, or when the item has no notes and the collection holds some, whose records are then deleted. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
 
 Embedding is limited by the deployment's quota, not by the batching: the deployment in use allows 250,000 tokens a minute (and sends it back in `x-ratelimit-limit-tokens`), so a bulk build runs at about 200,000 tokens a minute whatever the concurrency. `AZURE_OPENAI_EMBEDDING_TPM` tells the embedder the quota, and it spaces its requests to stay under it. The quota is shared with whatever else uses the deployment.
 
-## Notes: `lex_auxiliary`
+## Explanatory notes: `lex_auxiliary`
 
-The notes of an item (`model.notes`: explanatory notes of Acts and Measures, explanatory memoranda of statutory instruments, policy and executive notes of Scottish instruments) are indexed apart from the provisions, in their own collection with the same writer, spec and cache. `build_notes.py` makes the records of an item's notes together, from the notes and the item's parsed `Legislation`, which the joins are made against. Its text builder has its own version, `AUX_TEXT_VERSION` in `spec.py`, so a change to the text of notes never changes the spec of the provisions collection.
+The explanatory notes of an item (`model.explanatory_notes`: explanatory notes of Acts and Measures, explanatory memoranda of statutory instruments, policy and executive notes of Scottish instruments) are indexed apart from the provisions, in their own collection with the same writer, spec and cache. `build_explanatory_notes.py` makes the records of an item's notes together, from the notes and the item's parsed `Legislation`, which the joins are made against. Its text builder has its own version, `AUX_TEXT_VERSION` in `spec.py`, so a change to the text of notes never changes the spec of the provisions collection.
 
 ### Records
 
@@ -119,7 +119,7 @@ The text of a passage is made as that of a provision is: paragraphs and list ite
 
 ### Payload
 
-The record fields of the collection are the tuple `NOTE_RECORD_FIELDS` in `build_notes.py`, in addition to the document fields and the bookkeeping fields of the provisions.
+The record fields of the collection are the tuple `EXPLANATORY_NOTE_RECORD_FIELDS` in `build_explanatory_notes.py`, in addition to the document fields and the bookkeeping fields of the provisions.
 
 | Field | Indexed | On | Holds |
 |---|---|---|---|
@@ -146,7 +146,7 @@ The record fields of the collection are the tuple `NOTE_RECORD_FIELDS` in `build
 
 A join key is a URI in the terms of the provision records, so that the notes on a provision are found by a filter on its `uri` and its `ancestors`: `refs_title` or `refs_inline` holds the `uri` of the record, or `refs_container` holds one of its `ancestors`. A record rooted at a container (a schedule that has only paragraphs and tables, or the text that a container holds directly) is in `refs_title` and `refs_inline` like any other, and a container with records below it is also in `refs_container`. `Searcher` takes this as `Filters.joins`.
 
-The links of a passage are those that the note holds (`Note.refs`: `ProvisionRef`s, each with the URI cited, its role in the passage, how it was joined and what it resolved to when the note was parsed). They are put into the payload against the item's parsed model, with `rooting.py`, which finds the root of every provision record by the walk that makes the records:
+The links of a passage are those that the note holds (`ExplanatoryNote.refs`: `ProvisionRef`s, each with the URI cited, its role in the passage, how it was joined and what it resolved to when the note was parsed). They are put into the payload against the item's parsed model, with `rooting.py`, which finds the root of every provision record by the walk that makes the records:
 
 - A URI that is in a record gives the record's root: `section/5/2/a` gives `section/5`. A heading link is `refs_title` and a link in the text is `refs_inline`.
 - A URI that the item has as a container gives `refs_container` for a heading link, and `refs_inline` for a link in the text.

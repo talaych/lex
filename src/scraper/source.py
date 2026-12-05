@@ -1,6 +1,7 @@
 """What an item's stored files are: its CLML, its PDF, and the transcript of its PDF.
 
-It also gives the markers that say whether what the metadata lists of an item's notes has changed.
+It also gives the markers that say whether what the metadata lists of an item's explanatory notes
+has changed.
 
 The transcribe and parse stages both read an item's metadata from its stored CLML, and the parse
 stage reads the transcript that the transcribe stage stored. A transcript is a vision model's
@@ -15,8 +16,8 @@ import gzip
 from pydantic import BaseModel, ConfigDict
 
 from model.clml import Parser
+from model.explanatory_notes.select import choose_explanatory_notes
 from model.legislation import AssociatedDocument, LegislationMetadata, Source, SourceKind
-from model.notes.select import choose_notes
 from scraper.http import SITE
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
@@ -78,14 +79,15 @@ def document_marker(document: AssociatedDocument) -> str:
     return f"{document.uri}|{date}|{size}"
 
 
-def notes_marker(metadata: LegislationMetadata) -> str:
-    """Returns the marker of the notes that an item's metadata lists.
+def explanatory_notes_marker(metadata: LegislationMetadata) -> str:
+    """Returns the marker of the explanatory notes that an item's metadata lists.
 
-    It is a digest of the markers of the documents that `model.notes.select.choose_notes` chooses,
-    in their order, so it changes when a note is added, withdrawn or replaced by a file with
-    another date or size. It is empty if the item has no notes. It says nothing of a note that
-    changes in place, which has no date or size in the metadata (XML and HTML notes): the
-    publication log and the content hash cover those.
+    It is a digest of the markers of the documents that
+    `model.explanatory_notes.select.choose_explanatory_notes` chooses, in their order, so it
+    changes when a note is added, withdrawn or replaced by a file with another date or size. It is
+    empty if the item has no notes. It says nothing of a note that changes in place, which has no
+    date or size in the metadata (XML and HTML notes): the publication log and the content hash
+    cover those.
 
     Args:
         metadata: The metadata of the item.
@@ -93,7 +95,7 @@ def notes_marker(metadata: LegislationMetadata) -> str:
     Returns:
         The digest, or an empty string.
     """
-    documents = choose_notes(metadata)
+    documents = choose_explanatory_notes(metadata)
     if not documents:
         return ""
     return content_hash("\n".join(document_marker(d) for d in documents).encode())

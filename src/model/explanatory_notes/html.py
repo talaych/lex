@@ -1,9 +1,9 @@
-"""Conversion of the static HTML explanatory notes of an Act into a `Note`.
+"""Conversion of the static HTML explanatory notes of an Act into an `ExplanatoryNote`.
 
 The notes of a recent Act (most of those from 2016) are served as one page for each division,
 `<notes>/division/<k>/index.htm`, with the left-hand table of contents of every page listing all
 the divisions. `division_urls` reads that list from the first page, `article_hash` fingerprints a
-page for change detection, and `parse_html` converts the pages into a `Note`.
+page for change detection, and `parse_html` converts the pages into an `ExplanatoryNote`.
 
 The text of a page is its single `article`. Every other part of the page is furniture and is
 ignored. The pages are untrusted: they are parsed with a parser that loads nothing, only the
@@ -11,7 +11,7 @@ elements and attributes named below are read, and scripts, styles and event hand
 looked at. A link is kept as the text of its `href` and is never followed, and an image is kept as
 a resource that names its file.
 
-How the article becomes a tree (`Note.body`):
+How the article becomes a tree (`ExplanatoryNote.body`):
 
 * The `h2` of class `title` is the division, a node of kind `DIVISION` with the address
   `<note id>/division/<k>`. Text that comes before the first heading is its own.
@@ -91,17 +91,17 @@ from model.content import (
     Tagged,
     Text,
 )
-from model.identity import LegislationId
-from model.legislation import Footnote
-from model.notes.note import (
+from model.explanatory_notes.explanatory_note import (
+    ExplanatoryNote,
+    ExplanatoryNoteForm,
+    ExplanatoryNoteKind,
+    ExplanatoryNoteSource,
     JoinKind,
-    Note,
-    NoteForm,
-    NoteKind,
-    NoteSource,
     ProvisionRef,
 )
-from model.notes.passages import passages
+from model.explanatory_notes.passages import passages
+from model.identity import LegislationId
+from model.legislation import Footnote
 from model.provision import Content, Provision, ProvisionKind
 from utils.hashing import content_hash
 
@@ -183,7 +183,7 @@ _DIVISION_PATH = re.compile(r"^(?P<base>.*/notes/division/)(?P<k>\d+)/index\.htm
 
 
 def division_urls(first: bytes, url: str) -> list[str]:
-    """Returns the addresses of every division page of a note, from the first division's page.
+    """Returns the addresses of every division page of an explanatory note, from the first.
 
     The divisions are the targets of the links of the table of contents, `../<k>/index.htm`. Only
     a link to a page of the same note on the same site is kept, so a link to another site, another
@@ -476,7 +476,7 @@ def _has_text(runs: Sequence[Inline]) -> bool:
 
 
 class _Converter:
-    """Converts the pages of one note: it holds what is shared between the divisions."""
+    """Converts the pages of one explanatory note: it holds what is shared between the divisions."""
 
     def __init__(
         self, item: LegislationId, known: AbstractSet[str], drift: _Drift, urls: Sequence[str]
@@ -485,7 +485,7 @@ class _Converter:
         self.known = known
         self.drift = drift
         self.urls = urls
-        self.note_id = f"{item.id_uri}/notes"
+        self.explanatory_note_id = f"{item.id_uri}/notes"
         self.footnotes: dict[str, Footnote] = {}
         self.resources: dict[str, Resource] = {}
         self.last_number: int | None = None  # the number of the latest numbered paragraph
@@ -517,7 +517,11 @@ class _Converter:
             self.drift.report("division page with no title")
         self.context = HeadingContext()
         division = self._heading_node(
-            title, 2, ProvisionKind.DIVISION, "Division", uri=f"{self.note_id}/division/{self.page}"
+            title,
+            2,
+            ProvisionKind.DIVISION,
+            "Division",
+            uri=f"{self.explanatory_note_id}/division/{self.page}",
         )
         division.depth = 1
         division.refs = division.refs or [item_ref(self.item)]
@@ -679,7 +683,7 @@ class _Converter:
                 depth=0,
                 level=1,
                 number=str(number),
-                uri=f"{self.note_id}/paragraph/{number}" if fresh else None,
+                uri=f"{self.explanatory_note_id}/paragraph/{number}" if fresh else None,
                 content=list(blocks),
             )
         )
@@ -902,7 +906,7 @@ class _Converter:
         return [NoteRef(note="footnote", ref=fid)]
 
 
-# ---- The note ---------------------------------------------------------------------------------
+# ---- The explanatory note ------------------------------------------------------------------------
 
 
 def _freeze(node: _Node, owners: dict[int, list[ProvisionRef]]) -> Provision:
@@ -951,8 +955,8 @@ def parse_html(
     urls: Sequence[str],
     known: AbstractSet[str],
     retrieved_at: dt.datetime | None = None,
-) -> Note:
-    """Converts the division pages of the HTML notes of an Act into a `Note`.
+) -> ExplanatoryNote:
+    """Converts the division pages of the HTML notes of an Act into an `ExplanatoryNote`.
 
     Args:
         pages: The bytes of the division pages, in order.
@@ -965,7 +969,7 @@ def parse_html(
     Returns:
         The note, whose id is `<id URI of the Act>/notes`. Its title is the title in the `meta`
         of the pages and its date is the publication date of the notes on the site. Its links are
-        by passage key (`model.notes.passages`).
+        by passage key (`model.explanatory_notes.passages`).
 
     Raises:
         NoArticleError: If no page has an `article`.
@@ -994,14 +998,14 @@ def parse_html(
         body.append(_freeze(converter.division(article, root, index), owners))
     if not body:
         raise NoArticleError("none of the pages has an article")
-    note = Note(
-        id=converter.note_id,
+    explanatory_note = ExplanatoryNote(
+        id=converter.explanatory_note_id,
         item=item,
-        kind=NoteKind.EXPLANATORY_NOTE,
+        kind=ExplanatoryNoteKind.EXPLANATORY_NOTE,
         title=title or None,
         date=date,
-        source=NoteSource(
-            form=NoteForm.EN_HTML,
+        source=ExplanatoryNoteSource(
+            form=ExplanatoryNoteForm.EN_HTML,
             urls=list(urls),
             retrieved_at=retrieved_at,
             content_hash=content_hash("\n".join(hashes).encode("ascii")),
@@ -1012,11 +1016,11 @@ def parse_html(
         resources=converter.resources,
     )
     refs = {}
-    for passage in passages(note):
+    for passage in passages(explanatory_note):
         found = owners.get(id(passage.provision))
         if found is None and passage.provision.content:
             found = owners.get(id(passage.provision.content[0]))
         if found is None:
             drift.report("passage whose heading is not known")
         refs[passage.key] = found or [item_ref(item)]
-    return note.model_copy(update={"refs": refs})
+    return explanatory_note.model_copy(update={"refs": refs})

@@ -2,7 +2,7 @@
 
 ## Parsing logic
 
-This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come in their own section. The explanatory notes, memoranda and policy notes of an item (`src/model/notes`, with the stages of `src/scraper` and `src/index` that fetch, parse and join them) make theirs in the same way again. Their entries, prefix `N`, come last in a section of their own. Both sets are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
+This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come in their own section. The explanatory notes, memoranda and policy notes of an item (`src/model/explanatory_notes`, with the stages of `src/scraper` and `src/index` that fetch, parse and join them) make theirs in the same way again. Their entries, prefix `N`, come last in a section of their own. Both sets are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
 
 It is written for maintainers who must decide whether a rule is safe to change or remove. Each entry says what the rule is for, what it assumes, why it is or is not needed, whether it gives the right result for every input it may meet, and what remains to be done about it.
 
@@ -53,7 +53,7 @@ Each entry ends with a status that says how much of the advice on the rule is do
 
 Two terms recur. **Drift** is a line reported to the `Drift` collector while conversion carries on. **Silent** means that no drift line is produced.
 
-References to code have the form `module:function`, where the module is a file in `src/model` or `src/model/clml`. The `N` entries name files in `src/model/notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_notes`, `parse_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for notes.
+References to code have the form `module:function`, where the module is a file in `src/model` or `src/model/clml`. The `N` entries name files in `src/model/explanatory_notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_explanatory_notes`, `parse_explanatory_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_explanatory_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for explanatory notes.
 
 ## Summary
 
@@ -3291,13 +3291,13 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 - **Rating**: Conditional (premise).
 - **Status**: **Open.** The word for secondary legislation is a guess from the title: a rule in an Order, or a paragraph in a scheme, is `article`/`regulation` here.
 
-### Notes
+### Explanatory notes
 
-The explanatory notes of an Act or Measure, the explanatory memoranda of statutory instruments and Orders, and the policy and executive notes of Scottish instruments (`src/model/notes`). They are not CLML, and the rules below choose which documents are notes, fetch and read them, and join their text to the provisions of the item. A note describes the item as enacted: a provision inserted later has no note, and the note of an amending Act does not link to the provisions it amends in other Acts. Every join is best effort and is kept with how it was made. Nothing is guessed: a link that the item cannot confirm is kept with `resolved` empty. Figures are measured on samples. The XML sample is 58 notes (46 of them with a parsed item in the local corpus, and the title and inline link figures are on 26 of those), the HTML sample 9 Acts and the PDF sample 172 files. The local corpus of 39,397 items is complete for the types of the devolved legislatures and Northern Ireland, and a sample of the rest. Entries have the form of the PDF fallback.
+The explanatory notes of an Act or Measure, the explanatory memoranda of statutory instruments and Orders, and the policy and executive notes of Scottish instruments (`src/model/explanatory_notes`). They are not CLML, and the rules below choose which documents are notes, fetch and read them, and join their text to the provisions of the item. A note describes the item as enacted: a provision inserted later has no note, and the note of an amending Act does not link to the provisions it amends in other Acts. Every join is best effort and is kept with how it was made. Nothing is guessed: a link that the item cannot confirm is kept with `resolved` empty. Figures are measured on samples. The XML sample is 58 notes (46 of them with a parsed item in the local corpus, and the title and inline link figures are on 26 of those), the HTML sample 9 Acts and the PDF sample 172 files. The local corpus of 39,397 items is complete for the types of the devolved legislatures and Northern Ireland, and a sample of the rest. Entries have the form of the PDF fallback.
 
-#### N-01 Which documents of an item are its notes
+#### N-01 Which documents of an item are its explanatory notes
 
-- **Where**: `select:choose_notes`.
+- **Where**: `select:choose_explanatory_notes`.
 - **Purpose**: Decide from the CLML metadata alone, with no request, which of an item's associated documents are notes.
 - **The rule**: A document is a note if it is of kind `EXPLANATORY_NOTE`, attached to the item (a correction slip to a note is not), and either the notes resource (`ukm:Note`) or a `.pdf`. A document that holds Welsh text is left out: one that is listed as `Mixed`, or whose file name ends `_cy` or `_mi` (with an optional `_001`). The parser has already left out the `Welsh` ones (M-33). A repeated address is chosen once. Impact assessments, correction slips, other documents, tables of origins and destinations and transposition notes are not notes here.
 - **Basis**: C for the scope, D for the file-name codes.
@@ -3321,7 +3321,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-03 The kind of a note
 
-- **Where**: `select:note_kind`, `xml:_kind`.
+- **Where**: `select:explanatory_note_kind`, `xml:_kind`.
 - **Purpose**: Name what the document is, for display and for the breadcrumb of its passages.
 - **The rule**: For a PDF, the code that starts the file name (`uksiem` and `nisrem` memorandum, `ssien` executive note, `ssipn` and `ssirpn` policy note), else the title (`memorandum`, `policy note`, `executive note`), else the category of the item's type (a memorandum for secondary, a note for any other). An XML note is a memorandum if its own category is secondary, or with no category if its title says memorandum. An HTML note is an explanatory note.
 - **Basis**: D.
@@ -3331,7 +3331,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-04 What is a note on the site, and what is not
 
-- **Where**: `fetch_notes:_get_xml`, `fetch_notes:_get_html`, `fetch_notes:_find`, `xml:has_body`.
+- **Where**: `fetch_explanatory_notes:_get_xml`, `fetch_explanatory_notes:_get_html`, `fetch_explanatory_notes:_find`, `xml:has_body`.
 - **Purpose**: Fetch real notes, and treat the answers of the site that look like notes and are not as "no notes".
 - **The rule**: The XML route is `{path}/notes/data.xml`. It is a note only if the root is `EN` and `ExplanatoryNotes/Body` exists. A 200 `EN` that has only metadata (a stub) and a 404 are misses. Any other status, or a content type that is not XML, is a failure. The HTML route starts at `{path}/notes/division/1/index.htm`. A 404, or a first page with no `article`, is a miss. The other divisions are the `../{k}/index.htm` links of the table of contents of that page that stay in the same note on the same site (at most 500), fetched in order. A division that is not 200 fails the item. A PDF that the site lists and does not serve is left out with a warning. The Welsh XML variant (`notes/welsh`) is never requested. An item whose documents all miss has no notes, which is a result.
 - **Basis**: B.
@@ -3342,7 +3342,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-05 Change detection by content
 
-- **Where**: `fetch_notes:fetch_notes_item`, `html:article_hash`, `source:notes_marker`, `source:document_marker`.
+- **Where**: `fetch_explanatory_notes:fetch_explanatory_notes_item`, `html:article_hash`, `source:explanatory_notes_marker`, `source:document_marker`.
 - **Purpose**: Know whether a note changed without trusting the headers of a response.
 - **The rule**: The hash of a note document is the hash of the bytes of its XML or PDF. For HTML notes it is the hash of the text of the `article` of each page, with whitespace folded, so that a change to the furniture of the page or a markup change that leaves the words alone does not change it. `ETag`, `Last-Modified` and `dc:modified` are not read. A note whose hash is unchanged keeps its stored files and its parsed model. A note that the site no longer serves is dropped with its files. A PDF whose marker (address, date and size in the metadata) is unchanged is not requested again unless the fetch is forced, and is requested again always if the metadata gives it neither a date nor a size.
 - **Basis**: C.
@@ -3350,9 +3350,9 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Rating**: Conditional (the text of the article holds everything that is the note).
 - **Status**: **Open.** The text of an image is not in the hash, so a replaced image alone is not seen.
 
-#### N-06 Notes failures are their own, and what makes a fetch pending
+#### N-06 Explanatory notes failures are their own, and what makes a fetch pending
 
-- **Where**: `scraper:Scraper.fetch_notes`, `fetch_notes:fetch_notes_item`.
+- **Where**: `scraper:Scraper.fetch_explanatory_notes`, `fetch_explanatory_notes:fetch_explanatory_notes_item`.
 - **Purpose**: A fault in the notes of an item must not demote the item's legislation.
 - **The rule**: The fetch, parse and index stages of notes have their own state and lease. A fetch that fails after its retries, or an answer that cannot be used, raises the item's notes failure count and leaves the notes pending. The item's own `failures` do not change. The raw files of an item are stored only once every request has succeeded. An item is pending if its metadata lists notes that have not been fetched, or lists none and some were, or its notes were marked stale. A stale item has every file requested again, a PDF included. `--older-than DAYS` also takes the items whose notes were last fetched longer ago than that, with every file requested again and the hash deciding.
 - **Basis**: C.
@@ -3360,9 +3360,9 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Rating**: Conditional.
 - **Status**: **Closed.**
 
-#### N-07 The update poll for notes
+#### N-07 The update poll for explanatory notes
 
-- **Where**: `scraper:Scraper._discover_note_updates`, `publication_log:concerns_notes`.
+- **Where**: `scraper:Scraper._discover_explanatory_note_updates`, `publication_log:concerns_explanatory_notes`.
 - **Purpose**: Find the notes that changed since the last pass without a request for each item.
 - **The rule**: `discover --mode update` reads the `associated-documents` publication log from a cursor of its own, with the window of the legislation log. An entry is about notes if it is in English (or has no language) and is the XML or HTML5 of an address under `/notes` that is not `/notes/welsh`, or a PDF whose file name starts with a note code ending `em`, `en` or `pn`. The server's `format` and `republished` filters are not used: the whole stream of the content type is read, and these entries are chosen in code. The item of each such entry, whether the event is a publication or a withdrawal, is marked for a fetch, so that its metadata is fresh, and for a forced notes fetch, which finds what changed by the hash. A withdrawal is not acted on from the event: the fetch finds that the site no longer serves the note and drops it. The cursor moves only after the whole window has been read.
 - **Basis**: C.
@@ -3370,11 +3370,11 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Rating**: Conditional.
 - **Status**: **Open.** A note changed before July 2023, or a UK Act's XML note changed at any time, is not seen by the log. Only the `--older-than` sweep finds it, and a `republished` event on a note that was published before 2023 cannot be recovered. A note that appears months after Royal Assent (the HTML notes of the Employment Rights Act 2025 appeared on 2026-04-28) is found when its event is read, or by the sweep.
 
-#### N-08 The notes parse stage
+#### N-08 The explanatory notes parse stage
 
-- **Where**: `parse_notes:parse_notes_item`, `parse_notes:_convert`, `parse:NOTES_PARSE_VERSION`.
+- **Where**: `parse_explanatory_notes:parse_explanatory_notes_item`, `parse_explanatory_notes:_convert`, `parse:EXPLANATORY_NOTES_PARSE_VERSION`.
 - **Purpose**: Convert the stored files offline, and again when only the join target changes.
-- **The rule**: Each note document is converted by the converter of its form with the set `known` of the URIs of the item's provisions from its parsed model (without variants). The model is stored as gzipped JSON in the raw store. A parse is of a key: the content hash of the notes (with each note's address, kind, fallback status, title and date), the hash of the item's model and `NOTES_PARSE_VERSION`. A change to any of them is a pending parse, and nothing else is. A parse never deletes the models it replaces. A PDF with no usable text is a note with `has_text` false and is not a failure. A converter error is a failure of the item's notes.
+- **The rule**: Each note document is converted by the converter of its form with the set `known` of the URIs of the item's provisions from its parsed model (without variants). The model is stored as gzipped JSON in the raw store. A parse is of a key: the content hash of the notes (with each note's address, kind, fallback status, title and date), the hash of the item's model and `EXPLANATORY_NOTES_PARSE_VERSION`. A change to any of them is a pending parse, and nothing else is. A parse never deletes the models it replaces. A PDF with no usable text is a note with `has_text` false and is not a failure. A converter error is a failure of the item's notes.
 - **Basis**: C.
 - **Evidence**: By construction; no count.
 - **Rating**: Conditional (the item is parsed before its notes).
@@ -3403,7 +3403,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 
 #### N-11 A note in Welsh is refused
 
-- **Where**: `xml:_welsh`, `fetch_notes:_find`.
+- **Where**: `xml:_welsh`, `fetch_explanatory_notes:_find`.
 - **Purpose**: Keep to the English text, and never merge two notes that share an identity.
 - **The rule**: The English route never returns Welsh. The Welsh variant is at `notes/welsh/data.xml` and has the `IdURI` of the English note, so a note is never keyed by its `IdURI` alone. The route is never requested, and a note whose `xml:lang` or `dc:language` is `cy` is refused. Welsh and bilingual PDFs are N-01.
 - **Basis**: C.
@@ -3424,7 +3424,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 #### N-13 Passages and their keys
 
 - **Where**: `passages:passages`, `passages:_passages`, `passages:_unique`.
-- **Purpose**: Choose the unit that is searched and embedded as one record, and give it a key that `Note.refs` uses.
+- **Purpose**: Choose the unit that is searched and embedded as one record, and give it a key that `ExplanatoryNote.refs` uses.
 - **The rule**: A node of kind `PROVISION` is a passage. A container with text of its own and no units below it is one. A container with text before or between its units has that text as a passage of its own. Numbered paragraphs are not passages, and stay in the one that holds them. A passage is a unit of commentary in XML, a group under one heading in HTML and a section in a PDF. The key is the `uri` of the node when it has one. A node with no `uri` is keyed `<key of the node above>#<n>`, n counted from 1 among its siblings. A key that repeats gets `~2`, `~3` and so on. The breadcrumb is the headings from the top of the note, each as `number: title`.
 - **Basis**: C.
 - **Evidence**: See N-09, N-12 and N-15 for counts by form.
@@ -3461,9 +3461,9 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Rating**: Conditional.
 - **Status**: **Open.** The causes of the unresolved headings of the three Acts were not classified. The part-of-Act context is kept only for a `Chapter` heading after a `Part`. A passage of a statutory instrument's memorandum is never joined to a regulation.
 
-#### N-17 The records of the notes index
+#### N-17 The records of the explanatory notes index
 
-- **Where**: `build_notes:build_note_records`, `build_notes:_joins`.
+- **Where**: `build_explanatory_notes:build_explanatory_note_records`, `build_explanatory_notes:_joins`.
 - **Purpose**: Make a note record and its passage records in the terms of the provision records, so that the notes of a provision are found by a filter.
 - **The rule**: A note has a `note` record (kind `note`: title, kind, form, the hashes of its parsed model and raw files, their addresses) and, if it has text, a `passage` record for each chunk of each passage (`chunking` cuts one that is over the limit). A note with no text has the note record only. The text of a passage is the breadcrumb (item title, kind of note, headings above), its heading and its text. The `refs_title` and `refs_inline` keys are the URIs of the roots of the records that its heading names and its text cites, and `refs_container` holds the containers that its heading names. A container that its text cites is in `refs_inline`. `join` is the strongest of `explicit`, `heading` and `item` among the links that found a provision. A link to the item as a whole is not a key. A range is every record between its two ends. A cited URI the item has no provision for is in `ref_unresolved`. The keys are computed against the stored note and the item's parsed model, and are not in the text, so a change to either moves the payload and embeds nothing.
 - **Basis**: C.

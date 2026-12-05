@@ -2,8 +2,8 @@
 
 An `Index` (`writer.py`) writes one kind of collection, and a `Schema` is what makes the kind: the
 name of its alias, its payload fields, the version of its text builder, and the functions that
-turn what is indexed into records. The provisions collection is `PROVISIONS` and the notes
-collection is `AUXILIARY`. Each uses the same writer, so they get the same point ids, hashes,
+turn what is indexed into records. The provisions collection is `PROVISIONS` and the explanatory
+notes collection is `AUXILIARY`. Each uses the same writer, so they get the same point ids, hashes,
 comparison, embedding and alias handling.
 
 What is indexed, the source, is opaque to the writer: the builder takes it and the writer only
@@ -20,7 +20,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from index.build import build_records
-from index.build_notes import NOTE_RECORD_FIELDS, build_note_records
+from index.build_explanatory_notes import (
+    EXPLANATORY_NOTE_RECORD_FIELDS,
+    build_explanatory_note_records,
+)
 from index.records import (
     BOOKKEEPING_FIELDS,
     DOCUMENT_FIELDS,
@@ -66,15 +69,15 @@ PROVISIONS = Schema(
     token=lambda legislation: fingerprint(legislation).digest,
 )
 
-# The auxiliary collection: the notes of an item, joined to its parsed model. The source is an
-# `ItemNotes`, and without a token from the caller its token is made from the stored notes and the
-# item's fingerprint.
+# The auxiliary collection: the explanatory notes of an item, joined to its parsed model. The
+# source is an `ItemExplanatoryNotes`, and without a token from the caller its token is made from
+# the stored notes and the item's fingerprint.
 AUXILIARY = Schema(
     name="lex_auxiliary",
     text_version=AUX_TEXT_VERSION,
     document_fields=DOCUMENT_FIELDS,
-    record_fields=NOTE_RECORD_FIELDS,
-    build=build_note_records,
+    record_fields=EXPLANATORY_NOTE_RECORD_FIELDS,
+    build=build_explanatory_note_records,
     path=lambda source: source.legislation.id.path,
     token=lambda source: source.token,
 )

@@ -1,4 +1,4 @@
-"""Conversion of a PDF note into a `Note`, from the text layer of the PDF.
+"""Conversion of a PDF explanatory note into an `ExplanatoryNote`, from the text layer of the PDF.
 
 This is for explanatory memoranda, executive notes and policy notes of statutory instruments,
 which are published only as PDFs, and for the PDF of an Act's explanatory notes, which is used
@@ -7,18 +7,19 @@ structured like legislation: the paragraphs are numbered `4.1` or `18.` and run 
 document, and what groups them is a heading. The numbering rules of `model.pdf.structure` do not
 apply, so this module reads its own.
 
-    PDF bytes --read_pages--> pages of lines --> rows --> blocks --> headings --> tree --> `Note`
+    PDF bytes --read_pages--> pages of lines --> rows --> blocks --> headings --> tree
+      --> `ExplanatoryNote`
 
 A PDF is read as follows.
 
 1. **Clean or raw.** The first `PROBE_PAGES` pages decide, as `model.pdf.route.choose_route` does
    under `TranscriptionPolicy.ALL_SCANNED`: a PDF whose probe pages include a scan is not read,
    whatever recognition layer the scan carries, and one with fewer than `MIN_CHARS` characters
-   in all has no text layer. Either is a `Note` with `NoteForm.PDF_RAW`, which holds the file's
-   hash and no text. The check of the text against the item's title is left out, because a note
-   is named for the instrument that it explains and the title that the caller holds is the
-   note's own. A scanned page after the probe pages, or a page with no text, adds nothing to an
-   otherwise clean note, and a warning says how many were left out.
+   in all has no text layer. Either is an `ExplanatoryNote` with `ExplanatoryNoteForm.PDF_RAW`,
+   which holds the file's hash and no text. The check of the text against the item's title is left
+   out, because a note is named for the instrument that it explains and the title that the caller
+   holds is the note's own. A scanned page after the probe pages, or a page with no text, adds
+   nothing to an otherwise clean note, and a warning says how many were left out.
 2. **Rows.** The segments of a line are put in order from the left, which brings a hanging
    paragraph number (`4.1`, drawn after the text on some PDFs) back to the front, and a number
    alone in front of its text is joined to it. Page numbers, running headers and footers are
@@ -37,10 +38,10 @@ A PDF is read as follows.
    line set off by space. A run of heading-like blocks at the head of the first page is the
    title block, which is text. Headings are ranked by their style, larger first.
 5. **Tree.** A heading that has no heading below it is a section, a node of kind `PROVISION`
-   (`Note.body` and `model.notes.passages`: one passage for each), and one that has headings
-   below it is a container. A numbered paragraph is a `PARAGRAPH` of level 1 that holds the
-   unnumbered blocks that follow it. Every node has its `page`. A PDF with no heading is one
-   section, or sections of `SECTION_PAGES` pages if it is long.
+   (`ExplanatoryNote.body` and `model.explanatory_notes.passages`: one passage for each), and one
+   that has headings below it is a container. A numbered paragraph is a `PARAGRAPH` of level 1 that
+   holds the unnumbered blocks that follow it. Every node has its `page`. A PDF with no heading is
+   one section, or sections of `SECTION_PAGES` pages if it is long.
 6. **Joins.** A passage is joined to the item as a whole (`JoinKind.ITEM`). For the PDF of an
    Act's notes (`join_headings`) a heading of the form `Section 5: Title`, `Sections 5 to 7`,
    `Section 5 and Schedule 2`, `Part 1 of Schedule 4`, `Part 2`, `Chapter 1` or `Schedule 3`
@@ -60,9 +61,16 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from model import content
+from model.explanatory_notes.explanatory_note import (
+    ExplanatoryNote,
+    ExplanatoryNoteForm,
+    ExplanatoryNoteKind,
+    ExplanatoryNoteSource,
+    JoinKind,
+    ProvisionRef,
+)
+from model.explanatory_notes.passages import passages
 from model.identity import LegislationId
-from model.notes.note import JoinKind, Note, NoteForm, NoteKind, NoteSource, ProvisionRef
-from model.notes.passages import passages
 from model.pdf.chunks import SOFT_HYPHEN, join_lines
 from model.pdf.extract import WORD_GAP_EM, Line, Page, Segment, read_pages
 from model.pdf.furniture import (
@@ -240,15 +248,15 @@ def parse_pdf(
     *,
     item: LegislationId,
     url: str,
-    note_id: str,
-    kind: NoteKind,
+    explanatory_note_id: str,
+    kind: ExplanatoryNoteKind,
     title: str | None = None,
     date: dt.date | None = None,
     known: AbstractSet[str] = frozenset(),
     join_headings: bool = False,
     retrieved_at: dt.datetime | None = None,
-) -> Note:
-    """Converts a PDF note into a `Note`.
+) -> ExplanatoryNote:
+    """Converts a PDF explanatory note into an `ExplanatoryNote`.
 
     A PDF that opens but has no usable text layer is not an error. It gives a note with form
     `PDF_RAW`, `has_text` false and no body, which records that the file exists.
@@ -257,7 +265,7 @@ def parse_pdf(
         pdf: The bytes of the PDF.
         item: The item that the note belongs to.
         url: The address that the PDF was fetched from.
-        note_id: The identity of the note (`Note.id`).
+        explanatory_note_id: The identity of the note (`ExplanatoryNote.id`).
         kind: What the document is called.
         title: The title of the note, as the metadata gives it.
         date: When the note was published, as the metadata gives it.
@@ -280,17 +288,19 @@ def parse_pdf(
         pages = _read(pdf, None)  # the rest is read only for a PDF that is typeset
     ocr = any(p.scanned and p.lines for p in pages)
 
-    def note(form: NoteForm, body: list[Provision], refs: dict) -> Note:
-        return Note(
-            id=note_id,
+    def explanatory_note(
+        form: ExplanatoryNoteForm, body: list[Provision], refs: dict
+    ) -> ExplanatoryNote:
+        return ExplanatoryNote(
+            id=explanatory_note_id,
             item=item,
             kind=kind,
             title=title,
             date=date,
-            source=NoteSource(
+            source=ExplanatoryNoteSource(
                 form=form, urls=[url], retrieved_at=retrieved_at, content_hash=digest, ocr_layer=ocr
             ),
-            has_text=form is NoteForm.PDF_TEXT,
+            has_text=form is ExplanatoryNoteForm.PDF_TEXT,
             body=body,
             refs=refs,
         )
@@ -299,21 +309,26 @@ def parse_pdf(
     chars = sum(len(line.text) for p in usable for line in p.lines)
     if scanned or chars < MIN_CHARS:
         reason = "a scan in the first pages" if scanned else "no text layer"
-        log.info("%s: kept as a file only: %s", note_id, reason)
-        return note(NoteForm.PDF_RAW, [], {})
+        log.info("%s: kept as a file only: %s", explanatory_note_id, reason)
+        return explanatory_note(ExplanatoryNoteForm.PDF_RAW, [], {})
 
     blank = [p.number for p in usable if not p.lines and p.number not in (1, len(pages))]
     if blank:
-        log.warning("%s: no text on %d of %d pages: %s", note_id, len(blank), len(pages), blank)
+        log.warning(
+            "%s: no text on %d of %d pages: %s", explanatory_note_id, len(blank), len(pages), blank
+        )
     if len(usable) < len(pages):
         log.warning(
-            "%s: %d of %d pages left out: scanned", note_id, len(pages) - len(usable), len(pages)
+            "%s: %d of %d pages left out: scanned",
+            explanatory_note_id,
+            len(pages) - len(usable),
+            len(pages),
         )
     body = _body(usable)
     if not body:
-        log.info("%s: kept as a file only: no text after furniture", note_id)
-        return note(NoteForm.PDF_RAW, [], {})
-    built = note(NoteForm.PDF_TEXT, body, {})
+        log.info("%s: kept as a file only: no text after furniture", explanatory_note_id)
+        return explanatory_note(ExplanatoryNoteForm.PDF_RAW, [], {})
+    built = explanatory_note(ExplanatoryNoteForm.PDF_TEXT, body, {})
     return built.model_copy(update={"refs": _refs(built, join_headings, known)})
 
 
@@ -1052,13 +1067,13 @@ _UNIT = re.compile(
 
 
 def _refs(
-    note: Note, join_headings: bool, known: AbstractSet[str]
+    explanatory_note: ExplanatoryNote, join_headings: bool, known: AbstractSet[str]
 ) -> dict[str, list[ProvisionRef]]:
     """Returns the links of each passage of the note to its item."""
     out: dict[str, list[ProvisionRef]] = {}
-    base = note.item.id_uri
+    base = explanatory_note.item.id_uri
     context: dict[str, str] = {}
-    for passage in passages(note):
+    for passage in passages(explanatory_note):
         found: list[ProvisionRef] = []
         if join_headings:
             title = passage.path[-1] if passage.path else ""

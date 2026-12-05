@@ -23,8 +23,8 @@ from collections.abc import Sequence
 
 from model import content
 from model.content import Inline
+from model.explanatory_notes.explanatory_note import ExplanatoryNote
 from model.legislation import Legislation
-from model.notes.note import Note as NoteDocument
 from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
@@ -41,10 +41,10 @@ _FOOTNOTE_ID = re.compile(r"[^A-Za-z0-9]")
 
 
 def to_markdown(
-    node: Legislation | NoteDocument | Provision,
+    node: Legislation | ExplanatoryNote | Provision,
     options: RenderOptions | None = None,
     *,
-    document: Legislation | NoteDocument | None = None,
+    document: Legislation | ExplanatoryNote | None = None,
 ) -> str:
     """Renders a document, a note or a provision as Markdown.
 
@@ -69,8 +69,8 @@ def to_markdown(
         The Markdown.
     """
     options = options or RenderOptions()
-    writer = _Writer(options, node if isinstance(node, Legislation | NoteDocument) else document)
-    if isinstance(node, NoteDocument):
+    writer = _Writer(options, node if isinstance(node, Legislation | ExplanatoryNote) else document)
+    if isinstance(node, ExplanatoryNote):
         level = max(1, min(6, options.heading_base))
         blocks = [f"{'#' * level} {_escape(node.title)}"] if node.title else []
         blocks += [b for p in node.body for b in writer.provision(p, 1)]
@@ -108,7 +108,9 @@ def _indent(lines: str, prefix: str) -> str:
 class _Writer:
     """Writes the Markdown of one rendering, and collects the notes that it cites."""
 
-    def __init__(self, options: RenderOptions, document: Legislation | NoteDocument | None) -> None:
+    def __init__(
+        self, options: RenderOptions, document: Legislation | ExplanatoryNote | None
+    ) -> None:
         self.options = options
         self.document = document
         self.annotations = fmt.Annotations(document)

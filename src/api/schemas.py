@@ -224,7 +224,7 @@ class Definitions(BaseModel):
     definitions: list[Definition]
 
 
-class NoteFilters(Filters):
+class ExplanatoryNoteFilters(Filters):
     """The filters of a notes search: those of the item, and those of the note."""
 
     note_kinds: list[str] | None = Field(
@@ -250,13 +250,13 @@ class NoteFilters(Filters):
     )
 
 
-class NoteSearch(SearchBase):
+class ExplanatoryNoteSearch(SearchBase):
     """A search for the passages of notes, and for notes by their title."""
 
-    filters: NoteFilters = Field(default_factory=NoteFilters)
+    filters: ExplanatoryNoteFilters = Field(default_factory=ExplanatoryNoteFilters)
 
 
-class NoteRef(BaseModel):
+class ExplanatoryNoteRef(BaseModel):
     """What identifies a note in a result."""
 
     note: str = Field(description="The identity of the note, which the other endpoints take.")
@@ -265,7 +265,7 @@ class NoteRef(BaseModel):
     title: str | None = None
 
 
-class NoteInfo(NoteRef):
+class ExplanatoryNoteInfo(ExplanatoryNoteRef):
     """A note of an item, from its record in the index."""
 
     date: dt.date | None = Field(
@@ -294,15 +294,15 @@ class NoteInfo(NoteRef):
     original_url: str | None = None
 
 
-class Notes(BaseModel):
+class ExplanatoryNotes(BaseModel):
     """The notes that an item has."""
 
     item: str
     document: Summary | None = Field(None, description="Absent if the item has no notes.")
-    notes: list[NoteInfo]
+    notes: list[ExplanatoryNoteInfo]
 
 
-class NotePassage(BaseModel):
+class ExplanatoryNotePassage(BaseModel):
     """A passage of a note: the text under one heading, with its numbered paragraphs."""
 
     key: str = Field(description="Its key in the note, which `/legislation/notes/passage` takes.")
@@ -331,14 +331,14 @@ class NotePassage(BaseModel):
     text: str | None = None
 
 
-class NotePassages(BaseModel):
+class ExplanatoryNotePassages(BaseModel):
     """The passages of one note."""
 
-    note: NoteRef
-    passages: list[NotePassage]
+    note: ExplanatoryNoteRef
+    passages: list[ExplanatoryNotePassage]
 
 
-class ProvisionNotes(BaseModel):
+class ProvisionExplanatoryNotes(BaseModel):
     """The passages of the notes that explain a provision."""
 
     document: Summary
@@ -346,48 +346,48 @@ class ProvisionNotes(BaseModel):
     url: str | None = None
     number: str | None = None
     heading: str | None = None
-    notes: list[NotePassages] = Field(default_factory=list, description="By note.")
+    notes: list[ExplanatoryNotePassages] = Field(default_factory=list, description="By note.")
     mentioned: int = Field(
         0, description="How many passages that only mention it are left out: see `mentions`."
     )
     hint: str | None = Field(None, description="Says if the item has notes that are not joined.")
 
 
-class PassageRead(NotePassage):
+class PassageRead(ExplanatoryNotePassage):
     """One passage, whole."""
 
     document: Summary
-    note: NoteRef
+    note: ExplanatoryNoteRef
     explains: list[str] = Field(
         default_factory=list, description="The URIs of the provisions and containers it names."
     )
 
 
-class NoteText(BaseModel):
+class ExplanatoryNoteText(BaseModel):
     """The whole text of a note."""
 
     document: Summary
-    note: NoteRef
+    note: ExplanatoryNoteRef
     format: Literal["text", "markdown", "html"] = "text"
     text: str
 
 
-class NoteFiles(BaseModel):
+class ExplanatoryNoteFiles(BaseModel):
     """The addresses of a note's files, for a note that is not served as one file."""
 
-    note: NoteRef
+    note: ExplanatoryNoteRef
     urls: list[str] = Field(description="The pages or file on legislation.gov.uk.")
     detail: str
 
 
-class NoteHit(BaseModel):
+class ExplanatoryNoteHit(BaseModel):
     """A passage of a note, or a note, found by a search."""
 
     document: Summary
     kind: Literal["passage", "note"] = Field(
         description="A note is found by its title and the item's, a passage by its text."
     )
-    note: NoteRef
+    note: ExplanatoryNoteRef
     key: str | None = None
     heading: str | None = None
     breadcrumb: list[str] = Field(default_factory=list)

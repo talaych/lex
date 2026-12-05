@@ -73,9 +73,9 @@ The provisions of a PDF have ids and URIs made from their printed numbers, as CL
 
 The list is only what the source's markup marks as a defined term (a `Term` element with an id), with the paragraph that holds it. Coverage varies: in a sample, every definition of the Acts of the Scottish Parliament was marked, about a tenth of those of statutory instruments, and none of those of Acts of the UK Parliament. An empty list is not evidence that an item defines nothing, so the endpoint's description says that the interpretation provisions should be read too. Where a definition goes on in sub-paragraphs, those are in the provision's text and not in the entry. Terms in text that the item inserts into other legislation (quoted amendments) are not listed.
 
-### Notes
+### Explanatory notes
 
-A note is the document that accompanies an item and explains it: the explanatory notes of an Act or Measure, the explanatory memorandum of a statutory instrument or Order, the policy note or executive note of a Scottish instrument. They are in their own collection (`lex_auxiliary`) and are not part of the item's text. An item has none, one or several (a memorandum can be revised and published again). `note` in the notes endpoints is the identity of a note, as `GET /legislation/notes` gives it (the address of the note on the site, or of its PDF), and `key` is the key of one of its passages.
+An explanatory note is the document that accompanies an item and explains it: the explanatory notes of an Act or Measure, the explanatory memorandum of a statutory instrument or Order, the policy note or executive note of a Scottish instrument. They are in their own collection (`lex_auxiliary`) and are not part of the item's text. An item has none, one or several (a memorandum can be revised and published again). `note` in the notes endpoints is the identity of a note, as `GET /legislation/notes` gives it (the address of the note on the site, or of its PDF), and `key` is the key of one of its passages.
 
 A note is read from one of three forms, and `form` says which:
 

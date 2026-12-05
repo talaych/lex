@@ -1,26 +1,28 @@
-"""The notes model: one explanatory note, memorandum or policy note of an item of legislation.
+"""The explanatory notes model: one explanatory note, memorandum or policy note of an item.
 
-A `Note` is the text that accompanies an item and explains it. It is built from XML, from HTML or
-from a PDF (`NoteForm`), and holds the same shape whichever it came from:
+An `ExplanatoryNote` is the text that accompanies an item and explains it. It is built from XML,
+from HTML or from a PDF (`ExplanatoryNoteForm`), and holds the same shape whichever it came from:
 
-* The text is a tree of `Provision` nodes (`Note.body`), using the types of `model.provision` and
-  `model.content`. A division, part, chapter or schedule of the note is a container node. A unit
-  of commentary, such as the notes on one section, or the section of a PDF, is a node of kind
-  `PROVISION` with no level, titled as printed (`Section 5: Heading`). A numbered paragraph is a
-  node of kind `PARAGRAPH` with level 1, so that it prints as `12.`. A node's `uri` is the
-  address that the source gives it, in the namespace of the note (`.../notes/paragraph/12`),
-  and a node of a PDF has its `page`.
+* The text is a tree of `Provision` nodes (`ExplanatoryNote.body`), using the types of
+  `model.provision` and `model.content`. A division, part, chapter or schedule of the note is a
+  container node. A unit of commentary, such as the notes on one section, or the section of a PDF,
+  is a node of kind `PROVISION` with no level, titled as printed (`Section 5: Heading`). A
+  numbered paragraph is a node of kind `PARAGRAPH` with level 1, so that it prints as `12.`. A
+  node's `uri` is the address that the source gives it, in the namespace of the note
+  (`.../notes/paragraph/12`), and a node of a PDF has its `page`.
 * The links from the text of the note to provisions of the item are held out of line, in
-  `Note.refs`, by the key of the passage that they belong to. They are not fields of the
-  provisions, so a change to how a note is joined never alters the tree. A `ProvisionRef` keeps
-  what the source says, how the link was made, and the provision of the item that it resolves
-  to, if the item has one.
+  `ExplanatoryNote.refs`, by the key of the passage that they belong to. They are not fields of
+  the provisions, so a change to how a note is joined never alters the tree. A `ProvisionRef`
+  keeps what the source says, how the link was made, and the provision of the item that it
+  resolves to, if the item has one.
 
-A passage is the unit that is searched and embedded as one record (see `model.notes.passages`).
-It is a unit of commentary in an XML note, a group under one heading in an HTML note, and a
-section in a PDF note, together with the numbered paragraphs that it holds.
+A passage is the unit that is searched and embedded as one record (see
+`model.explanatory_notes.passages`). It is a unit of commentary in an XML note, a group under one
+heading in an HTML note, and a section in a PDF note, together with the numbered paragraphs that it
+holds.
 
-A note is of the English text only. A note in Welsh, or a bilingual PDF, is not modelled.
+An explanatory note is of the English text only. A note in Welsh, or a bilingual PDF, is not
+modelled.
 """
 
 from __future__ import annotations
@@ -37,8 +39,8 @@ from model.legislation import Footnote
 from model.provision import Provision
 
 
-class NoteKind(StrEnum):
-    """What the document is called: the kind of note that it is."""
+class ExplanatoryNoteKind(StrEnum):
+    """What the document is called: the kind of explanatory note that it is."""
 
     EXPLANATORY_NOTE = "explanatory_note"  # of an Act, or of a Measure
     EXPLANATORY_MEMORANDUM = "explanatory_memorandum"  # of a statutory instrument or an Order
@@ -46,8 +48,8 @@ class NoteKind(StrEnum):
     EXECUTIVE_NOTE = "executive_note"  # of a Scottish statutory instrument, to 2011
 
 
-class NoteForm(StrEnum):
-    """The form that a note was read from, and how well it was read."""
+class ExplanatoryNoteForm(StrEnum):
+    """The form that an explanatory note was read from, and how well it was read."""
 
     EN_XML = "en_xml"  # the XML of the notes (`en.xsd`)
     EN_HTML = "en_html"  # the static pages of the notes, one for each division
@@ -55,8 +57,8 @@ class NoteForm(StrEnum):
     PDF_RAW = "pdf_raw"  # a PDF that has no usable text layer, kept as a file with no text
 
 
-class NoteSource(BaseModel):
-    """Where a note came from.
+class ExplanatoryNoteSource(BaseModel):
+    """Where an explanatory note came from.
 
     It records enough to tell whether the source has changed (`content_hash`) and how far the
     text can be trusted (`form`, `ocr_layer`).
@@ -64,7 +66,7 @@ class NoteSource(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    form: NoteForm
+    form: ExplanatoryNoteForm
     # The address of every file that the note was built from, in the order of the text: the XML,
     # the pages of the divisions of an HTML note, or the PDF.
     urls: list[str]
@@ -93,7 +95,7 @@ class RefRole(StrEnum):
 
 
 class ProvisionRef(BaseModel):
-    """One link from a passage of a note to a provision of the item.
+    """One link from a passage of an explanatory note to a provision of the item.
 
     Nothing is guessed: a link whose provision the item does not have keeps what the source says,
     with `resolved` empty, so that a better way to resolve it can be applied later to the stored
@@ -122,8 +124,8 @@ class ProvisionRef(BaseModel):
     raw: str | None = None
 
 
-class Note(BaseModel):
-    """One note of an item of legislation, with its text and its links to the item.
+class ExplanatoryNote(BaseModel):
+    """One explanatory note of an item of legislation, with its text and its links to the item.
 
     The identity of a note is `id`: the address of the note as the site serves it, such as
     `http://www.legislation.gov.uk/id/asp/2010/1/notes`, or the address of the PDF. An item can
@@ -131,26 +133,26 @@ class Note(BaseModel):
     The metadata of the item is the place for what is true of the item, so the note holds only
     `item`.
 
-    The keys of `refs` are the keys of the passages (`model.notes.passages`). A passage key is
-    the `uri` of its node, which a source gives to what it numbers: a commentary unit, a division
-    or a numbered paragraph. A node that has no `uri` is keyed by its position, as
+    The keys of `refs` are the keys of the passages (`model.explanatory_notes.passages`). A passage
+    key is the `uri` of its node, which a source gives to what it numbers: a commentary unit, a
+    division or a numbered paragraph. A node that has no `uri` is keyed by its position, as
     `<key of the node above>#<n>`, where n counts from 1 among the siblings of the node. A numbered
     key stays the same when the note is republished with other passages around it, and a
     positional key changes when passages before it are added or removed.
 
-    `has_text` is false for a PDF with no usable text layer (`NoteForm.PDF_RAW`), which has an
-    empty `body`. Such a note is a record that the file exists, with its address and hash, and
-    nothing else.
+    `has_text` is false for a PDF with no usable text layer (`ExplanatoryNoteForm.PDF_RAW`), which
+    has an empty `body`. Such a note is a record that the file exists, with its address and hash,
+    and nothing else.
     """
 
     model_config = ConfigDict(frozen=True)
 
     id: str
     item: LegislationId
-    kind: NoteKind
+    kind: ExplanatoryNoteKind
     title: str | None = None
     date: dt.date | None = None  # when the note was published or last changed, as the source says
-    source: NoteSource
+    source: ExplanatoryNoteSource
     has_text: bool
 
     # The top-level nodes in document order: the divisions of the note, or for a PDF its sections.

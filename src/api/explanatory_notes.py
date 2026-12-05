@@ -1,14 +1,14 @@
-"""Notes: an item's notes from the notes collection, and their passages, text and files.
+"""Explanatory notes: an item's explanatory notes, and their passages, text and files.
 
-The notes collection holds a record for each note and for each passage of one (`index.build_notes`).
-The note record holds the hash of the stored parsed note and of the files it was made from, which
-are in the same blob store as the parsed items. The list of an item's notes and the search are
-answered from the records alone. The passages that explain a provision are found by the join keys
-that the passage records hold, and read in Markdown or HTML from the stored note, which a few
-loads keep in memory. A passage's plain text is in its records.
+The explanatory notes collection holds a record for each note and for each passage of one
+(`index.build_explanatory_notes`). The note record holds the hash of the stored parsed note and of
+the files it was made from, which are in the same blob store as the parsed items. The list of an
+item's notes and the search are answered from the records alone. The passages that explain a
+provision are found by the join keys that the passage records hold, and read in Markdown or HTML
+from the stored note, which a few loads keep in memory. A passage's plain text is in its records.
 
-A collection that does not exist yet is `NotesUnavailable`, which the application answers with a 503
-while every other endpoint works.
+A collection that does not exist yet is `ExplanatoryNotesUnavailable`, which the application
+answers with a 503 while every other endpoint works.
 """
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ from api.documents import ModelCache, Original
 from api.outline import Format, site_url
 from index.reader import Filters, Hit, Searcher
 from index.rooting import Rooting
+from model.explanatory_notes.explanatory_note import ExplanatoryNote
+from model.explanatory_notes.passages import Passage, passages
 from model.legislation import Legislation
-from model.notes.note import Note
-from model.notes.passages import Passage, passages
 from model.render.html import to_html
 from model.render.format import number_label
 from model.render.markdown import to_markdown
@@ -42,8 +42,8 @@ _JOINED = ["explicit", "heading"]
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-class NotesUnavailable(Exception):
-    """The notes collection does not exist."""
+class ExplanatoryNotesUnavailable(Exception):
+    """The explanatory notes collection does not exist."""
 
 
 class NoText(Exception):
@@ -52,12 +52,14 @@ class NoText(Exception):
 
 @contextmanager
 def _available(name: str) -> Iterator[None]:
-    """Turns the error of a collection that does not exist into `NotesUnavailable`."""
+    """Turns the error of a collection that does not exist into `ExplanatoryNotesUnavailable`."""
     try:
         yield
     except UnexpectedResponse as error:
         if error.status_code == 404:
-            raise NotesUnavailable(f"the notes collection {name!r} is not available") from None
+            raise ExplanatoryNotesUnavailable(
+                f"the notes collection {name!r} is not available"
+            ) from None
         raise
 
 
@@ -66,9 +68,9 @@ def link(path: str, **query: str) -> str:
     return f"{path}?{urlencode(query)}"
 
 
-def ref(payload: dict, title: str | None = None) -> schemas.NoteRef:
+def ref(payload: dict, title: str | None = None) -> schemas.ExplanatoryNoteRef:
     """Returns what identifies a note, from a note record or a passage record."""
-    return schemas.NoteRef(
+    return schemas.ExplanatoryNoteRef(
         note=payload["note"],
         kind=payload.get("note_kind"),
         form=payload.get("form"),
@@ -170,8 +172,8 @@ def explains(payload: dict) -> list[str]:
     return [*payload.get("refs_title", []), *payload.get("refs_container", [])]
 
 
-class Notes:
-    """Reads notes: their records from the index, and their stored models and files."""
+class ExplanatoryNotes:
+    """Reads explanatory notes: their records from the index, and their stored models and files."""
 
     def __init__(
         self,
@@ -185,19 +187,19 @@ class Notes:
         self._client = client
         self._name = name
         self._store = store
-        self._models = ModelCache(store, Note, cache_size)
+        self._models = ModelCache(store, ExplanatoryNote, cache_size)
 
     async def available(self) -> bool:
-        """Returns whether the notes collection exists."""
+        """Returns whether the explanatory notes collection exists."""
         try:
             with _available(self._name):
                 await self._searcher.spec()
-        except NotesUnavailable:
+        except ExplanatoryNotesUnavailable:
             return False
         return True
 
     async def search(self, query: str, filters: Filters, **options) -> list[Hit]:
-        """Searches the records of the notes collection; see `Searcher.search`."""
+        """Searches the records of the explanatory notes collection; see `Searcher.search`."""
         with _available(self._name):
             return await self._searcher.search(query, filters, **options)
 
@@ -236,7 +238,7 @@ class Notes:
             hits = await self._searcher.lookup(Filters(kinds=["passage"], notes=[note]))
         return [h for h in hits if h.payload.get("key") == key]
 
-    async def info(self, record: Hit) -> schemas.NoteInfo:
+    async def info(self, record: Hit) -> schemas.ExplanatoryNoteInfo:
         """Returns a note of an item as the API shows it, with the counts of its passages."""
         payload = record.payload
         note = payload["note"]
@@ -251,7 +253,7 @@ class Notes:
             )
         has_text = bool(payload.get("has_text"))
         raw = payload.get("raw", [])
-        return schemas.NoteInfo(
+        return schemas.ExplanatoryNoteInfo(
             **ref(payload).model_dump(),
             date=_date(payload.get("note_date")),
             has_text=has_text,
@@ -264,7 +266,7 @@ class Notes:
             original_url=link("/legislation/notes/original", note=note),
         )
 
-    async def model(self, record: Hit) -> Note:
+    async def model(self, record: Hit) -> ExplanatoryNote:
         """Returns the stored parsed note that a note record points to.
 
         Raises:
@@ -286,10 +288,10 @@ class Notes:
         """
         if form == "text":
             return [f.text for f in found]
-        note = await self.model(record)
-        by_key = {p.key: p for p in passages(note)}
+        explanatory_note = await self.model(record)
+        by_key = {p.key: p for p in passages(explanatory_note)}
         try:
-            return [_render_passage(by_key[f.key], note, form) for f in found]
+            return [_render_passage(by_key[f.key], explanatory_note, form) for f in found]
         except KeyError as error:
             raise LookupError(f"the stored note has no passage {error.args[0]}") from None
 
@@ -302,9 +304,9 @@ class Notes:
         """
         if not record.payload.get("has_text"):
             raise NoText(record.payload["note"])
-        note = await self.model(record)
+        explanatory_note = await self.model(record)
         render = to_text if form == "text" else to_markdown if form == "markdown" else to_html
-        return render(note)
+        return render(explanatory_note)
 
     async def original(self, record: Hit) -> Original | None:
         """Returns the file that a note was read from, or None if it is not one file to serve.
@@ -334,9 +336,9 @@ class Notes:
         )
 
 
-def _render_passage(passage: Passage, note: Note, form: Format) -> str:
+def _render_passage(passage: Passage, explanatory_note: ExplanatoryNote, form: Format) -> str:
     render = to_markdown if form == "markdown" else to_html
-    return render(passage.provision, document=note)
+    return render(passage.provision, document=explanatory_note)
 
 
 def _date(value: str | None) -> dt.date | None:
@@ -371,10 +373,10 @@ def hint(records: list[Hit], mentioned: int) -> str | None:
 
 def passage_out(
     found: Found, text: str, form: Format, match: str | None = None
-) -> schemas.NotePassage:
+) -> schemas.ExplanatoryNotePassage:
     """Returns a passage as the API shows it, with its text in a format."""
     payload = found.payload
-    return schemas.NotePassage(
+    return schemas.ExplanatoryNotePassage(
         key=found.key,
         heading=payload.get("heading"),
         breadcrumb=payload.get("breadcrumb", []),
@@ -387,8 +389,8 @@ def passage_out(
     )
 
 
-async def provision_notes(
-    notes: Notes,
+async def provision_explanatory_notes(
+    explanatory_notes: ExplanatoryNotes,
     provisions: Searcher,
     legislation: Legislation,
     provision,
@@ -397,11 +399,11 @@ async def provision_notes(
     records: dict[str, Hit],
     mentions: bool,
     form: Format,
-) -> schemas.ProvisionNotes:
-    """Finds the passages of an item's notes that explain a provision.
+) -> schemas.ProvisionExplanatoryNotes:
+    """Finds the passages of an item's explanatory notes that explain a provision.
 
     Args:
-        notes: The notes.
+        explanatory_notes: The explanatory notes reader.
         provisions: The searcher of the provisions collection, which holds the `ancestors`.
         legislation: The item.
         provision: The provision, as `outline.Located` has it.
@@ -412,7 +414,7 @@ async def provision_notes(
     """
     node = provision.provision
     keys = await keys_of(provisions, legislation, node.uri) if node.uri else Keys((), ())
-    hits = await notes.passages(legislation.id.path, keys.joins)
+    hits = await explanatory_notes.passages(legislation.id.path, keys.joins)
     tagged = [(f, keys.match(f.payload)) for f in group(hits)]
     tagged = [(f, m) for f, m in tagged if m]
     mentioned = sum(1 for _, m in tagged if m == "mention")
@@ -426,16 +428,16 @@ async def provision_notes(
         record = records.get(note)
         if record is None:
             continue
-        texts = await notes.texts(record, [f for f, _ in pairs], form)
+        texts = await explanatory_notes.texts(record, [f for f, _ in pairs], form)
         grouped.append(
-            schemas.NotePassages(
+            schemas.ExplanatoryNotePassages(
                 note=ref(record.payload),
                 passages=[
                     passage_out(f, text, form, match) for (f, match), text in zip(pairs, texts)
                 ],
             )
         )
-    return schemas.ProvisionNotes(
+    return schemas.ProvisionExplanatoryNotes(
         document=about,
         uri=node.uri,
         url=site_url(node.uri),

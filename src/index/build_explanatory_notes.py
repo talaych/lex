@@ -1,15 +1,17 @@
-"""Records from the notes of an item: a document record for each note, and its passage records.
+"""Records from the explanatory notes of an item: a record for each, and its passage records.
 
-The notes of an item (explanatory notes, memoranda, policy notes) are indexed together, beside the
-item's parsed `Legislation`, which the links of their passages are resolved against. A note gives:
+The explanatory notes of an item (notes, memoranda, policy notes) are indexed together, beside the
+item's parsed `Legislation`, which the links of their passages are resolved against. An
+explanatory note gives:
 
 * a **note record** (`kind` = `note`) with its title, kind and form and the hashes that a reader
   needs to fetch the stored note and the file it was made from. A note with no text (a PDF with
   no usable text layer) has this record only.
-* a **passage record** (`kind` = `passage`) for each passage of the note (`model.notes.passages`),
-  or for each chunk of one that is over the limit of the embedding model's input, which is cut
-  with `chunking`. Its text is the breadcrumb (the title of the item, the kind of note, the
-  headings above the passage), the passage's own heading and its text.
+* a **passage record** (`kind` = `passage`) for each passage of the note
+  (`model.explanatory_notes.passages`), or for each chunk of one that is over the limit of the
+  embedding model's input, which is cut with `chunking`. Its text is the breadcrumb (the title of
+  the item, the kind of note, the headings above the passage), the passage's own heading and its
+  text.
 
 Every record carries the item's document fields, as the provisions' do, and its path as `item`,
 so that all the records of an item are written and replaced together.
@@ -44,17 +46,23 @@ from index.records import Built, Field, Indexed, Record, digest, document_fields
 from index.records import text_digest
 from index.rooting import Rooting, Target
 from index.tokens import Tokeniser
+from model.explanatory_notes.explanatory_note import (
+    ExplanatoryNote,
+    ExplanatoryNoteKind,
+    JoinKind,
+    ProvisionRef,
+    RefRole,
+)
+from model.explanatory_notes.passages import Passage, passages, refs_of
 from model.fingerprint import fingerprint
 from model.legislation import Legislation
-from model.notes.note import JoinKind, Note, NoteKind, ProvisionRef, RefRole
-from model.notes.passages import Passage, passages, refs_of
 from model.render.text import heading as node_heading
 
 # The kinds of record in the auxiliary collection.
 NOTE = "note"
 PASSAGE = "passage"
 
-NOTE_RECORD_FIELDS: tuple[Field, ...] = (
+EXPLANATORY_NOTE_RECORD_FIELDS: tuple[Field, ...] = (
     Field("kind", Indexed.KEYWORD),  # `note` or `passage`
     Field("note", Indexed.KEYWORD),  # the identity of the note: its address on the site
     Field("note_kind", Indexed.KEYWORD),  # `explanatory_note`, `explanatory_memorandum`, ...
@@ -82,10 +90,10 @@ NOTE_RECORD_FIELDS: tuple[Field, ...] = (
 )
 
 _LABELS = {
-    NoteKind.EXPLANATORY_NOTE: "Explanatory Notes",
-    NoteKind.EXPLANATORY_MEMORANDUM: "Explanatory Memorandum",
-    NoteKind.POLICY_NOTE: "Policy Note",
-    NoteKind.EXECUTIVE_NOTE: "Executive Note",
+    ExplanatoryNoteKind.EXPLANATORY_NOTE: "Explanatory Notes",
+    ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM: "Explanatory Memorandum",
+    ExplanatoryNoteKind.POLICY_NOTE: "Policy Note",
+    ExplanatoryNoteKind.EXECUTIVE_NOTE: "Executive Note",
 }
 
 # How firmly a passage is joined, strongest last.
@@ -93,36 +101,37 @@ _STRENGTH = {JoinKind.ITEM: 0, JoinKind.HEADING: 1, JoinKind.EXPLICIT: 2}
 
 
 @dataclass(frozen=True)
-class NoteFiles:
-    """A parsed note and where its stored files are."""
+class ExplanatoryNoteFiles:
+    """A parsed explanatory note and where its stored files are."""
 
-    note: Note
+    explanatory_note: ExplanatoryNote
     model: str  # the hash of the stored parsed note
     raw: tuple[str, ...]  # the hashes of the raw files it was made from
 
 
 @dataclass(frozen=True)
-class ItemNotes:
-    """What is indexed for an item: its parsed model, and the notes joined to it."""
+class ItemExplanatoryNotes:
+    """What is indexed for an item: its parsed model, and the explanatory notes joined to it."""
 
     legislation: Legislation
-    notes: tuple[NoteFiles, ...]
+    explanatory_notes: tuple[ExplanatoryNoteFiles, ...]
 
     @property
     def token(self) -> str:
         """The digest that names this version: the files of the notes and the item's fingerprint."""
         return digest(
-            [[n.model, *n.raw] for n in self.notes] + [fingerprint(self.legislation).digest]
+            [[n.model, *n.raw] for n in self.explanatory_notes]
+            + [fingerprint(self.legislation).digest]
         )
 
 
-def build_note_records(
-    source: ItemNotes, tokeniser: Tokeniser, max_tokens: int, model: str | None = None
+def build_explanatory_note_records(
+    source: ItemExplanatoryNotes, tokeniser: Tokeniser, max_tokens: int, model: str | None = None
 ) -> Built:
-    """Makes the records of an item's notes.
+    """Makes the records of an item's explanatory notes.
 
     Args:
-        source: The item and its notes.
+        source: The item and its explanatory notes.
         tokeniser: Counts the tokens of a text, as the embedding model does.
         max_tokens: The most tokens a record may have. A passage over it is split.
         model: Not used: each note record carries the hash of its own stored note.
@@ -134,7 +143,7 @@ def build_note_records(
     legislation = source.legislation
     rooting = Rooting.of(legislation)
     records: list[Record] = []
-    for files in sorted(source.notes, key=lambda f: f.note.id):
+    for files in sorted(source.explanatory_notes, key=lambda f: f.explanatory_note.id):
         builder = _Builder(legislation, files, rooting, tokeniser, max_tokens)
         records.append(builder.note_record())
         records.extend(builder.passage_records())
@@ -142,47 +151,47 @@ def build_note_records(
 
 
 class _Builder:
-    """Makes the records of one note."""
+    """Makes the records of one explanatory note."""
 
     def __init__(
         self,
         legislation: Legislation,
-        files: NoteFiles,
+        files: ExplanatoryNoteFiles,
         rooting: Rooting,
         tokeniser: Tokeniser,
         max_tokens: int,
     ) -> None:
-        self.note = files.note
+        self.explanatory_note = files.explanatory_note
         self.files = files
         self.rooting = rooting
         self.tokeniser = tokeniser
         self.max_tokens = max_tokens
         self.item = legislation.id.path
         self.title = title_without_status(legislation.title)
-        self.label = _LABELS[self.note.kind]
+        self.label = _LABELS[self.explanatory_note.kind]
 
     def note_record(self) -> Record:
         """Makes the note record: the title of the item and of the note."""
-        note = self.note
-        name = note.title or self.label
+        explanatory_note = self.explanatory_note
+        name = explanatory_note.title or self.label
         text = "\n".join(dict.fromkeys([self.title, name]))
         payload: dict[str, Any] = {
             "kind": NOTE,
-            "note": note.id,
-            "note_kind": note.kind.value,
-            "form": note.source.form.value,
-            "has_text": note.has_text,
+            "note": explanatory_note.id,
+            "note_kind": explanatory_note.kind.value,
+            "form": explanatory_note.source.form.value,
+            "has_text": explanatory_note.has_text,
             "heading": name,
             "model": self.files.model,
             "raw": list(self.files.raw),
-            "urls": note.source.urls,
+            "urls": explanatory_note.source.urls,
         }
-        if note.date:
-            payload["note_date"] = note.date.isoformat()
-        if note.source.ocr_layer is not None:
-            payload["note_ocr_layer"] = note.source.ocr_layer
+        if explanatory_note.date:
+            payload["note_date"] = explanatory_note.date.isoformat()
+        if explanatory_note.source.ocr_layer is not None:
+            payload["note_ocr_layer"] = explanatory_note.source.ocr_layer
         return Record(
-            id=point_id(self.item, f"{NOTE}:{note.id}", 0),
+            id=point_id(self.item, f"{NOTE}:{explanatory_note.id}", 0),
             kind=NOTE,
             text=text,
             text_hash=text_digest(text),
@@ -192,7 +201,7 @@ class _Builder:
     def passage_records(self) -> list[Record]:
         """Makes the passage records of the note, in document order."""
         records: list[Record] = []
-        for order, passage in enumerate(passages(self.note)):
+        for order, passage in enumerate(passages(self.explanatory_note)):
             records.extend(self._passage(passage, order))
         return records
 
@@ -211,7 +220,9 @@ class _Builder:
             full = "\n".join(part for part in (breadcrumb, head, body) if part)
             records.append(
                 Record(
-                    id=point_id(self.item, f"{PASSAGE}:{self.note.id}:{passage.key}", number),
+                    id=point_id(
+                        self.item, f"{PASSAGE}:{self.explanatory_note.id}:{passage.key}", number
+                    ),
                     kind=PASSAGE,
                     text=full,
                     text_hash=text_digest(full),
@@ -222,12 +233,12 @@ class _Builder:
 
     def _shared(self, passage: Passage, order: int, head: str, crumbs: list[str]) -> dict[str, Any]:
         """Returns the payload fields that every chunk of a passage has."""
-        note, node = self.note, passage.provision
+        explanatory_note, node = self.explanatory_note, passage.provision
         fields: dict[str, Any] = {
             "kind": PASSAGE,
-            "note": note.id,
-            "note_kind": note.kind.value,
-            "form": note.source.form.value,
+            "note": explanatory_note.id,
+            "note_kind": explanatory_note.kind.value,
+            "form": explanatory_note.source.form.value,
             "key": passage.key,
             "order": order,
             "breadcrumb": crumbs,
@@ -238,7 +249,7 @@ class _Builder:
             fields["paragraphs"] = numbers
         if node.page is not None:
             fields["page"] = node.page
-        fields.update(_joins(refs_of(note, passage), self.rooting))
+        fields.update(_joins(refs_of(explanatory_note, passage), self.rooting))
         return fields
 
 
