@@ -14,15 +14,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from model.pdf.chunks import Chunk, join_lines
+from model.pdf.furniture import FURNITURE_REACH, PAGE_NUMBER, letters, repeats
 from model.pdf.labels import read_label
-from model.pdf.layout import (
-    FURNITURE_REACH,
-    PAGE_NUMBER,
-    Chunk,
-    join_lines,
-    letters,
-    repeats,
-)
 from model.pdf.structure import container
 
 # A function that reads the pages of a PDF, as images, and returns the transcript of each page in

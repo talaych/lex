@@ -20,6 +20,7 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from model.legislation import LegislationMetadata, SourceKind
+from model.pdf.chunks import SOFT_HYPHEN
 from model.pdf.extract import Page
 
 # The pages read to decide, from the start of the PDF.
@@ -85,7 +86,7 @@ def choose_route(pages: list[Page], metadata: LegislationMetadata, policy: PdfPo
 
 def _words(text: str) -> list[str]:
     """Returns the lower-case alphanumeric words of the text."""
-    return re.findall(r"[a-z0-9]+", text.lower().replace("­", ""))
+    return re.findall(r"[a-z0-9]+", text.lower().replace(SOFT_HYPHEN, ""))
 
 
 def _title_recall(pages: list[Page], title: str) -> float:

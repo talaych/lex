@@ -9,8 +9,10 @@ ways to read the PDF, and both end in the same rules for structure:
     PDF page images --Transcriber--> transcript --transcript--> chunks --structure--> provisions
 
     extract.py     pages and lines from the PDF's text layer
-    layout.py      page furniture, margin notes and footnotes removed; lines gathered into chunks
+    layout.py      margin notes and footnotes taken out; lines gathered into chunks
     transcript.py  the prompt for a vision model and the reading of its transcript into chunks
+    chunks.py      the `Chunk`, the block of text that both readings produce
+    furniture.py   page numbers and running headers, told by their repetition
     labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
     structure.py   provisions inferred from chunks
     route.py       which of the two readings to use, by `PdfPolicy`

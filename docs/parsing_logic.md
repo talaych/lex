@@ -3187,7 +3187,7 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 
 #### F-05 Page furniture and footnotes
 
-- **Where**: `layout:_strip_furniture`, `layout:repeats`, `layout:_take_footnotes`, `transcript:_without_furniture`.
+- **Where**: `layout:_strip_furniture`, `furniture:repeats`, `layout:_take_footnotes`, `transcript:_without_furniture`.
 - **Purpose**: Keep running headers, footers, page numbers and footnotes out of the text of provisions.
 - **The rule**: In the top 12% and bottom 10% of a page, a segment is dropped if it is a page number (up to five digits or roman letters) or if its letters match a segment in the same zone of a page within 4 pages by a ratio of 0.8. On a typeset page, lines in the lower 40% set below 0.85 of the body font size, from one that starts `(a)` on, are footnotes. Footnotes are kept, as `Legislation.footnotes`. In a transcript (F-10) the first and last blocks of a page are the zones, and are tested in the same way; a block is kept whatever it matches if it is a table, a margin note, a footnote, a numbered paragraph, or a part, chapter or schedule heading (`SCHEDULE 2` has the letters of `SCHEDULE 4`).
 - **Basis**: D.

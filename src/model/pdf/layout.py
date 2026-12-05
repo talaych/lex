@@ -17,27 +17,26 @@ Everything it knows about a page is its geometry. What the paragraphs mean is fo
 
 from __future__ import annotations
 
-import difflib
 import itertools
 import re
 import statistics
+from dataclasses import dataclass
 from collections import Counter
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
-
+from model.pdf.chunks import Chunk, ChunkKind, join_lines
 from model.pdf.extract import Line, Page, Segment
+from model.pdf.furniture import (
+    FURNITURE_MIN_LETTERS,
+    FURNITURE_REACH,
+    PAGE_NUMBER,
+    letters,
+    repeats,
+)
 from model.pdf.labels import read_label
 
 # The top and bottom zones of a page, as shares of its height, where furniture is looked for.
 TOP_ZONE = 0.12
 BOTTOM_ZONE = 0.90
-# A zone segment is furniture if one this similar (by `difflib` ratio of its letters) is in the
-# same zone of a page within `FURNITURE_REACH` pages. Alternating headers repeat every second page.
-FURNITURE_SIMILARITY = 0.8
-FURNITURE_REACH = 4
-FURNITURE_MIN_LETTERS = 4
-PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
 # A line is footnote text if its font size is below this share of the body size, it is in the
 # lower part of the page, and a footnote began above it. Footnotes begin `(a)`.
 FOOTNOTE_SIZE = 0.85
@@ -68,23 +67,6 @@ COLUMN_BIN = 3.0
 TABLE_REACH = 4
 TABLE_COLUMNS = 2
 TABLE_INDENT_SLACK = 3.0
-
-ChunkKind = Literal["text", "heading", "table", "footnote"]
-
-
-class Chunk(BaseModel):
-    """One block of text from a PDF.
-
-    A table is the rows joined by newlines, each row's cells joined by ` | `.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    kind: ChunkKind
-    text: str
-    page: int  # 1-based page where the chunk starts
-    y: float = 0.0  # vertical position of its first line on that page
-    indented: bool = False  # its first line is indented relative to the body column
 
 
 def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
@@ -121,11 +103,6 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
 
 
 # ---- furniture and footnotes ----------------------------------------------------------------
-
-
-def letters(text: str) -> str:
-    """Returns the lower-case letters of the text, which is how furniture is compared."""
-    return re.sub(r"[^a-z]", "", text.lower())
 
 
 def _zone(page: Page, line: Line) -> str | None:
@@ -171,35 +148,6 @@ def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
                 kept.append(line.model_copy(update={"segments": segments}))
         out[page.number] = kept
     return out
-
-
-def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
-    """Reports whether similar text is in the same zone of a nearby page.
-
-    Args:
-        zone: `top` or `bottom`.
-        text: The text of a segment or block at the edge of a page.
-        near: The `(zone, letters)` of the edge text of the pages within `FURNITURE_REACH`.
-
-    Returns:
-        True if the text has at least `FURNITURE_MIN_LETTERS` letters and its letters match those
-        of an entry for the same zone with a ratio of `FURNITURE_SIMILARITY` or more.
-    """
-    key = letters(text)
-    if len(key) < FURNITURE_MIN_LETTERS:
-        return False
-    matcher = difflib.SequenceMatcher(None, autojunk=False)
-    matcher.set_seq2(key)
-    for other_zone, other in near:
-        if other_zone != zone:
-            continue
-        matcher.set_seq1(other)
-        if matcher.real_quick_ratio() >= FURNITURE_SIMILARITY and (
-            matcher.quick_ratio() >= FURNITURE_SIMILARITY
-            and matcher.ratio() >= FURNITURE_SIMILARITY
-        ):
-            return True
-    return False
 
 
 def _take_footnotes(pages: list[Page], lines: dict[int, list[Line]]) -> list[Chunk]:
@@ -335,13 +283,27 @@ def _line_pitch(lines: dict[int, list[Line]]) -> float:
     return statistics.median(steps) if steps else 12.0
 
 
+@dataclass
+class _Open:
+    """A chunk being gathered line by line."""
+
+    kind: ChunkKind
+    text: str
+    y: float
+    indented: bool = False
+
+    def add_row(self, row: str) -> None:
+        """Adds a row to a table."""
+        self.text += ("\n" if self.text else "") + row
+
+
 def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[Chunk]:
     """Gathers the body lines of one page into paragraph and table chunks."""
     if not lines:
         return []
     page = lines[0].page
     table_row = _table_rows(lines)
-    out: list[list] = []  # [kind, text, y, indented]
+    out: list[_Open] = []
     columns: list[float] | None = None
     previous: Line | None = None
     for i, line in enumerate(lines):
@@ -352,19 +314,18 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
             )
         if len(line.segments) >= 2:
             if columns is None:
-                out.append(["table", "", line.y, False])
+                out.append(_Open("table", "", line.y))
             columns = sorted({round(s.x0) for s in line.segments} | set(columns or ()))
-            row = " | ".join(s.text for s in line.segments)
-            out[-1][1] += ("\n" if out[-1][1] else "") + row
+            out[-1].add_row(" | ".join(s.text for s in line.segments))
             previous = line
             continue
         if columns is not None:
             if line.x0 > columns[0] + TABLE_INDENT_SLACK:  # a wrapped cell
-                out[-1][1] += " " + line.text
+                out[-1].text += " " + line.text
                 previous = line
                 continue
             columns = None
-        starts = previous is None or out[-1][0] == "table" or read_label(line.text) is not None
+        starts = previous is None or out[-1].kind == "table" or read_label(line.text) is not None
         if not starts:
             assert previous is not None
             short = previous.x1 < right - SHORT_EM * line.size
@@ -372,11 +333,11 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
             spaced = line.y - previous.y >= PARAGRAPH_GAP * pitch
             starts = short and (indented or spaced)
         if starts:
-            out.append(["text", line.text, line.y, line.x0 >= left + INDENT_EM * line.size])
+            out.append(_Open("text", line.text, line.y, line.x0 >= left + INDENT_EM * line.size))
         else:
-            out[-1][1] = join_lines(out[-1][1], line.text)
+            out[-1].text = join_lines(out[-1].text, line.text)
         previous = line
-    return [Chunk(kind=kind, text=text, page=page, y=y, indented=ind) for kind, text, y, ind in out]
+    return [Chunk(kind=c.kind, text=c.text, page=page, y=c.y, indented=c.indented) for c in out]
 
 
 def _table_rows(lines: list[Line]) -> list[bool]:
@@ -415,17 +376,3 @@ def _continues(previous: Chunk, first: Chunk) -> bool:
         and read_label(first.text) is None
         and not previous.text.rstrip().endswith((".", ";", ":"))
     )
-
-
-def join_lines(first: str, second: str) -> str:
-    """Joins two lines of one paragraph, repairing a word broken at a line end.
-
-    A soft hyphen at the end of the first is dropped. A hyphen is kept, because it may belong to
-    the word, but the space is left out when the next line continues in lower case.
-    """
-    first = first.rstrip()
-    if first.endswith("­"):
-        return first[:-1] + second
-    if first.endswith("-") and second[:1].islower():
-        return first + second
-    return first + " " + second

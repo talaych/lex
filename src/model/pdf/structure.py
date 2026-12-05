@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from model.content import Paragraph, Text
 from model.legislation import Footnote
+from model.pdf.chunks import Chunk, join_lines
 from model.pdf.labels import (
     Label,
     leading_int,
@@ -37,13 +38,14 @@ from model.pdf.labels import (
     read_label,
     roman_value,
 )
-from model.pdf.layout import Chunk, join_lines
 from model.provision import Provision, ProvisionKind
 from model.registry import Category
 
 # A label may skip this many numbers ahead of the last one of its level, as a recognition error
 # can lose a number.
 MAX_SKIP = 4
+# At least this many `Article N` headings on their own make a document article-style.
+ARTICLE_STYLE_MIN = 3
 # A heading is shorter than this and does not end in punctuation.
 HEADING_MAX_CHARS = 90
 _HEADING_END = re.compile(r"(?<!\betc)\.$|[;,:—-]$")  # a title may end in "etc."
@@ -99,7 +101,7 @@ class _Node:
     number: str | None = None
     title: str = ""
     page: int | None = None
-    content: list = field(default_factory=list)  # `_Node` and `Paragraph` items
+    content: list[_Node | Paragraph] = field(default_factory=list)
 
     def freeze(self) -> Provision:
         """Converts the node and its descendants into a `Provision`."""
@@ -146,10 +148,6 @@ def build_provisions(
     for chunk in _without_arrangement([c for c in chunks if c.kind != "footnote"]):
         reader.read(chunk)
     return Structure(provisions=reader.finish(), footnotes=footnotes)
-
-
-# At least this many `Article N` headings on their own make a document article-style.
-ARTICLE_STYLE_MIN = 3
 
 
 def _is_article_style(chunks: list[Chunk]) -> bool:

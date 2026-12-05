@@ -17,6 +17,7 @@ that a second attempt pays only for the rest.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import io
 import logging
@@ -179,7 +180,7 @@ class VisionTranscriber:
         # Bounds the requests in flight across every document that this instance is transcribing.
         self._slots = threading.BoundedSemaphore(settings.workers)
 
-    @property
+    @functools.cached_property
     def identity(self) -> str:
         """Names the model, the effort and the prompt, for `Source.transcriber`.
 
