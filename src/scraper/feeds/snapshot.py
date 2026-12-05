@@ -1,18 +1,27 @@
-"""A snapshot of the types that the site lists, taken from the facets of `/all/data.feed`.
+"""The types that the site lists and the years in which each has items.
 
-The facets give each type's code, long name and item count. The per-type feeds give the first and
-last year. A snapshot is stored, so that a feed outage cannot block a run, and it is refreshed on
-request. The curated registry in `model.registry` holds what the feeds do not say (legislature,
-citation style, category); the snapshot is checked against it.
+`take_snapshot` reads the type facets of `/all/data.feed` and, for each type in the registry, the
+year facets of the type's own feed. Only the first entry of a feed is requested, because the
+facets do not depend on the page size. `Snapshot.unregistered` reports the types that the site
+lists and `model.registry` does not.
 """
 
 from __future__ import annotations
 
-import datetime as dt
+import logging
+import re
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict
 
+from model.clml.xml import LEGISLATION
+from model.registry import REGISTRY
+from scraper.feeds.atom import fetch_feed, parse_feed
 from scraper.http import Fetcher
+
+log = logging.getLogger(__name__)
+
+_TYPE_FEED_PATH = re.compile(r"^/([^/]+)/data\.feed$")
 
 
 class TypeFacet(BaseModel):
@@ -20,45 +29,30 @@ class TypeFacet(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    code: str
-    name: str
-    count: int
-    first_year: int | None = None
-    last_year: int | None = None
+    # The years in which the type has items, ascending. A type that is not listed by year, such
+    # as the EU treaties, has none, and its items are read from the feed of the whole type. So
+    # does a type that is not in the registry, whose years are not requested.
+    years: list[int]
 
 
 class Snapshot(BaseModel):
-    """The types that the site listed at a time."""
+    """The types that the site lists."""
 
     model_config = ConfigDict(frozen=True)
 
-    taken_at: dt.datetime
     types: dict[str, TypeFacet]  # by code
 
     def unregistered(self) -> list[str]:
         """Returns the codes that the snapshot lists and `model.registry` does not.
 
         Returns:
-            The codes, in the order of the snapshot. An unregistered code is a warning and is
-            never ingested.
+            The codes, in the order of the snapshot.
         """
-        raise NotImplementedError
-
-    def years(self, code: str) -> range:
-        """Returns the years to walk for a type.
-
-        Args:
-            code: A type code.
-
-        Returns:
-            The range from the type's first to its last year, or an empty range for a type with
-            no years.
-        """
-        raise NotImplementedError
+        return [code for code in self.types if code not in REGISTRY]
 
 
 def take_snapshot(fetcher: Fetcher) -> Snapshot:
-    """Reads the facets and the year range of each type from the site.
+    """Reads the types and the years of each from the site.
 
     Facets of the form `Type|ukamended=true` are filters and are skipped, because they count the
     same items again.
@@ -67,6 +61,28 @@ def take_snapshot(fetcher: Fetcher) -> Snapshot:
         fetcher: The client.
 
     Returns:
-        The snapshot.
+        The snapshot. The years of a type that is not in the registry are not requested.
+
+    Raises:
+        FetchError: If a feed cannot be fetched or its status is not 200.
+        ValueError: If a feed is not an Atom feed.
     """
-    raise NotImplementedError
+    feed = parse_feed(fetch_feed(fetcher, "/all/data.feed?results-count=1"))
+    types: dict[str, TypeFacet] = {}
+    for facet in feed.iter(LEGISLATION + "facetType"):
+        if "|" in facet.get("type", ""):
+            continue
+        match = _TYPE_FEED_PATH.match(urlsplit(facet.get("href", "")).path)
+        if match is None:
+            log.warning("type facet skipped: unreadable %r", dict(facet.attrib))
+            continue
+        code = match.group(1)
+        types[code] = TypeFacet(years=_years(fetcher, code) if code in REGISTRY else [])
+    return Snapshot(types=types)
+
+
+def _years(fetcher: Fetcher, code: str) -> list[int]:
+    """Returns the years in the year facets of a type's feed, which are those with items."""
+    feed = parse_feed(fetch_feed(fetcher, f"/{code}/data.feed?results-count=1"))
+    years = (facet.get("year", "") for facet in feed.iter(LEGISLATION + "facetYear"))
+    return sorted(int(year) for year in years if year.isdigit())

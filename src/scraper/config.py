@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from model.identity import LegislationId
+from model.registry import REGISTRY, Category
 
 
 class Mode(StrEnum):
@@ -40,6 +44,22 @@ class Scope(BaseModel):
     ids: frozenset[LegislationId] | None = None  # only these items, whatever else is set
     include_eu: bool = False
 
+    @property
+    def key(self) -> str:
+        """A short string that names the scope, and is the same for equal scopes in any run.
+
+        It is the first 12 hex characters of the SHA-256 of the scope's sorted types, years,
+        `include_eu` and sorted item paths.
+        """
+        parts = {
+            "types": sorted(self.types) if self.types is not None else None,
+            "first_year": self.first_year,
+            "last_year": self.last_year,
+            "include_eu": self.include_eu,
+            "ids": sorted(i.path for i in self.ids) if self.ids is not None else None,
+        }
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:12]
+
     def admits_type(self, code: str) -> bool:
         """Reports whether a type is in scope.
 
@@ -48,9 +68,15 @@ class Scope(BaseModel):
 
         Returns:
             True if the type is listed (or no types are listed) and, if the type is EU-derived,
-            `include_eu` is set. A code that is not in the registry is not in scope.
+            `include_eu` is set. A code that is not in the registry, or is of a type that is not
+            legislation (an impact assessment), is not in scope.
         """
-        raise NotImplementedError
+        registered = REGISTRY.get(code)
+        if registered is None or not registered.is_legislation:
+            return False
+        if registered.category is Category.EU_RETAINED and not self.include_eu:
+            return False
+        return self.types is None or code in self.types
 
     def admits_year(self, year: int | None) -> bool:
         """Reports whether a listing year is in scope.
@@ -62,7 +88,11 @@ class Scope(BaseModel):
             True if the year lies within `first_year` and `last_year`. An item with no year is in
             scope unless a year limit is set.
         """
-        raise NotImplementedError
+        if year is None:
+            return self.first_year is None and self.last_year is None
+        return (self.first_year is None or year >= self.first_year) and (
+            self.last_year is None or year <= self.last_year
+        )
 
     def admits(self, id: LegislationId, year: int | None) -> bool:
         """Reports whether an item is in scope.
@@ -75,7 +105,9 @@ class Scope(BaseModel):
             True if `ids` is set and holds the item; otherwise whether its type and year are in
             scope.
         """
-        raise NotImplementedError
+        if self.ids is not None:
+            return id in self.ids
+        return self.admits_type(id.type) and self.admits_year(year)
 
 
 class Settings(BaseModel):
@@ -85,11 +117,15 @@ class Settings(BaseModel):
 
     base_url: str = "https://www.legislation.gov.uk"
     user_agent: str = "lex-scraper"
-    # The ceiling that has been sustained without any sign of limiting is about 0.95 a second.
-    requests_per_second: float = 0.95
+    # The most requests a second across all threads. The site limits a client to 1,500 requests
+    # in 5 minutes, which is 5 a second; the default leaves a fifth of that for retries.
+    requests_per_second: float = 4.0
     max_retries: int = 4  # for transient server errors, which are common on a first request
     backoff_seconds: float = 2.0  # the first retry delay; later ones double it
     timeout_seconds: float = 120.0
+    # Threads that fetch, parse or index items at once. An uncached document can take several
+    # seconds to arrive, so keeping the request rate up takes about as many threads as that.
+    workers: int = Field(default=16, ge=1)
     results_count: int = Field(default=1000, ge=20)  # entries requested per listing page
     update_lookback_days: int = 7  # the floor under the publication-log cursor
     database_dsn: str  # the Postgres connection string
@@ -99,10 +135,24 @@ class Settings(BaseModel):
     def from_env(cls) -> Settings:
         """Reads the settings from environment variables.
 
+        Every field has a variable named `LEX_` and the field's name in capitals, such as
+        `LEX_WORKERS`. `database_dsn` and `raw_store` are required; the variables for the others
+        override their defaults.
+
         Returns:
             The settings, with defaults for the variables that are not set.
 
         Raises:
             ValueError: If a required variable is missing or a value is invalid.
         """
-        raise NotImplementedError
+        fields = {
+            name: os.environ[f"LEX_{name.upper()}"]
+            for name in cls.model_fields
+            if f"LEX_{name.upper()}" in os.environ
+        }
+        missing = [n for n in ("database_dsn", "raw_store") if n not in fields]
+        if missing:
+            raise ValueError(
+                "missing environment variables: " + ", ".join(f"LEX_{n.upper()}" for n in missing)
+            )
+        return cls.model_validate(fields)

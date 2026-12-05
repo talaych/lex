@@ -19,12 +19,12 @@ from model.legislation import SourceKind
 class ChangeKind(StrEnum):
     """What a run did to an item."""
 
-    NEW = "new"  # no earlier parse; full processing
-    CHANGED = "changed"  # the delta is not empty and says what
+    NEW = "new"  # parsed for the first time; the delta covers the whole item
+    CHANGED = "changed"  # parsed again, and the delta is not empty
     UNCHANGED = "unchanged"  # fetched or parsed again, and the fingerprint is the same
-    UPGRADED = "upgraded"  # the source kind went from a PDF to CLML; full replacement
-    FAILED = "failed"  # the stage failed; the item stays pending
-    GONE = "gone"  # the site no longer has the item
+    UPGRADED = "upgraded"  # the source went from a PDF to CLML; the delta covers the whole item
+    FAILED = "failed"  # a stage failed on the item, which stays pending
+    GONE = "gone"  # the site has no legislation at the item's address
 
 
 class ItemChange(BaseModel):
@@ -35,18 +35,39 @@ class ItemChange(BaseModel):
     id: LegislationId
     kind: ChangeKind
     delta: Delta | None = None  # set for CHANGED, and for NEW and UPGRADED
-    source_before: SourceKind | None = None
-    source_after: SourceKind | None = None
-    note: str | None = None  # for FAILED: the error
+    source_before: SourceKind | None = None  # the item's `parsed_source` before the run
+    source_after: SourceKind | None = None  # and after it
+    note: str | None = None  # for FAILED and GONE: the error
 
 
 class RunReport(BaseModel):
-    """What a run did, in counts."""
+    """The counts of one run: the changes by kind, and the work behind them."""
 
     model_config = ConfigDict(frozen=True)
 
     run_id: int
-    counts: dict[ChangeKind, int] = Field(default_factory=dict)
+    counts: dict[ChangeKind, int] = Field(default_factory=dict)  # items by kind of change
+    marked: int = 0  # items that discovery marked as needing a fetch
     provisions_to_embed: int = 0  # the sum of `Delta.to_embed` over the run's changes
-    pdf_only: int = 0  # items parsed from a PDF
-    unknown_types: list[str] = Field(default_factory=list)
+    parsed_from_pdf: int = 0  # items parsed with a PDF as their source
+    unknown_types: list[str] = Field(default_factory=list)  # listed types not in the registry
+
+    def summary(self) -> str:
+        """Returns the counts as one line, leaving out those that are zero.
+
+        Returns:
+            The counts by kind of change (`nothing done` if there are none), then the items
+            marked, the provisions to embed, the items parsed from a PDF and the types not in the
+            registry, separated by semicolons.
+        """
+        counts = ", ".join(f"{kind.value} {n}" for kind, n in sorted(self.counts.items()))
+        parts = [counts or "nothing done"]
+        if self.marked:
+            parts.append(f"{self.marked} marked for fetching")
+        if self.provisions_to_embed:
+            parts.append(f"{self.provisions_to_embed} provisions to embed")
+        if self.parsed_from_pdf:
+            parts.append(f"{self.parsed_from_pdf} parsed from a PDF")
+        if self.unknown_types:
+            parts.append(f"types not in the registry: {', '.join(self.unknown_types)}")
+        return "; ".join(parts)

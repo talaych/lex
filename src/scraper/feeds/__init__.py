@@ -6,8 +6,11 @@
                         publication, republication and withdrawal on the site
     snapshot.py         the type facets of `/all/data.feed`, from which the registry of types is
                         checked
+    atom.py             what the three share: reading a feed, timestamps, and fetching a page
 
-Each module has a function that builds a URL, one that parses a page of the feed, and one that
-walks the pages. Pages are walked by building `page=N` and not by following `next` links, because
-the first page of the publication log has a malformed `next` link.
+Each of the first two modules has a function that builds a URL, one that parses a page of the
+feed, and one that walks the pages. Pages are walked by building `page=N` and not by following
+`next` links, because the `next` link of the first page of a publication log feed is malformed.
+A walk ends at the last page, which is one with no `next` link or no entries. A page that cannot
+be fetched, or is not an Atom feed, raises an error from the walk.
 """

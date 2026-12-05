@@ -1,0 +1,117 @@
+"""The schema of the state database, as an ordered list of migrations.
+
+`State.migrate` applies the migrations that the database has not yet had, in order, and records
+each in `schema_version`. A change to the schema is a new entry at the end of `MIGRATIONS`; an
+entry that has been released is never edited.
+
+    item      one row per item, keyed by its canonical path; the columns are the fields of
+              `ItemRecord`, plus the lease (`claimed_until`) and bookkeeping that is not part of
+              the record (`parsed_at`, `fingerprint_digest`); the table keeps free
+              space in its pages so that taking and releasing a lease is a cheap in-page update
+    alias     an id that redirects to another, so that it resolves to the canonical item
+    indexed   what an index target holds of an item (`IndexedRecord`)
+    cursor    named discovery cursors
+    snapshot  the one stored snapshot of the site's types
+    run       one row per run, with its mode, scope and counts
+    change    what a run did to an item
+
+An item's identity is kept as its parts (`type`, `year`, `number`) as well as its path, so that
+the id is rebuilt from them and not by parsing the path. `year` is the id's year, as text, and may
+be a regnal year; `listing_year` is the year of the listing feed the item was found under, or the
+id's calendar year, and is null for an item with neither. `fingerprint_digest` is
+`Fingerprint.digest`, kept beside the compressed fingerprint so that whether an index target is
+current is a comparison of short strings.
+"""
+
+from __future__ import annotations
+
+MIGRATIONS: tuple[str, ...] = (
+    """
+    CREATE TABLE item (
+        path text PRIMARY KEY,
+        type text NOT NULL,
+        year text NOT NULL,
+        number text NOT NULL,
+        listing_year integer,
+        discovered_at timestamptz NOT NULL,
+        listing_updated timestamptz,
+        version_hint text,
+        stale boolean NOT NULL DEFAULT true,
+        fetched_at timestamptz,
+        xml_hash text,
+        pdf_hash text,
+        source_hash text,
+        pdf_marker text,
+        dc_modified date,
+        version_label text,
+        parsed_hash text,
+        parsed_with text,
+        parsed_source text,
+        model_hash text,
+        fingerprint bytea,
+        fingerprint_digest text,
+        parsed_at timestamptz,
+        failures integer NOT NULL DEFAULT 0,
+        last_error text,
+        claimed_until timestamptz
+    ) WITH (fillfactor = 80);
+
+    -- The claim queries pick the least-failed, then the oldest, of the items a stage has to do.
+    CREATE INDEX item_fetch_pending ON item (failures, discovered_at, path) WHERE stale;
+    CREATE INDEX item_parse_pending ON item (failures, fetched_at, path)
+        WHERE source_hash IS NOT NULL;
+    CREATE INDEX item_index_pending ON item (failures, parsed_at, path)
+        WHERE model_hash IS NOT NULL;
+
+    CREATE TABLE alias (
+        alias text PRIMARY KEY,
+        canonical text NOT NULL
+    );
+
+    CREATE TABLE indexed (
+        path text NOT NULL REFERENCES item (path) ON DELETE CASCADE,
+        target text NOT NULL,
+        fingerprint bytea NOT NULL,
+        digest text NOT NULL,
+        spec text NOT NULL,
+        indexed_at timestamptz NOT NULL,
+        PRIMARY KEY (path, target)
+    );
+
+    CREATE TABLE cursor (
+        name text PRIMARY KEY,
+        value text NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE snapshot (
+        id boolean PRIMARY KEY DEFAULT true CHECK (id),
+        data json NOT NULL,
+        saved_at timestamptz NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE run (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        mode text,
+        scope jsonb NOT NULL,
+        started_at timestamptz NOT NULL DEFAULT now(),
+        finished_at timestamptz,
+        counts jsonb,
+        provisions_to_embed integer,
+        parsed_from_pdf integer,
+        unknown_types text[]
+    );
+
+    CREATE TABLE change (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        run_id bigint NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+        path text NOT NULL,
+        kind text NOT NULL,
+        delta jsonb,
+        source_before text,
+        source_after text,
+        note text
+    );
+    CREATE INDEX change_run ON change (run_id);
+    """,
+)

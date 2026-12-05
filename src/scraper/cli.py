@@ -4,14 +4,29 @@
     python -m scraper snapshot                refresh the snapshot of the site's types
     python -m scraper discover|fetch|parse|index|run [options]
 
-The stage commands take the scope (`--types`, `--years FIRST-LAST`, `--ids`, `--include-eu`),
-`--limit`, and for `discover` and `run` the mode (`--mode full|listing|update`). `fetch` also takes
-`--refresh-pdf`. Settings come from the environment (`Settings.from_env`).
+The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
+`--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
+(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. Settings come from the
+environment (`Settings.from_env`). Each of these commands prints the counts of its report.
 """
 
 from __future__ import annotations
 
+import argparse
+import logging
+import sys
 from collections.abc import Sequence
+
+from model.identity import LegislationId
+from scraper.config import Mode, Scope, Settings
+from scraper.feeds.snapshot import take_snapshot
+from scraper.http import Fetcher
+from scraper.report import ChangeKind, RunReport
+from scraper.scraper import Scraper
+from scraper.store.raw import open_raw_store
+from scraper.store.state import State
+
+_SCOPED_COMMANDS = ("discover", "fetch", "parse", "index", "run")  # the commands that take a scope
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -21,6 +36,118 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments, without the program name. Defaults to `sys.argv[1:]`.
 
     Returns:
-        The exit status: 0 on success, 1 if any item failed, 2 for a usage error.
+        The exit status: 0 on success, 1 if any item failed, 2 for a usage error or a stage that
+        is not implemented yet.
     """
-    raise NotImplementedError
+    parser = _parser()
+    try:
+        args = parser.parse_args(argv)
+        scope = _scope(args) if args.command in _SCOPED_COMMANDS else Scope()
+        settings = Settings.from_env()
+    except SystemExit as exit_:
+        return int(exit_.code or 0)
+    except ValueError as error:
+        print(f"scraper: {error}", file=sys.stderr)
+        return 2
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    if args.command == "migrate":
+        _migrate(settings)
+        return 0
+    if args.command == "snapshot":
+        _snapshot(settings)
+        return 0
+    try:
+        report = _execute(args, settings, scope)
+    except (ValueError, NotImplementedError) as error:  # a bad scope; `Scraper.index` for now
+        print(f"scraper: {error}", file=sys.stderr)
+        return 2
+    print(f"run {report.run_id}: {report.summary()}")
+    return 1 if report.counts.get(ChangeKind.FAILED) else 0
+
+
+def _migrate(settings: Settings) -> None:
+    """Creates the state database's schema, or brings it up to date."""
+    with State(settings.database_dsn) as state:
+        state.migrate()
+
+
+def _snapshot(settings: Settings) -> None:
+    """Takes a snapshot of the site's types and stores it, replacing the last."""
+    with State(settings.database_dsn) as state, Fetcher(settings) as fetcher:
+        state.save_snapshot(take_snapshot(fetcher))
+
+
+def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunReport:
+    """Runs a stage command, or `run`, over a scope.
+
+    Args:
+        args: The parsed arguments of the command.
+        settings: The settings.
+        scope: The items to cover.
+
+    Returns:
+        The report of the run.
+    """
+    with State(settings.database_dsn) as state, Fetcher(settings) as fetcher:
+        scraper = Scraper(settings, state, open_raw_store(settings.raw_store), fetcher)
+        match args.command:
+            case "discover":
+                return scraper.discover(scope, args.mode)
+            case "fetch":
+                return scraper.fetch(scope, limit=args.limit, refresh_pdf=args.refresh_pdf)
+            case "parse":
+                return scraper.parse(scope, limit=args.limit)
+            case "index":
+                return scraper.index(scope, limit=args.limit)
+            case "run":
+                return scraper.run(scope, args.mode, limit=args.limit)
+            case _:
+                raise ValueError(f"not a stage command: {args.command}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    """Builds the argument parser: a subcommand for each command, with the options it takes."""
+    parser = argparse.ArgumentParser(prog="scraper", description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("migrate", help="create or update the state database")
+    commands.add_parser("snapshot", help="refresh the snapshot of the site's types")
+    for name in _SCOPED_COMMANDS:
+        help_ = "run all the stages" if name == "run" else f"run the {name} stage"
+        command = commands.add_parser(name, help=help_)
+        command.add_argument("--types", help="type codes, separated by commas, such as ukpga,uksi")
+        command.add_argument("--years", help="a year, or FIRST-LAST")
+        command.add_argument("--ids", help="items, separated by commas, such as ukpga/2018/12")
+        command.add_argument("--include-eu", action="store_true", help="include EU-derived types")
+        if name != "discover":
+            command.add_argument("--limit", type=int, help="the most items to process")
+        if name in ("discover", "run"):
+            command.add_argument(
+                "--mode", type=Mode, choices=list(Mode), default=Mode.FULL, help="default: full"
+            )
+        if name == "fetch":
+            command.add_argument("--refresh-pdf", action="store_true")
+    return parser
+
+
+def _scope(args: argparse.Namespace) -> Scope:
+    """Builds the scope from the `--types`, `--years`, `--ids` and `--include-eu` options.
+
+    Raises:
+        ValueError: If `--years` or an id in `--ids` is not valid.
+    """
+    first_year = last_year = None
+    if args.years:
+        first, _, last = args.years.partition("-")
+        first_year, last_year = int(first), int(last or first)
+    return Scope(
+        types=frozenset(args.types.split(",")) if args.types else None,
+        first_year=first_year,
+        last_year=last_year,
+        ids=frozenset(LegislationId.parse(i) for i in args.ids.split(",")) if args.ids else None,
+        include_eu=args.include_eu,
+    )

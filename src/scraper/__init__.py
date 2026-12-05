@@ -12,15 +12,15 @@ rest is shared:
     index      apply the differences to the search index, embedding what needs it
 
 Each stage reads and writes durable state, so a stage can run on its own, be interrupted and
-resumed, and be repeated without effect. `Scraper.run` chains the stages item by item. There is no
-barrier between them.
+resumed, and be repeated without effect. `Scraper.run` discovers first; then each worker thread
+fetches an item and parses it straight away, and anything still pending a parse is parsed last.
 
 The state is in two places:
 
-* The raw store (`store.raw`) holds downloaded files, cached PDF extractions and the parsed model
-  of each item (gzipped JSON, which the index stage and the API read), all named by the hash of
-  their content. Only the latest of each is kept. The downloaded files are the source of truth;
-  everything else can be rebuilt from them.
+* The raw store (`store.raw`) holds downloaded files and the parsed model of each item (gzipped
+  JSON, which the index stage and the API read), all named by the hash of their content. Only the
+  latest of each is kept. The downloaded files are the source of truth; everything else can be
+  rebuilt from them.
 * The state database (`store.state`, Postgres) holds one record per item with the hashes and
   watermarks of each stage, what each index collection holds of each item, the discovery cursors,
   and a record of what each run changed.
@@ -42,6 +42,5 @@ serialise differently from one request to the next.
     scraper.py         `Scraper`, which runs the stages
     cli.py             the command line
 
-The functions and classes in this package are interfaces only: each method raises
-`NotImplementedError`.
+`Scraper.index` raises `NotImplementedError` until the index package exists.
 """
