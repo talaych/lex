@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from qdrant_client import AsyncQdrantClient
 
 from api import outline, schemas
@@ -158,6 +158,35 @@ def _routes(app: FastAPI) -> None:
         values = {name: getattr(document, name) for name in LegislationMetadata.model_fields}
         return LegislationMetadata.model_construct(**values)
 
+    @app.get(
+        "/legislation/original",
+        tags=["legislation"],
+        response_class=Response,
+        responses={200: {"content": {"application/xml": {}, "application/pdf": {}}}},
+    )
+    async def original(item: _ITEM, documents: _DOCUMENTS) -> Response:
+        """Returns the file that the item was made from, as it was downloaded.
+
+        That is the CLML (`application/xml`) of an item that has text, and the PDF
+        (`application/pdf`) of one that has none, whose text is then read from the PDF. The
+        `source` of the metadata says which, and a provision's `page` is its page in the PDF.
+        """
+        path = _path(item)
+        try:
+            found = await documents.original(path)
+        except LookupError as error:
+            raise HTTPException(503, f"{error}; the item may be being updated") from None
+        if found is None:
+            raise HTTPException(404, f"{path} is not in the index")
+        return Response(
+            found.data,
+            media_type=found.media_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{found.filename}"',
+                "ETag": f'"{found.digest}"',
+            },
+        )
+
     @app.get("/legislation/contents", tags=["legislation"])
     async def contents(
         item: _ITEM, documents: _DOCUMENTS, level: Annotated[int, Query(ge=0, le=7)] = 1
@@ -240,4 +269,5 @@ def _summary_fields(document: Legislation) -> dict:
         "category": document.classification.category.value
         if document.classification.category
         else None,
+        "source_kind": document.source.kind.value,
     }

@@ -20,6 +20,13 @@ class Filters(BaseModel):
     year_from: int | None = None
     year_to: int | None = None
     items: list[str] | None = Field(None, description="Paths such as `ukpga/2018/12`.")
+    source_kinds: list[str] | None = Field(
+        None,
+        description=(
+            "What the text was made from: `clml`, `pdf_text` or `pdf_vision`. Leave out the PDF"
+            " kinds for items that have full extent, dates and status."
+        ),
+    )
 
 
 class ProvisionFilters(Filters):
@@ -95,6 +102,15 @@ class Summary(BaseModel):
     year: int | None = None
     number: str | None = None
     category: str | None = None
+    source: str | None = Field(
+        None,
+        description=(
+            "What the text was made from: `clml`, or for an item that has no CLML text `pdf_text`"
+            " (the PDF's text layer) or `pdf_vision` (a model's transcription of its pages). A"
+            " copy made from a PDF has the text and its numbers and headings, but no extent,"
+            " dates, status or notes. `GET /legislation/original` returns the file."
+        ),
+    )
     url: str = Field(description="The item on legislation.gov.uk.")
 
 
@@ -107,6 +123,7 @@ class ProvisionHit(BaseModel):
     unit: str | None = Field(None, description="What the provision is: `provision`, `schedule`...")
     number: str | None = None
     heading: str | None = None
+    page: int | None = Field(None, description="In a copy made from a PDF: its page there.")
     breadcrumb: list[str] = Field(default_factory=list, description="The headings above it.")
     extent: list[str] | None = None
     status: list[str] = Field(default_factory=list)
@@ -175,6 +192,7 @@ class Provision(BaseModel):
     level: int | None = Field(None, description="1 to 7 for a numbered provision.")
     number: str | None = None
     heading: str | None = None
+    page: int | None = Field(None, description="In a copy made from a PDF: its page there.")
     breadcrumb: list[str] = Field(default_factory=list)
     extent: list[str] | None = None
     status: list[str] = Field(default_factory=list)

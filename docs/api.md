@@ -22,6 +22,7 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `GET /legislation/text?item=` | the whole text, as plain text |
 | `GET /legislation/provisions?uri=` or `?item=&number=` | provisions by URI or number, with their text, the headings above them and their children |
 | `GET /legislation/definitions?item=` | the terms that the item's markup defines |
+| `GET /legislation/original?item=` | the file the item was made from: its CLML, or the PDF of an item that has no CLML text |
 | `GET /health` | whether the index can be read, and its embedding |
 
 An item that is not in the index is 404. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage.
@@ -45,6 +46,18 @@ In a check on a small index (283 items, 8 queries that name an item or ask about
 The structure leaves out the title page and the signature. A heading group (`P1group`) is not a node of its own: its title is given to the provisions under it. Provisions are listed by their URI, which `GET /legislation/provisions` takes back.
 
 A number such as `3` finds provisions of level 1 and the containers numbered `3`, so that it finds section 3 and paragraph 3 of a schedule, and not sub-section (3) of every section; `level` asks for another level. Each match has the headings of the containers above it.
+
+### Where the text came from
+
+An item with no CLML text is made from its PDF, so its text is a limited copy. `source` in the metadata (`GET /legislation`), and on each search result, says what it was made from:
+
+- `clml`: the CLML of legislation.gov.uk, with everything the site shows.
+- `pdf_text`: the text layer of the PDF. The metadata is still the CLML's. The provisions have their text, numbers, headings and the page they start on, and no extent, dates, status or notes. `ocr_layer` in the metadata's `source` says whether the text layer is character recognition laid over page images, and so may hold recognition errors.
+- `pdf_vision`: a transcription of the PDF's page images by a vision model, for a PDF with no usable text layer, or a scan. It has the same content as `pdf_text`, and `transcriber` names the model, effort and prompt.
+
+The provisions of a PDF have ids and URIs made from their printed numbers, as CLML's are (`.../section/12/2`, `.../schedule/2/paragraph/4`), and `page` is the page where each starts. What the first-level provisions are called (section, article, regulation, rule) is a guess from the type of the item and its title. The search filters take `source_kinds` to leave PDF copies in or out.
+
+`GET /legislation/original` returns the file as it was downloaded, with its media type, so that a reader can check a result against the print page. The PDF is the original for both PDF kinds. It is read from the blob store by the hash that `source.content_hash` holds, and is gone, with a 503, between a new download of the item and its next parse.
 
 ### Definitions
 

@@ -293,6 +293,8 @@ class _Builder:
             fields["level"] = root.level
         if root.number:
             fields["number_label"] = root.number
+        if root.page is not None:
+            fields["page"] = root.page
         heading = inline_text(root.title)
         if heading:
             fields["heading"] = heading

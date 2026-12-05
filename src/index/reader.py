@@ -39,6 +39,7 @@ class Filters(BaseModel):
     types: list[str] | None = None
     categories: list[str] | None = None
     legislatures: list[str] | None = None
+    source_kinds: list[str] | None = None  # what the model was made from: `clml`, `pdf_text`, ...
     year_from: int | None = None
     year_to: int | None = None
     # Provisions whose extent includes at least one of these regions (`E`, `W`, `S`, `N.I.`).
@@ -60,6 +61,7 @@ class Filters(BaseModel):
             ("type", self.types),
             ("category", self.categories),
             ("legislature", self.legislatures),
+            ("source_kind", self.source_kinds),
             ("extent", self.extent),
             ("commentary_types", self.commentary_types),
             ("part", self.parts),

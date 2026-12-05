@@ -123,8 +123,10 @@ DOCUMENT_FIELDS: tuple[Field, ...] = (
     Field("uk_amended", Indexed.BOOL, lambda d: d.current_status and d.current_status.uk_amended),
     # Whether an EU item is in force, or which legislation repealed it.
     Field("eu_in_force", Indexed.KEYWORD, lambda d: d.current_status and d.current_status.in_force),
-    # `clml`, `pdf_text` or `pdf_ocr`: what the model was made from.
+    # `clml`, `pdf_text` or `pdf_vision`: what the model was made from.
     Field("source_kind", Indexed.KEYWORD, lambda d: d.source.kind),
+    # For `pdf_text`: whether the text layer is a recognition layer over page images.
+    Field("ocr_layer", None, lambda d: d.source.ocr_layer),
 )
 
 RECORD_FIELDS: tuple[Field, ...] = (
@@ -140,6 +142,7 @@ RECORD_FIELDS: tuple[Field, ...] = (
     Field("tag", None),  # its CLML element name
     Field("level", Indexed.INTEGER),  # 1 to 7 for a numbered provision
     Field("number_label", Indexed.KEYWORD),  # its number as written, such as `3A`
+    Field("page", None),  # for a body read from a PDF: the page where the provision starts
     Field("heading", None),  # its title, or the title of the document for a document record
     Field("order", Indexed.INTEGER),  # its position in the document
     Field("chunk", Indexed.INTEGER),  # which chunk of a record that is split

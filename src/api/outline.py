@@ -192,6 +192,7 @@ def provision_out(
         level=provision.level,
         number=number_label(provision) or None,
         heading=inline_text(provision.title) or None,
+        page=provision.page,
         breadcrumb=list(located.breadcrumb),
         extent=regions(provision.extent),
         status=sorted(s.value for s in provision.status),

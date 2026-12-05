@@ -21,6 +21,7 @@ def summary(payload: dict[str, Any]) -> schemas.Summary:
         year=payload.get("year"),
         number=payload.get("number"),
         category=payload.get("category"),
+        source=payload.get("source_kind"),
         url=f"https://www.legislation.gov.uk/{item}",
     )
 
@@ -38,6 +39,7 @@ def provision_hit(hit: Hit) -> schemas.ProvisionHit:
         unit=payload.get("unit"),
         number=payload.get("number_label"),
         heading=payload.get("heading"),
+        page=payload.get("page"),
         breadcrumb=payload.get("breadcrumb", []),
         extent=payload.get("extent"),
         status=payload.get("status", []),
