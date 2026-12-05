@@ -90,10 +90,11 @@ class ItemRecord(BaseModel):
     dc_modified: dt.date | None = None  # the document's `dc:modified`
     version_label: str | None = None
 
-    # Transcription: the `pdf_hash` that the stage has decided how to read, and the `PdfPolicy` that
+    # Transcription: the `pdf_hash` that the stage has decided how to read, and the `TranscriptionPolicy` that
     # it decided under. A PDF is read from its text layer unless it has a transcript.
     transcribed_hash: str | None = None
     transcribed_with: str | None = None
+    transcribed_by: str | None = None  # the `VisionTranscriber.identity` that made the transcript
 
     # Parse.
     parsed_hash: str | None = None  # the `source_hash` that was parsed
@@ -342,7 +343,9 @@ class State:
             limit,
         )
 
-    def claim_transcribe(self, scope: Scope, policy: str, limit: int) -> list[ItemRecord]:
+    def claim_transcribe(
+        self, scope: Scope, policy: str, limit: int, *, redo_for: str | None = None
+    ) -> list[ItemRecord]:
         """Claims fetched items with a PDF that the transcribe stage has not yet seen as it is now.
 
         An item is pending if its PDF is not the one that the stage last decided on, or that was
@@ -351,12 +354,23 @@ class State:
 
         Args:
             scope: Only items in scope.
-            policy: The current `PdfPolicy`, by value.
+            policy: The current `TranscriptionPolicy`, by value.
             limit: The most items to claim.
+            redo_for: A transcriber identity. If it is set, the items claimed are instead those
+                that have a transcript that another identity made.
 
         Returns:
             The claimed records, those that have failed least first and then the oldest fetched.
         """
+        if redo_for is not None:
+            return self._claim(
+                "pdf_hash IS NOT NULL AND transcript_hash IS NOT NULL"
+                " AND transcribed_by IS DISTINCT FROM %s",
+                [redo_for],
+                "fetched_at",
+                scope,
+                limit,
+            )
         return self._claim(
             "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
             " OR transcribed_with IS DISTINCT FROM %s)",
@@ -489,8 +503,8 @@ class State:
 
         Args:
             record: The record with its transcription fields set: `transcript_hash`,
-                `transcribed_hash`, `transcribed_with` and the `source_hash` that follows from
-                them.
+                `transcribed_hash`, `transcribed_with`, `transcribed_by` and the `source_hash`
+                that follows from them.
 
         Raises:
             KeyError: If the item is not known.
@@ -499,13 +513,15 @@ class State:
             cur = conn.execute(
                 "UPDATE item SET transcript_hash = %(transcript_hash)s,"
                 " transcribed_hash = %(transcribed_hash)s,"
-                " transcribed_with = %(transcribed_with)s, source_hash = %(source_hash)s,"
+                " transcribed_with = %(transcribed_with)s, transcribed_by = %(transcribed_by)s,"
+                " source_hash = %(source_hash)s,"
                 " failures = 0, last_error = NULL WHERE path = %(path)s",
                 record.model_dump(
                     include={
                         "transcript_hash",
                         "transcribed_hash",
                         "transcribed_with",
+                        "transcribed_by",
                         "source_hash",
                     }
                 )

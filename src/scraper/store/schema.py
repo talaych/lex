@@ -134,4 +134,7 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX item_transcribe_pending ON item (failures, fetched_at, path)
         WHERE pdf_hash IS NOT NULL;
     """,
+    """
+    ALTER TABLE item ADD COLUMN transcribed_by text;
+    """,
 )

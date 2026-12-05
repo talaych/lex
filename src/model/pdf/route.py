@@ -1,16 +1,16 @@
 """Choice of how to read a PDF: from its text layer, or from a vision model's transcription.
 
 `choose_route` makes the choice from the first pages of the PDF and the item's metadata. How
-readily a model is used is the `PdfPolicy`:
+readily a model is used is the `TranscriptionPolicy`:
 
-* `STRICT` uses the text layer whenever there is one that belongs to the item, and a model only
-  for a PDF with no usable text.
-* `LIBERAL` uses the text layer only for a PDF typeset digitally, and a model for every scan,
+* `ONLY_UNUSABLE_TEXT` uses the text layer whenever there is one that belongs to the item, and a
+  model only for a PDF with no usable text.
+* `ALL_SCANNED` uses the text layer only for a PDF typeset digitally, and a model for every scan,
   whatever recognition layer it carries.
 
 A route gives the kind of source it produces. `SourceKind.supersedes` then settles whether that
 result may replace one already held, so changing the policy upgrades results and a later return
-to `STRICT` does not undo them.
+to `ONLY_UNUSABLE_TEXT` does not undo them.
 """
 
 from __future__ import annotations
@@ -34,11 +34,11 @@ _TITLE_PAGES = 2
 _SMALL_WORDS = frozenset({"the", "of", "and", "a", "in"})
 
 
-class PdfPolicy(StrEnum):
-    """How readily a vision model is used in place of a PDF's text layer."""
+class TranscriptionPolicy(StrEnum):
+    """How readily a vision model transcribes a PDF in place of reading its text layer."""
 
-    STRICT = "strict"
-    LIBERAL = "liberal"
+    ONLY_UNUSABLE_TEXT = "only_unusable_text"
+    ALL_SCANNED = "all_scanned"
 
 
 class Route(StrEnum):
@@ -60,7 +60,9 @@ class Decision(NamedTuple):
     reason: str
 
 
-def choose_route(pages: list[Page], metadata: LegislationMetadata, policy: PdfPolicy) -> Decision:
+def choose_route(
+    pages: list[Page], metadata: LegislationMetadata, policy: TranscriptionPolicy
+) -> Decision:
     """Chooses how to read a PDF.
 
     Args:
@@ -79,8 +81,8 @@ def choose_route(pages: list[Page], metadata: LegislationMetadata, policy: PdfPo
     recall = _title_recall(probe[:_TITLE_PAGES], metadata.title)
     if recall < MIN_TITLE_RECALL:
         return Decision(Route.VISION, f"the text does not match the title (recall {recall:.2f})")
-    if policy is PdfPolicy.LIBERAL and any(page.scanned for page in probe):
-        return Decision(Route.VISION, "scanned pages, under the liberal policy")
+    if policy is TranscriptionPolicy.ALL_SCANNED and any(page.scanned for page in probe):
+        return Decision(Route.VISION, "scanned pages, and every scan is transcribed")
     return Decision(Route.TEXT, "text layer")
 
 

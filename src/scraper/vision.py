@@ -77,6 +77,9 @@ class PageCache(Protocol):
 class StorePageCache:
     """A page cache in a raw store, which can be a directory or a blob container.
 
+    Pages are never deleted by the scraper. In a blob container, a lifecycle rule on the cache's
+    prefix expires them.
+
     Args:
         store: The store. Pages are kept under their keys with `RawStore.put_named`, so a store of
             their own (a namespace of a shared one) keeps them apart from content-addressed files.
@@ -119,10 +122,11 @@ class VisionSettings(BaseModel):
     def from_env(cls) -> VisionSettings:
         """Reads the settings from environment variables.
 
-        The endpoint is `AZURE_OPENAI_PDF_ENDPOINT`. The key is `AZURE_OPENAI_PDF_API_KEY` if that
-        is set, so that the model can be on a resource with its own key, and otherwise
-        `AZURE_OPENAI_API_KEY`, the key of the embeddings. Any other field can be set with
-        `LEX_VISION_` and its name in capitals, such as `LEX_VISION_EFFORT`.
+        The endpoint and key are those of the embeddings, `AZURE_OPENAI_ENDPOINT` and
+        `AZURE_OPENAI_API_KEY`, when the deployment is on the same resource. If the model is on
+        another, `AZURE_OPENAI_PDF_ENDPOINT` and `AZURE_OPENAI_PDF_API_KEY` take their place. Any
+        other field can be set with `LEX_VISION_` and its name in capitals, such as
+        `LEX_VISION_EFFORT`.
 
         Returns:
             The settings, with defaults for the variables that are not set.
@@ -135,13 +139,13 @@ class VisionSettings(BaseModel):
             for name in cls.model_fields
             if f"LEX_VISION_{name.upper()}" in os.environ
         }
-        key = "AZURE_OPENAI_PDF_API_KEY" if "AZURE_OPENAI_PDF_API_KEY" in os.environ else None
-        for name, variable in (
-            ("endpoint", "AZURE_OPENAI_PDF_ENDPOINT"),
-            ("api_key", key or "AZURE_OPENAI_API_KEY"),
+        for name, variables in (
+            ("endpoint", ("AZURE_OPENAI_PDF_ENDPOINT", "AZURE_OPENAI_ENDPOINT")),
+            ("api_key", ("AZURE_OPENAI_PDF_API_KEY", "AZURE_OPENAI_API_KEY")),
         ):
-            if variable not in os.environ:
-                raise ValueError(f"missing environment variable: {variable}")
+            variable = next((v for v in variables if v in os.environ), None)
+            if variable is None:
+                raise ValueError(f"missing environment variable: {variables[-1]}")
             fields[name] = os.environ[variable]
         return cls.model_validate(fields)
 

@@ -8,9 +8,11 @@
 The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
 `--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
 (`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. `transcribe` decides how each
-PDF is read (`LEX_PDF_POLICY`, `strict` or `liberal`) and has a vision model transcribe the ones
-that it reads, which needs `AZURE_OPENAI_PDF_ENDPOINT` and a key (`AZURE_OPENAI_PDF_API_KEY`, or
-else `AZURE_OPENAI_API_KEY`); its `--dry-run` counts the items and pages that would be sent. `index` takes `--no-dense` (sparse vectors only) and `--dry-run`
+PDF is read (`LEX_TRANSCRIPTION_POLICY`, `only_unusable_text` or `all_scanned`) and has a vision model transcribe the ones
+that it reads, with the endpoint and key of the embeddings (`AZURE_OPENAI_PDF_ENDPOINT` and
+`AZURE_OPENAI_PDF_API_KEY` if the model is on another resource); its `--dry-run` counts the items
+and pages that would be sent, and `--redo` transcribes again the PDFs whose transcript another
+model, effort or prompt made. `index` takes `--no-dense` (sparse vectors only) and `--dry-run`
 (count the records and tokens that would be embedded);
 `run` includes the index stage with `--index`, which also takes `--no-dense`. Settings come from
 the environment (`Settings.from_env`), and dense vectors need `AZURE_OPENAI_ENDPOINT` and
@@ -175,7 +177,9 @@ def _execute(args: argparse.Namespace, settings: Settings, scope: Scope) -> RunR
             case "fetch":
                 return scraper.fetch(scope, limit=args.limit, refresh_pdf=args.refresh_pdf)
             case "transcribe":
-                return scraper.transcribe(scope, limit=args.limit, dry_run=args.dry_run)
+                return scraper.transcribe(
+                    scope, limit=args.limit, dry_run=args.dry_run, redo=args.redo
+                )
             case "parse":
                 return scraper.parse(scope, limit=args.limit)
             case "index":
@@ -216,6 +220,12 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--no-dense", action="store_true", help="sparse vectors only")
         if name in ("transcribe", "index"):
             command.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+        if name == "transcribe":
+            command.add_argument(
+                "--redo",
+                action="store_true",
+                help="transcribe again the PDFs that another model, effort or prompt transcribed",
+            )
         if name == "run":
             command.add_argument("--index", action="store_true", help="include the index stage")
     return parser

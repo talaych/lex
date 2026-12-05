@@ -234,11 +234,16 @@ class Scraper:
         return run.report()
 
     def transcribe(
-        self, scope: Scope, *, limit: int | None = None, dry_run: bool = False
+        self,
+        scope: Scope,
+        *,
+        limit: int | None = None,
+        dry_run: bool = False,
+        redo: bool = False,
     ) -> RunReport:
         """Decides how each item's PDF is read, and has a vision model transcribe those it reads.
 
-        An item is pending if its PDF, or the policy (`Settings.pdf_policy`), is not what the stage
+        An item is pending if its PDF, or the policy (`Settings.transcription_policy`), is not what the stage
         last decided on. A failed transcription leaves the item pending; the pages that were done
         are kept by the model's page cache, so the next attempt pays only for the rest.
 
@@ -247,26 +252,38 @@ class Scraper:
             limit: The most items to decide on, or None for all that are pending.
             dry_run: Whether to decide and count only. The model is not called and nothing is
                 recorded; the report counts the items that would be transcribed and their pages.
+            redo: Whether to transcribe again the items whose transcript another model, effort or
+                prompt made, in place of the pending work. It needs the model.
 
         Returns:
             The report.
+
+        Raises:
+            ValueError: If `redo` is set and the scraper was made without a vision model.
         """
-        policy = self._settings.pdf_policy
+        policy = self._settings.transcription_policy
+        if redo and self._vision is None:
+            raise ValueError("there is no vision model to transcribe with")
+        redo_for = self._vision.identity if redo and self._vision else None
         with self._run(None, scope) as run:
 
             def work(record: ItemRecord) -> bool:
-                result = transcribe_item(self._raw, record, policy, self._vision, dry_run=dry_run)
+                result = transcribe_item(
+                    self._raw, record, policy, self._vision, dry_run=dry_run, redo=redo
+                )
                 if result.pages:
                     run.record_transcribed(items=0 if dry_run else 1, pages=result.pages)
                 if dry_run:
                     return False  # stays claimed until the pass ends
                 self._state.record_transcribe(result.record)
+                if result.superseded is not None:
+                    self._raw.delete(result.superseded)
                 return True
 
             self._drain(
                 "transcribe",
                 run,
-                lambda n: self._state.claim_transcribe(scope, policy.value, n),
+                lambda n: self._state.claim_transcribe(scope, policy.value, n, redo_for=redo_for),
                 work,
                 limit,
             )

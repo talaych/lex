@@ -16,7 +16,7 @@ ways to read the PDF, and both end in the same rules for structure:
     labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
     structure.py   provisions inferred from chunks
     ids.py         the CLML ids and URIs of the provisions, made from their numbers
-    route.py       which of the two readings to use, by `PdfPolicy`
+    route.py       which of the two readings to use, by `TranscriptionPolicy`
     build.py       assembles a `Legislation` from metadata plus provisions
     select.py      chooses which of an item's PDFs to use
 

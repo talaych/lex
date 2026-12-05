@@ -3141,19 +3141,19 @@ The conversion of a PDF into the body of an item (`src/model/pdf`), used when CL
 
 #### F-01 Route: text layer or vision model
 
-- **Where**: `route:choose_route`, `route:PdfPolicy`.
-- **Purpose**: Decide how a PDF is read, with how readily a vision model is used set by a policy.
-- **The rule**: The first 3 pages are probed. Fewer than 100 characters means vision. If less than half of the non-trivial words of the CLML title are on the first two pages, vision. Under `LIBERAL`, any probed page that is scanned (F-02) also means vision. Otherwise the text layer is read. `STRICT` is the same without the scan test.
+- **Where**: `route:choose_route`, `route:TranscriptionPolicy`.
+- **Purpose**: Decide how a PDF is read, with how readily a vision model is used set by the transcription policy.
+- **The rule**: The first 3 pages are probed. Fewer than 100 characters means vision. If less than half of the non-trivial words of the CLML title are on the first two pages, vision. Under `ALL_SCANNED`, any probed page that is scanned (F-02) also means vision. Otherwise the text layer is read. `ONLY_UNUSABLE_TEXT` is the same without the scan test.
 - **Basis**: C for the policy, D for the thresholds.
 - **Premises**: The title of the item is printed on its first pages (Observed: the share was 0.79 to 1.00 on every PDF with a text layer, and 0.00 on the 15 with none).
-- **Evidence**: Over the sample, `STRICT` sends 15 PDFs to the model and `LIBERAL` 39. The title test says nothing about recognition noise: the 1764 `apgb` PDFs score 0.79 and 0.91 with long-s errors in the body ("fhail" for "shall").
+- **Evidence**: Over the sample, `ONLY_UNUSABLE_TEXT` sends 15 PDFs to the model and `ALL_SCANNED` 39. The title test says nothing about recognition noise: the 1764 `apgb` PDFs score 0.79 and 0.91 with long-s errors in the body ("fhail" for "shall").
 - **Rating**: Conditional (title premise).
 - **Status**: **Open.** Noise is not measured, and a document whose later pages are scans is not detected.
 
 #### F-02 A scanned page
 
 - **Where**: `extract:_read_page`, `extract:SCAN_COVERAGE`.
-- **Purpose**: Tell a page whose text is a recognition layer over a picture, and so liable to errors, from a typeset one. It sets `Source.ocr_layer` and, under `LIBERAL`, the route.
+- **Purpose**: Tell a page whose text is a recognition layer over a picture, and so liable to errors, from a typeset one. It sets `Source.ocr_layer` and, under `ALL_SCANNED`, the route.
 - **The rule**: A page is scanned if the areas of its images add up to at least 70% of the page.
 - **Basis**: D. The images stand in for what is wanted, which is whether the text is recognised.
 - **Premises**:
