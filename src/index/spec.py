@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 # Version of the text builder (`build.py` and `model.render.text`): the text of a record.
 TEXT_VERSION = 1
 
+# The same for the auxiliary collection. It has its own, so that a change to the text of its
+# records never changes the spec of the provisions collection, and so never re-embeds it.
+AUX_TEXT_VERSION = 1
+
 # The sparse model, which Qdrant runs on the text of a record, for both documents and queries.
 SPARSE_MODEL = "Qdrant/bm25"
 
@@ -46,15 +50,21 @@ class EmbeddingSpec(BaseModel):
     text_version: int = TEXT_VERSION
 
     @classmethod
-    def of(cls, embedder: Embedder | None) -> EmbeddingSpec:
-        """Returns the spec of an embedder, or of no dense vectors if there is none."""
+    def of(cls, embedder: Embedder | None, text_version: int = TEXT_VERSION) -> EmbeddingSpec:
+        """Returns the spec of an embedder, or of no dense vectors if there is none.
+
+        Args:
+            embedder: The dense embedder, or None for sparse vectors only.
+            text_version: The version of the text builder of the collection.
+        """
         if embedder is None:
-            return cls()
+            return cls(text_version=text_version)
         return cls(
             dense_model=embedder.model,
             dimensions=embedder.dimensions,
             tokeniser=embedder.tokeniser.name,
             max_tokens=embedder.max_tokens,
+            text_version=text_version,
         )
 
     @property

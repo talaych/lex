@@ -1,4 +1,4 @@
-"""The reader: hybrid search over the provisions collection, and lookups by field.
+"""The reader: hybrid search over a collection (provisions or notes), and lookups by field.
 
 `Searcher` queries the alias that `Index.publish` sets, and reads the spec from the collection
 that the alias points to, so a query is always embedded the way the records were. It is
@@ -50,6 +50,17 @@ class Filters(BaseModel):
     parts: list[str] | None = None  # `body`, `schedule`, ...
     uri: str | None = None  # the provision's own URI
     ancestor: str | None = None  # provisions below this container's URI
+    # The auxiliary collection (notes). A passage joins the provision records that the first three
+    # name, and `joins` is any of them: pass a provision's `uri` and its `ancestors` to find the
+    # passages that explain it.
+    notes: list[str] | None = None  # by note identity
+    note_kinds: list[str] | None = None  # `explanatory_note`, `explanatory_memorandum`, ...
+    forms: list[str] | None = None  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`
+    has_text: bool | None = None  # note records: whether the note has text
+    refs_title: list[str] | None = None  # passages whose heading names one of these record roots
+    refs_inline: list[str] | None = None  # passages whose text cites one of these record roots
+    refs_container: list[str] | None = None  # passages whose heading names one of these containers
+    joins: list[str] | None = None  # passages joined to any of these by any of the three
 
     def to_qdrant(self) -> models.Filter | None:
         """Returns the Qdrant filter, or None if no condition is set."""
@@ -65,6 +76,12 @@ class Filters(BaseModel):
             ("extent", self.extent),
             ("commentary_types", self.commentary_types),
             ("part", self.parts),
+            ("note", self.notes),
+            ("note_kind", self.note_kinds),
+            ("form", self.forms),
+            ("refs_title", self.refs_title),
+            ("refs_inline", self.refs_inline),
+            ("refs_container", self.refs_container),
         ):
             if values:
                 must.append(models.FieldCondition(key=key, match=models.MatchAny(any=values)))
@@ -82,6 +99,19 @@ class Filters(BaseModel):
             must.append(
                 models.FieldCondition(
                     key="confers_power", match=models.MatchValue(value=self.confers_power)
+                )
+            )
+        if self.has_text is not None:
+            must.append(
+                models.FieldCondition(key="has_text", match=models.MatchValue(value=self.has_text))
+            )
+        if self.joins:
+            must.append(
+                models.Filter(
+                    should=[
+                        models.FieldCondition(key=key, match=models.MatchAny(any=self.joins))
+                        for key in ("refs_title", "refs_inline", "refs_container")
+                    ]
                 )
             )
         if self.uri:
@@ -127,7 +157,7 @@ class Searcher:
 
         Args:
             client: The Qdrant client.
-            name: The alias, such as `lex_provisions`.
+            name: The alias, such as `lex_provisions` or `lex_auxiliary`.
             embedder: The embedder for dense queries. It must be the one of the collection's
                 spec if that has a dense model.
             query_cache_size: How many dense query vectors to keep.
@@ -317,7 +347,12 @@ class Searcher:
         return vector
 
 
-def _document_order(hit: Hit) -> tuple[int, int, int]:
-    """Sorts a document record first, then provision records by position and chunk."""
+def _document_order(hit: Hit) -> tuple[str, bool, int, int]:
+    """Sorts by note, then a document or note record first, then position and chunk."""
     payload = hit.payload
-    return (payload.get("kind") != "document", payload.get("order", 0), payload.get("chunk", 0))
+    return (
+        payload.get("note", ""),
+        payload.get("kind") not in ("document", "note"),
+        payload.get("order", 0),
+        payload.get("chunk", 0),
+    )

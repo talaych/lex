@@ -34,18 +34,19 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from index.records import Record, digest, document_fields, point_id, text_digest
+from index import chunking
+from index.records import Built, Record, document_fields, point_id, text_digest
 from index.tokens import Tokeniser
 from model import content
 from model.extent import Region
 from model.fingerprint import keyed
 from model.legislation import Legislation
 from model.provision import Content, Provision, ProvisionKind
-from model.render.text import content_lines, inline_text, to_lines
+from model.render.text import inline_text
 from model.render.text import header as provision_header
 from model.render.text import heading as container_heading
 
-_CONTAINERS = frozenset(
+CONTAINERS = frozenset(
     {
         ProvisionKind.BODY,
         ProvisionKind.PART,
@@ -61,7 +62,7 @@ _CONTAINERS = frozenset(
         ProvisionKind.ABSTRACT,
     }
 )
-_UNITS = frozenset(
+UNITS = frozenset(
     {
         ProvisionKind.PROVISION,
         ProvisionKind.PREAMBLE,
@@ -71,7 +72,7 @@ _UNITS = frozenset(
         ProvisionKind.OTHER,
     }
 )
-_SKIPPED = frozenset({ProvisionKind.PRELIMS, ProvisionKind.SIGNATURE})
+SKIPPED = frozenset({ProvisionKind.PRELIMS, ProvisionKind.SIGNATURE})
 
 # Which part of the document a top-level provision starts: the value of the `part` payload field.
 _PARTS = {
@@ -89,26 +90,7 @@ _REGION_ORDER = (Region.ENGLAND, Region.WALES, Region.SCOTLAND, Region.NORTHERN_
 _NO_CRUMB = frozenset({ProvisionKind.GROUP, ProvisionKind.BODY})
 # These containers are not an ancestor worth naming: the body is all of the text, and a group has
 # no address.
-_NO_ANCESTOR = frozenset({ProvisionKind.GROUP, ProvisionKind.BODY})
-
-
-@dataclass(frozen=True)
-class Built:
-    """The records of one document."""
-
-    fields: dict[str, Any]  # the document fields, which every record carries
-    document: Record
-    provisions: list[Record]
-
-    @property
-    def doc_hash(self) -> str:
-        """The hash of the document fields."""
-        return digest(self.fields)
-
-    @property
-    def records(self) -> list[Record]:
-        """The document record, then the provision records in document order."""
-        return [self.document, *self.provisions]
+NO_ANCESTOR = frozenset({ProvisionKind.GROUP, ProvisionKind.BODY})
 
 
 @dataclass(frozen=True)
@@ -125,9 +107,6 @@ class _Place:
 # the text of every record of the item.
 _STATUS_SUFFIX = re.compile(r"\s*\((?:revoked|repealed|expired)\b[^()]*\)\s*$", re.IGNORECASE)
 
-# Tokens kept free in a record beyond the count of its lines, for the line breaks between them.
-_MARGIN = 16
-
 
 def build_records(
     legislation: Legislation, tokeniser: Tokeniser, max_tokens: int, model: str | None = None
@@ -141,12 +120,13 @@ def build_records(
         model: The hash of the stored parsed model, which the document record carries.
 
     Returns:
-        The document fields, the document record and the provision records.
+        The document fields, and the records: the document record, then the provision records in
+        document order.
     """
     builder = _Builder(legislation, tokeniser, max_tokens, model)
     for provision in legislation.body:
         builder.visit(provision, _Place((), (), "other"))
-    return Built(builder.fields, builder.document(), builder.records)
+    return Built(builder.fields, [builder.document(), *builder.records])
 
 
 def title_without_status(title: str) -> str:
@@ -202,12 +182,12 @@ class _Builder:
 
     def _visit_one(self, provision: Provision, place: _Place) -> None:
         kind = provision.kind
-        if kind in _SKIPPED:
+        if kind in SKIPPED:
             return
         place = _Place(place.crumbs, place.ancestors, _PARTS.get(kind, place.part))
-        if kind in _UNITS:
+        if kind in UNITS:
             self._emit(provision, place, provision.content)
-        elif kind in _CONTAINERS:
+        elif kind in CONTAINERS:
             self._container(provision, place)
         else:
             # An unnumbered paragraph with no container around it.
@@ -215,7 +195,7 @@ class _Builder:
 
     def _container(self, provision: Provision, place: _Place) -> None:
         children = provision.children
-        structured = [c for c in children if c.kind in _CONTAINERS or c.kind in _UNITS]
+        structured = [c for c in children if c.kind in CONTAINERS or c.kind in UNITS]
         if not structured:
             self._emit(provision, place, provision.content)
             return
@@ -225,11 +205,7 @@ class _Builder:
             item
             for item in provision.content
             if not isinstance(item, Provision)
-            or (
-                item.kind not in _CONTAINERS
-                and item.kind not in _UNITS
-                and item.kind not in _SKIPPED
-            )
+            or (item.kind not in CONTAINERS and item.kind not in UNITS and item.kind not in SKIPPED)
         ]
         if lead:
             self._emit(provision, place, lead)
@@ -237,7 +213,7 @@ class _Builder:
         crumbs = (
             place.crumbs + (crumb,) if crumb and provision.kind not in _NO_CRUMB else place.crumbs
         )
-        named = provision.uri and provision.kind not in _NO_ANCESTOR
+        named = provision.uri and provision.kind not in NO_ANCESTOR
         ancestors = place.ancestors + (provision.uri,) if named else place.ancestors
         inner = _Place(crumbs, ancestors, place.part)
         for child in structured:
@@ -248,11 +224,10 @@ class _Builder:
         key = self._keys.get(id(root))
         if key is None:
             return
-        head = container_heading(root) if root.kind in _CONTAINERS else provision_header(root)
+        head = container_heading(root) if root.kind in CONTAINERS else provision_header(root)
         breadcrumb = " > ".join([self.title, *place.crumbs])
-        overhead = self._count(breadcrumb) + self._count(head) + 2
-        budget = max(self.max_tokens - overhead - _MARGIN, 1)
-        chunks = self._pack(self._pieces(items, budget), budget)
+        budget = chunking.budget(self.tokeniser, self.max_tokens, breadcrumb, head)
+        chunks = chunking.chunks(items, budget, self.tokeniser)
         shared = self._shared(root, place, items)
         number = 0
         for lines in chunks:
@@ -323,112 +298,6 @@ class _Builder:
         if types:
             fields["commentary_types"] = sorted(types)
         return fields
-
-    def _count(self, text: str) -> int:
-        return self.tokeniser.count(text)
-
-    def _size(self, lines: list[str]) -> int:
-        """Returns the tokens of lines, counting each line break as one."""
-        return sum(self._count(line) + 1 for line in lines)
-
-    def _pieces(self, items: list[Content], budget: int) -> list[list[str]]:
-        """Cuts the content of a unit into pieces that can be packed into chunks.
-
-        A piece is a run of own blocks or a whole child provision, and a child that is over the
-        budget is cut again into its own pieces.
-        """
-        pieces: list[list[str]] = []
-        run: list[Content] = []
-        for item in items:
-            if isinstance(item, Provision):
-                if run:
-                    pieces.append(content_lines(run))
-                    run = []
-                pieces.extend(self._child_pieces(item, budget))
-            else:
-                run.append(item)
-        if run:
-            pieces.append(content_lines(run))
-        return [piece for piece in pieces if piece]
-
-    def _child_pieces(self, provision: Provision, budget: int) -> list[list[str]]:
-        lines = to_lines(provision)
-        if self._size(lines) <= budget:
-            return [lines]
-        pieces: list[list[str]] = []
-        head = provision_header(provision)
-        if head:
-            pieces.append([head])
-        pieces.extend(self._pieces(provision.content, budget))
-        for variant in provision.concurrent:
-            pieces.extend(self._child_pieces(variant, budget))
-        return pieces
-
-    def _pack(self, pieces: list[list[str]], budget: int) -> list[list[str]]:
-        """Packs pieces in order into chunks of at most `budget` tokens.
-
-        A piece that is over the budget on its own is cut at line ends, and a line that is over
-        it is cut at word ends.
-        """
-        chunks: list[list[str]] = []
-        current: list[str] = []
-        used = 0
-        for piece in pieces:
-            for part in self._fit(piece, budget):
-                size = self._size(part)
-                if current and used + size > budget:
-                    chunks.append(current)
-                    current, used = [], 0
-                current.extend(part)
-                used += size
-        if current:
-            chunks.append(current)
-        return chunks
-
-    def _fit(self, piece: list[str], budget: int) -> list[list[str]]:
-        """Cuts a piece into parts that are each within the budget."""
-        if self._size(piece) <= budget:
-            return [piece]
-        parts: list[list[str]] = []
-        current: list[str] = []
-        used = 0
-        for line in piece:
-            for fragment in self._words(line, budget):
-                size = self._count(fragment) + 1
-                if current and used + size > budget:
-                    parts.append(current)
-                    current, used = [], 0
-                current.append(fragment)
-                used += size
-        if current:
-            parts.append(current)
-        return parts
-
-    def _words(self, line: str, budget: int) -> list[str]:
-        """Returns the line, or pieces of it within the budget, cut at spaces."""
-        tokens = self._count(line)
-        if tokens + 1 <= budget:
-            return [line]
-        # Cut by characters, from how many characters a token is on this line, with room to spare.
-        limit = max(int(budget * len(line) / tokens * 0.9), 1)
-        fragments: list[str] = []
-        current: list[str] = []
-        used = 0
-        for word in line.split(" "):
-            while len(word) > limit:
-                if current:
-                    fragments.append(" ".join(current))
-                    current, used = [], 0
-                fragments.append(word[:limit])
-                word = word[limit:]
-            if current and used + len(word) + 1 > limit:
-                fragments.append(" ".join(current))
-                current, used = [], 0
-            current.append(word)
-            used += len(word) + 1
-        if current:
-            fragments.append(" ".join(current))
-        return fragments
 
 
 def _iter_nodes(node: object) -> Iterator[BaseModel]:

@@ -1,14 +1,18 @@
 """Records: what one Qdrant point holds, and how its identity and payload are made.
 
 A `Record` is the text to embed for a point and the payload to store with it. The payload has
-three kinds of field, each defined as a tuple of `Field` below:
+three kinds of field, each defined as a tuple of `Field`. The tuples below are those of the
+provisions collection, and a `Schema` (`schema.py`) names the tuples of a collection:
 
 * `DOCUMENT_FIELDS`, denormalised from the document onto every record of the item, so that a
   change to the document's metadata is one `set_payload` and never an embedding. Each says how
   it is read from the document.
 * `RECORD_FIELDS`, which belong to the record: its position, its extent, its text. The builder
   (`build.py`) sets them.
-* `BOOKKEEPING_FIELDS`, which the writer sets.
+* `BOOKKEEPING_FIELDS`, which the writer sets, for every collection.
+
+`Built` is what a builder returns for one item: its records and the document fields that they
+share.
 
 A field's `index` says whether Qdrant indexes it for filtering. Each index costs memory, so a
 field that is only read is not indexed.
@@ -34,8 +38,9 @@ from pydantic import Field as ModelField
 from model.legislation import Legislation
 from model.registry import DocumentType, UnknownDocumentType, get_type
 
-# The kinds of record in the provisions collection.
-Kind = Literal["document", "provision"]
+# The kinds of record: `document` and `provision` in the provisions collection, `note` and
+# `passage` in the auxiliary one.
+Kind = Literal["document", "provision", "note", "passage"]
 
 
 class Indexed(StrEnum):
@@ -56,7 +61,7 @@ class Field:
     index: Indexed | None = None  # None: stored and returned, not filtered on
     # Reads the value from the document, for a document field. A value of None, or of no
     # entries, leaves the field out of the payload.
-    source: Callable[[Legislation], Any] | None = None
+    source: Callable[[Any], Any] | None = None
 
 
 def _registered(document: Legislation) -> DocumentType | None:
@@ -167,8 +172,6 @@ BOOKKEEPING_FIELDS: tuple[Field, ...] = (
     Field("item_token", Indexed.KEYWORD),
 )
 
-FIELDS: tuple[Field, ...] = DOCUMENT_FIELDS + RECORD_FIELDS + BOOKKEEPING_FIELDS
-
 
 class Record(BaseModel):
     """One point to write: its text, and the record fields of its payload."""
@@ -176,7 +179,7 @@ class Record(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str  # the point id, a UUID
-    kind: Kind
+    kind: str  # the kind of record in the collection, such as `document` or `provision`
     text: str  # what is embedded: the breadcrumb, the header and the text
     text_hash: str
     payload: dict[str, Any] = ModelField(default_factory=dict)
@@ -187,9 +190,27 @@ class Record(BaseModel):
         return digest(self.payload)
 
 
-def document_fields(document: Legislation) -> dict[str, Any]:
-    """Returns the fields that every record of an item carries, read from its metadata."""
-    values = {field.name: field.source(document) for field in DOCUMENT_FIELDS if field.source}
+@dataclass(frozen=True)
+class Built:
+    """The records of one item, and the document fields that every one of them carries."""
+
+    fields: dict[str, Any]
+    records: list[Record]
+
+    @property
+    def doc_hash(self) -> str:
+        """The hash of the document fields."""
+        return digest(self.fields)
+
+
+def document_fields(document: Any, fields: tuple[Field, ...] = DOCUMENT_FIELDS) -> dict[str, Any]:
+    """Returns the fields that every record of an item carries, read from its metadata.
+
+    Args:
+        document: What the fields' sources read: a `Legislation` for the provisions fields.
+        fields: The document fields of the collection.
+    """
+    values = {field.name: field.source(document) for field in fields if field.source}
     return {name: _plain(value) for name, value in values.items() if value not in (None, [])}
 
 

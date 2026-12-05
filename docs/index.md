@@ -11,9 +11,9 @@ A Qdrant instance that is shared with other work holds collections with a `lex_`
 | Collection | Holds | Status |
 |---|---|---|
 | `lex_provisions` | a document record and provision records for each item (`kind` = `document` or `provision`) | built |
-| `lex_auxiliary` | text published beside legislation, such as explanatory notes (`kind` = `note`), joined to provisions by URI | not yet |
+| `lex_auxiliary` | the explanatory notes, memoranda and policy notes of an item (`kind` = `note` or `passage`), joined to the provision records by URI | built |
 
-The name is an alias. The collection behind it is named for its embedding spec, `lex_provisions__<spec id>`. A new spec is filled in as a new collection, and the alias moves to it when it is complete, so the API never reads a half-built one. The spec is stored in the collection's metadata, and the reader embeds a query as the records were embedded.
+The name is an alias. The collection behind it is named for its embedding spec, such as `lex_provisions__<spec id>`. A new spec is filled in as a new collection, and the alias moves to it when it is complete, so the API never reads a half-built one. The spec is stored in the collection's metadata, and the reader embeds a query as the records were embedded.
 
 ### Records
 
@@ -79,7 +79,7 @@ The document title is in the breadcrumb of every record, so a change to the titl
 
 ### Reading
 
-`Searcher.search(query, filters)` runs a hybrid search over the alias. `Filters` takes the item, type, category, legislature, year range, extent, statuses to exclude, `confers_power`, note types, part, URI and ancestor. A search is `hybrid`, or `sparse` for the keyword ranking alone. `Searcher.search_groups(query, filters)` runs the same search and groups the records by a field (the item, by default), ranking a group by its best record and returning its best records. `Searcher.lookup(filters)` returns records by their fields in document order, and `Searcher.document(item)` the document record of an item. The searches that the API offers are in `docs/api.md`.
+`Searcher.search(query, filters)` runs a hybrid search over the alias, which is `lex_provisions` or `lex_auxiliary`. `Filters` takes the item, type, category, legislature, year range, extent, statuses to exclude, `confers_power`, note types, part, URI and ancestor, and for the notes the note, its kind and form, whether it has text, and the join keys (`refs_title`, `refs_inline`, `refs_container`, and `joins` for any of the three). A search is `hybrid`, or `sparse` for the keyword ranking alone. `Searcher.search_groups(query, filters)` runs the same search and groups the records by a field (the item, by default), ranking a group by its best record and returning its best records. `Searcher.lookup(filters)` returns records by their fields in document order, and `Searcher.document(item)` the document record of an item. The searches that the API offers are in `docs/api.md`.
 
 ### Running it locally
 
@@ -91,4 +91,80 @@ Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and op
 
 `python -m scraper index [--types ...] [--years ...] [--no-dense] [--dry-run]` indexes the items that are parsed and not yet in the collection, and `python -m scraper publish` moves the alias to the collection when nothing is pending. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_INDEX_NAME` and `LEX_EMBEDDING_CACHE` are the settings. `--dry-run` reports the records and tokens that would be embedded and writes nothing.
 
+`index-notes` and `publish --notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the notes stage. An item's notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec, or when the item has no notes and the collection holds some, whose records are then deleted. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
+
 Embedding is limited by the deployment's quota, not by the batching: the deployment in use allows 250,000 tokens a minute (and sends it back in `x-ratelimit-limit-tokens`), so a bulk build runs at about 200,000 tokens a minute whatever the concurrency. `AZURE_OPENAI_EMBEDDING_TPM` tells the embedder the quota, and it spaces its requests to stay under it. The quota is shared with whatever else uses the deployment.
+
+## Notes: `lex_auxiliary`
+
+The notes of an item (`model.notes`: explanatory notes of Acts and Measures, explanatory memoranda of statutory instruments, policy and executive notes of Scottish instruments) are indexed apart from the provisions, in their own collection with the same writer, spec and cache. `build_notes.py` makes the records of an item's notes together, from the notes and the item's parsed `Legislation`, which the joins are made against. Its text builder has its own version, `AUX_TEXT_VERSION` in `spec.py`, so a change to the text of notes never changes the spec of the provisions collection.
+
+### Records
+
+A **note record** (`kind` = `note`) for each note holds the title of the note and the hashes that a reader needs: `model`, the hash of the stored parsed note in the blob store, and `raw`, the hashes of the files it was made from (the XML, the pages of an HTML note, the PDF), with their `urls`, so that the API can serve the note and its original file. A note with no usable text (a PDF with no text layer, `has_text` false) has this record only.
+
+A **passage record** (`kind` = `passage`) for each passage of the note: the notes on one provision (XML), the text under one heading (HTML, and the sections of a PDF), or the text of a division that has no heading below it. Numbered paragraphs stay in the passage that holds them, and their numbers are in `paragraphs`. A passage over the limit of the embedding model is split into chunks as a provision record is (`chunking.py`).
+
+All records carry the document fields of the item (the `DOCUMENT_FIELDS` of the provisions, so a search of notes filters by type, year, category, legislature and the rest in the same way) and `item`, its path. All the records of an item are written together and replaced together, and the records of an item whose notes are all gone are deleted by `item`. The id of a point is made from the item, the note, the passage key and the chunk.
+
+### The text that is embedded
+
+```
+<document title> > <kind of note> > <heading of a division> > ...
+<heading of the passage, as printed: "Section 5: Title">
+<the text of the passage>
+```
+
+The text of a passage is made as that of a provision is: paragraphs and list items as lines, with their printed numbers, and table rows as lines with the cells joined by ` | `. The same text, without the breadcrumb and heading, is `text` in the payload. The note record embeds the title of the item and of the note, which is all that a note with no text has to be found by.
+
+### Payload
+
+The record fields of the collection are the tuple `NOTE_RECORD_FIELDS` in `build_notes.py`, in addition to the document fields and the bookkeeping fields of the provisions.
+
+| Field | Indexed | On | Holds |
+|---|---|---|---|
+| `kind` | keyword | both | `note` or `passage` |
+| `note` | keyword | both | the identity of the note: its address on the site, or of its PDF |
+| `note_kind` | keyword | both | `explanatory_note`, `explanatory_memorandum`, `policy_note` or `executive_note` |
+| `form` | keyword | both | `en_xml`, `en_html`, `pdf_text` or `pdf_raw` |
+| `has_text` | bool | note | false for a file with no usable text |
+| `model`, `raw`, `urls` | | note | the hash of the stored parsed note, the hashes of its raw files, their addresses |
+| `note_date`, `note_ocr_layer` | | note | the date of the note as the source gives it; whether a PDF's text is a recognition layer |
+| `heading` | | both | the printed heading of the passage, or the title of the note |
+| `breadcrumb` | | passage | the headings above the passage |
+| `key`, `order`, `chunk` | `order`, `chunk` | passage | the passage's key in the note, its position in the note, the chunk |
+| `paragraphs` | | passage | the numbers of its numbered paragraphs |
+| `page` | | passage | for a PDF, the page where it starts |
+| `join` | keyword | passage | `explicit`, `heading` or `item`: the strongest way it is joined |
+| `refs_title` | keyword | passage | roots of the provision records that the heading of the passage names |
+| `refs_inline` | keyword | passage | roots of the provision records that its text cites, and containers that its text cites |
+| `refs_container` | keyword | passage | containers (parts, chapters, schedules with provisions below) that the heading names |
+| `ref_unresolved` | | passage | the cited URIs that the item has no provision for |
+| `text` | | passage | the text of the passage |
+
+### The joins
+
+A join key is a URI in the terms of the provision records, so that the notes on a provision are found by a filter on its `uri` and its `ancestors`: `refs_title` or `refs_inline` holds the `uri` of the record, or `refs_container` holds one of its `ancestors`. A record rooted at a container (a schedule that has only paragraphs and tables, or the text that a container holds directly) is in `refs_title` and `refs_inline` like any other, and a container with records below it is also in `refs_container`. `Searcher` takes this as `Filters.joins`.
+
+The links of a passage are those that the note holds (`Note.refs`: `ProvisionRef`s, each with the URI cited, its role in the passage, how it was joined and what it resolved to when the note was parsed). They are put into the payload against the item's parsed model, with `rooting.py`, which finds the root of every provision record by the walk that makes the records:
+
+- A URI that is in a record gives the record's root: `section/5/2/a` gives `section/5`. A heading link is `refs_title` and a link in the text is `refs_inline`.
+- A URI that the item has as a container gives `refs_container` for a heading link, and `refs_inline` for a link in the text.
+- A URI that the item does not hold, such as a sub-provision with no address of its own, is walked up to the nearest address that the item does hold, inside the item, and joins to that. A paragraph of a schedule that the item does not hold joins to the schedule.
+- A range (`Sections 70 to 74`) is every record from the root of the first to the root of the last, in document order, if both are found; otherwise its ends are joined alone.
+- A URI with no prefix in the item is kept in `ref_unresolved`, and is not joined. Nothing is guessed from the words of a heading or of the text.
+- `join` is the strongest of the ways that the passage's links were made (`explicit` for a citation in XML, `heading` for a heading parsed in HTML or in the PDF of an Act, `item` for none), counting only links that found a provision. A passage that is joined to the item only has `join` `item` and no keys: it is the text about the whole item.
+
+The keys are computed when the notes are indexed, from the stored note and the stored item. A change to how a note is joined, or a new parse of the item that moves a record's root or adds or removes a provision, changes the keys and nothing in the text, so it is a `set_payload` with no embedding, and `item_token` moves for all the item's records.
+
+### What is joined
+
+The join is best effort and follows what each form of note says:
+
+- **XML notes** (Acts to about 2015, and the Acts of the devolved legislatures and Northern Ireland, and memoranda of Northern Ireland Orders) are joined by the explicit citations (`CitationSubRef`) of the headings and the text. A paragraph reference that has lost its schedule, or a chapter that has lost its part, is repaired from the commentary that holds it, and used only if the item has the provision.
+- **HTML notes** (Acts from about 2016) are joined by their headings: `Section N`, `Sections N-M`, `Paragraph N` with the schedule that holds it, `Part N`, `Chapter N`, `Schedule N`. A heading that is a topic with no number is joined to nothing, except where the note puts it under a Schedule or Part that names it.
+- **PDF memoranda and policy notes** of statutory instruments are joined to the item as a whole, passage by passage in order, and to no provision.
+- **PDF notes of Acts**, which are used only when the Act has no XML or HTML note, are joined by their `Section N: Title` headings.
+
+What is not joined: notes describe an Act as enacted, so a provision inserted later is not in them, and a note of an amending Act does not link to the provisions it amends in other Acts (a heading such as `790A` that names a provision inserted into another Act has no match). A reference that does not resolve is kept in `ref_unresolved` and the passage stays attached to its item.
+

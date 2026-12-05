@@ -17,7 +17,9 @@ before, and writing the same version twice changes nothing:
    every current point has the new token, so a failure part-way leaves the old records in place
    and the item can be applied again.
 
-The token is the digest of the item's fingerprint.
+The token is the digest of the item's fingerprint. The kind of collection is a `Schema`
+(`schema.py`): the provisions collection by default, and `Index` takes what its builder reads, a
+`Legislation` for that one, as an opaque source.
 """
 
 from __future__ import annotations
@@ -32,20 +34,11 @@ from typing import Any
 
 from qdrant_client import QdrantClient, models
 
-from index.build import Built, build_records
 from index.embed import Embedder, EmbeddingCache, EmbeddingError
-from index.records import (
-    BOOKKEEPING_FIELDS,
-    DOCUMENT_FIELDS,
-    FIELDS,
-    RECORD_FIELDS,
-    Indexed,
-    Record,
-)
+from index.records import BOOKKEEPING_FIELDS, Built, Indexed, Record
+from index.schema import PROVISIONS, Schema
 from index.spec import EmbeddingSpec
 from index.tokens import Tokeniser, tokeniser
-from model.fingerprint import fingerprint
-from model.legislation import Legislation
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +48,7 @@ SPARSE = "sparse"
 _UPSERT_BATCH = 64
 _SCROLL_PAGE = 1000
 
-_SCHEMAS: dict[Indexed, Any] = {
+_INDEX_TYPES: dict[Indexed, Any] = {
     Indexed.KEYWORD: models.PayloadSchemaType.KEYWORD,
     Indexed.TENANT: models.KeywordIndexParams(type=models.KeywordIndexType.KEYWORD, is_tenant=True),
     Indexed.INTEGER: models.IntegerIndexParams(
@@ -72,7 +65,7 @@ class Plan:
 
     item: str
     token: str
-    built: Built
+    built: Built  # what the schema's builder made of the source
     embed: list[Record] = field(default_factory=list)  # new, or with a changed text
     new: int = 0  # of `embed`, those with no point yet
     set_fields: list[Record] = field(default_factory=list)  # same text, other fields changed
@@ -109,15 +102,16 @@ class _Stored:
 
 
 class Index:
-    """The collection for one spec, and the operations on an item's records."""
+    """The collection for one schema and spec, and the operations on an item's records."""
 
     def __init__(
         self,
         connect: Callable[[], QdrantClient],
-        name: str,
+        name: str | None = None,
         embedder: Embedder | None = None,
         cache: EmbeddingCache | None = None,
         workers: int = 4,
+        schema: Schema = PROVISIONS,
     ) -> None:
         """Sets up the index.
 
@@ -125,16 +119,19 @@ class Index:
             connect: Makes a Qdrant client. Each thread that uses the index gets a client of its
                 own, because the client's handling of texts that the server embeds is not safe to
                 share between threads.
-            name: The alias, such as `lex_provisions`. The collection is `<name>__<spec id>`.
+            name: The alias, such as `lex_provisions`, or None for the schema's. The collection is
+                `<name>__<spec id>`.
             embedder: The dense embedder, which gives the spec its dense model and its limits on
                 the size of a record. Without one the collection has sparse vectors only.
             cache: Where embedded vectors are kept by text hash, if they are.
             workers: How many items `apply_plans` writes at once.
+            schema: The kind of collection: its fields, and how its records are built.
         """
         self._connect = connect
         self._local = threading.local()
-        self.name = name
-        self.spec = EmbeddingSpec.of(embedder)
+        self.schema = schema
+        self.name = name or schema.name
+        self.spec = EmbeddingSpec.of(embedder, schema.text_version)
         self._embedder = embedder
         self._cache = cache
         self._workers = workers
@@ -146,22 +143,24 @@ class Index:
     def connect(
         cls,
         url: str,
-        name: str,
+        name: str | None = None,
         *,
         api_key: str | None = None,
         embedder: Embedder | None = None,
         cache_dir: Path | None = None,
         workers: int = 4,
+        schema: Schema = PROVISIONS,
     ) -> Index:
         """Makes an index on the Qdrant server at a URL.
 
         Args:
             url: The address of the server.
-            name: The alias, such as `lex_provisions`.
+            name: The alias, such as `lex_provisions`, or None for the schema's.
             api_key: The server's API key, if it needs one.
             embedder: The dense embedder, or None for sparse vectors only.
             cache_dir: A directory for the embedding cache, or None for no cache.
             workers: How many items `apply_plans` writes at once.
+            schema: The kind of collection.
         """
         cache = EmbeddingCache(cache_dir) if cache_dir else None
         return cls(
@@ -170,6 +169,7 @@ class Index:
             embedder,
             cache,
             workers,
+            schema,
         )
 
     @property
@@ -206,10 +206,13 @@ class Index:
             sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
             metadata={"spec": self.spec.model_dump(mode="json")},
         )
-        for payload_field in FIELDS:
+        for payload_field in self.schema.fields:
             if payload_field.index is not None:
                 self.client.create_payload_index(
-                    self.collection, payload_field.name, _SCHEMAS[payload_field.index], wait=True
+                    self.collection,
+                    payload_field.name,
+                    _INDEX_TYPES[payload_field.index],
+                    wait=True,
                 )
 
     def publish(self) -> None:
@@ -224,23 +227,22 @@ class Index:
             ]
         )
 
-    def plan(
-        self, legislation: Legislation, token: str | None = None, model: str | None = None
-    ) -> Plan:
-        """Works out what applying a document would write, and writes nothing.
+    def plan(self, source: Any, token: str | None = None, model: str | None = None) -> Plan:
+        """Works out what applying a version of an item would write, and writes nothing.
 
         If the collection does not exist yet, every record counts as new.
 
         Args:
-            legislation: The version of the item.
-            token: The digest of the item's fingerprint, if the caller has it, which saves
-                computing it again.
+            source: The version of the item, as the schema's builder reads it: a `Legislation`
+                for the provisions collection.
+            token: The digest that names the version, if the caller has it, which saves computing
+                it again: the digest of the item's fingerprint for the provisions collection.
             model: The hash of the stored parsed model, which the document record carries so that
                 a reader can find the model.
         """
-        built = build_records(legislation, self._tokeniser, self.spec.max_tokens, model)
-        token = token or fingerprint(legislation).digest
-        item = legislation.id.path
+        built = self.schema.build(source, self._tokeniser, self.spec.max_tokens, model)
+        token = token or self.schema.token(source)
+        item = self.schema.path(source)
         stored = self._stored(item) if self.client.collection_exists(self.collection) else {}
         plan = Plan(item=item, token=token, built=built)
         doc_hash = built.doc_hash
@@ -266,14 +268,12 @@ class Index:
         plan.tokens = sum(self._tokeniser.count(record.text) for record in plan.embed)
         return plan
 
-    def apply(
-        self, legislation: Legislation, token: str | None = None, model: str | None = None
-    ) -> Applied:
-        """Brings the item's records in the collection up to date with a document.
+    def apply(self, source: Any, token: str | None = None, model: str | None = None) -> Applied:
+        """Brings the item's records in the collection up to date with a version of it.
 
         Args:
-            legislation: The version of the item to index.
-            token: The digest of the item's fingerprint, if the caller has it.
+            source: The version of the item to index; see `plan`.
+            token: The digest that names the version, if the caller has it.
             model: The hash of the stored parsed model; see `plan`.
 
         Returns:
@@ -284,7 +284,7 @@ class Index:
                 can be applied again.
         """
         self.ensure()
-        (result,) = self.apply_plans([self.plan(legislation, token, model)])
+        (result,) = self.apply_plans([self.plan(source, token, model)])
         if isinstance(result, Exception):
             raise result
         return result
@@ -339,12 +339,12 @@ class Index:
 
         operations: list[models.UpdateOperation] = []
         if plan.refresh:
-            operations.extend(_replace(common, _names(DOCUMENT_FIELDS), plan.refresh))
+            operations.extend(_replace(common, _names(self.schema.document_fields), plan.refresh))
         for record in plan.set_fields:
             # The display text is the same, since the text hash is, so it is not sent again.
             payload = {k: v for k, v in record.payload.items() if k != "text"}
             payload["payload_hash"] = record.payload_hash
-            names = [name for name in _names(RECORD_FIELDS) if name != "text"]
+            names = [name for name in _names(self.schema.record_fields) if name != "text"]
             operations.extend(_replace(payload, names, [record.id]))
         if operations:
             self.client.batch_update_points(self.collection, operations, wait=True)
