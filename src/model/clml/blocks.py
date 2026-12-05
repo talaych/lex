@@ -55,7 +55,7 @@ from model.identity import normalise_uri
 from model.provision import Content, Status
 
 if TYPE_CHECKING:
-    from model.clml.parser import Parser
+    from model.clml.reader import Reader
 
 _Named = TypeVar("_Named", Tagged, FallbackBlock)
 _Part = TypeVar("_Part", Cell, Row, RowGroup, Column, Table)
@@ -257,15 +257,15 @@ class BlockParser:
     * The names in `TAGGED_BLOCKS` become `Tagged` blocks.
 
     Attributes:
-        parser: The parser that owns this converter.
+        reader: The reader that owns this converter.
         drift: The record to which unfamiliar content is reported.
         handlers: The handler for each element name in the table above. It is built when the
             converter is created.
     """
 
-    def __init__(self, parser: Parser) -> None:
-        self.parser = parser
-        self.drift = parser.drift
+    def __init__(self, reader: Reader) -> None:
+        self.reader = reader
+        self.drift = reader.drift
         self.handlers: dict[str, Handler] = {
             "Text": self._adding(self._parse_text_block),
             "OrderedList": self._adding(self._parse_list),
@@ -351,7 +351,7 @@ class BlockParser:
         parent = local(element)
         out: list[Any] = []
         walk = _Walk(parent, structural, extent, out)
-        inline = self.parser.inline
+        inline = self.reader.inline
         inline_handlers = inline.handlers
         # An `Image` is inline, except as a child of a `Figure`, where it is a block.
         block_image = "Image" if parent == "Figure" else None
@@ -387,11 +387,11 @@ class BlockParser:
         if name in PARA_WRAPPERS:
             self._handle_transparent(child, walk)
         elif walk.structural and name in STRUCTURAL_KINDS:
-            walk.out.append(self.parser.provisions.parse_provision(child, walk.extent))
+            walk.out.append(self.reader.provisions.parse_provision(child, walk.extent))
         elif walk.structural and name in CLASS_CONTAINERS:
-            walk.out.extend(self.parser.provisions.parse_class_container(child, walk.extent))
+            walk.out.extend(self.reader.provisions.parse_class_container(child, walk.extent))
         elif walk.structural and name in GROUPS:
-            walk.out.extend(self.parser.provisions.parse_group(child, walk.extent))
+            walk.out.extend(self.reader.provisions.parse_group(child, walk.extent))
         else:
             self.handlers.get(name, self._handle_fallback)(child, walk)
 
@@ -440,7 +440,7 @@ class BlockParser:
             check_attributes(element, {"id"} | COMMON_ATTRIBUTES, self.drift)
             walk.out[-1] = last.model_copy(
                 update={
-                    "append_text": self.parser.inline.parse_inline(element),
+                    "append_text": self.reader.inline.parse_inline(element),
                     "attrs": {**last.attrs, **part_attrs(element)},
                 }
             )
@@ -475,7 +475,7 @@ class BlockParser:
             element,
             self.drift,
             {"id": "id", "Align": "align", "Hanging": "hanging"},
-            runs=self.parser.inline.parse_inline(element),
+            runs=self.reader.inline.parse_inline(element),
         )
         return [node] if node.runs or node.id else []
 
@@ -590,7 +590,7 @@ class BlockParser:
 
     def _parse_figure_image(self, element: _Element) -> list[Block]:
         """Converts an `Image` that is a child of a `Figure` into an `Image` block."""
-        return [self.parser.inline.parse_image(element)]
+        return [self.reader.inline.parse_image(element)]
 
     def _handle_form(self, element: _Element, walk: _Walk) -> None:
         """Adds a `Form` that holds the blocks of the element, and its provisions when wanted."""
@@ -609,8 +609,8 @@ class BlockParser:
             self.drift,
             {"id": "id"},
             read=("ResourceRef",),
-            resource=self.parser.inline.resource_ref(element),
-            runs=self.parser.inline.parse_inline(element),
+            resource=self.reader.inline.resource_ref(element),
+            runs=self.reader.inline.parse_inline(element),
         )
         return [node]
 
@@ -621,7 +621,7 @@ class BlockParser:
         (`Math` runs, and the amendment elements that may wrap them) are converted as one flow of
         runs, in `Formula.runs`.
         """
-        inline = self.parser.inline
+        inline = self.reader.inline
         equation: list[Inline] = []
         where: list[Block] = []
         parts: dict[str, str] = {}
@@ -688,7 +688,7 @@ class BlockParser:
             element,
             self.drift,
             {"id": "id"},
-            key=[] if key is None else self.parser.inline.parse_inline(key),
+            key=[] if key is None else self.reader.inline.parse_inline(key),
             definition=definition.model_copy(update={"blocks": [*definition.blocks, *extra]}),
         )
         if key is None:
@@ -741,12 +741,12 @@ class BlockParser:
         blocks of its content otherwise. The blocks include child provisions when `structural` is
         true, which only a `Tagged` can hold. Those inherit `extent`.
         """
-        inline_handlers = self.parser.inline.handlers
+        inline_handlers = self.reader.inline.handlers
         if all(local(c) in inline_handlers for c in children(element)):
             return cls(
                 tag=local(element),
                 attrs=attrs(element),
-                runs=self.parser.inline.parse_inline(element),
+                runs=self.reader.inline.parse_inline(element),
             )
         return cls(
             tag=local(element),
@@ -852,7 +852,8 @@ class BlockParser:
 
         The content is converted by `_parse_children` with provisions wanted, so a cell may hold
         child provisions. They inherit no extent. A footnote that the cell defines is a `Tagged`
-        block, and its references are not reported as dangling (see `Parser.parse`).
+        block. The check of `Reader.note_refs` counts the footnotes that the text defines, so its
+        references are not reported as dangling.
         """
         return self._build_part(
             Cell,

@@ -35,11 +35,11 @@ from urllib.parse import urlsplit
 from lxml import etree
 from pydantic import BaseModel, ConfigDict
 
-from model.clml import Parser
 from model.clml.provisions import CLASS_CONTAINERS
 from model.clml.xml import LEGISLATION
 from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
+from model.legislation.clml import Parser
 from model.legislation.pdf.select import choose_pdf
 from scraper.http import FetchError, Fetcher
 from scraper.source import explanatory_notes_marker

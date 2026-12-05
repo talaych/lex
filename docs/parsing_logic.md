@@ -2,7 +2,7 @@
 
 ## Parsing logic
 
-This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/legislation/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come in their own section. The explanatory notes, memoranda and policy notes of an item (`src/model/explanatory_notes`, with the stages of `src/scraper` and `src/index` that fetch, parse and join them) make theirs in the same way again. Their entries, prefix `N`, come last in a section of their own. Both sets are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
+This document is a log of the parsing logic that the converter introduces. CLML defines what a document may contain. The converter in `src/model/clml` (the content) and `src/model/legislation/clml` (the metadata and the entry point) reads CLML and builds the model in `src/model`. Wherever it goes beyond copying a defined attribute, child or enumeration into a field, it makes a choice, infers a convention from data, or applies a heuristic. Each of those is an entry here. What CLML itself defines is described in `clml.md`. The PDF fallback in `src/model/legislation/pdf`, which builds the body of an item that has no CLML text, makes its choices in the same way. Its entries, prefix `F`, come in their own section. The explanatory notes, memoranda and policy notes of an item (`src/model/explanatory_notes`, with the stages of `src/scraper` and `src/index` that fetch, parse and join them) make theirs in the same way again. Their entries, prefix `N`, come last in a section of their own. Both sets are shorter, with no necessity and sufficiency arguments, and are not counted in the figures below or listed in the Summary, Concerns or Assumptions register.
 
 It is written for maintainers who must decide whether a rule is safe to change or remove. Each entry says what the rule is for, what it assumes, why it is or is not needed, whether it gives the right result for every input it may meet, and what remains to be done about it.
 
@@ -53,7 +53,7 @@ Each entry ends with a status that says how much of the advice on the rule is do
 
 Two terms recur. **Drift** is a line reported to the `Drift` collector while conversion carries on. **Silent** means that no drift line is produced.
 
-References to code have the form `module:function`, where the module is a file in `src/model` or `src/model/clml`. The `N` entries name files in `src/model/explanatory_notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_explanatory_notes`, `parse_explanatory_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_explanatory_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for explanatory notes.
+References to code have the form `module:function`, where the module is a file in `src/model`, `src/model/clml` or `src/model/legislation/clml` (`parser` and `metadata` are in the last). The `N` entries name files in `src/model/explanatory_notes` (`xml`, `html`, `pdf`, `select`, `passages`), `src/scraper` (`fetch_explanatory_notes`, `parse_explanatory_notes`, `scraper`, `feeds.publication_log`) and `src/index` (`build_explanatory_notes`, `rooting`). An ID prefix names the area: `M` for metadata and the root, `P` for the provision tree, `T` for the text content, `D` for the model and its identity types, `F` for the PDF fallback and `N` for explanatory notes.
 
 ## Summary
 
@@ -1905,7 +1905,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 #### P-30 A version already being converted is not converted again
 
-- **Where**: `provisions:parse_concurrent`, `parser:Parser.resolving`.
+- **Where**: `provisions:parse_concurrent`, `reader:Reader.resolving`.
 - **Purpose**: A model invariant. Conversion terminates.
 - **The rule**: A reference whose id is in `resolving` is skipped, with no report. The id is added before the version's children are converted and removed afterwards, also when conversion fails.
 - **Basis**: C.
@@ -1916,7 +1916,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Yes.** The set `resolving` grows only along one descent path, and each step adds a distinct id from a finite set. So the depth of nested variant expansion is bounded by the number of versions, and the procedure cannot loop. The cost is that the skipped reference is silent. The same version named by an ancestor and by its descendant in the main tree is not blocked, because the main content is converted before `concurrent`, so `resolving` is empty at that point. Both then get the variant, and the version is converted twice.
 - **Evidence**: A hand-built variant that carries its own version's id is skipped. No variant in the sample carries `AltVersionRefs`, so the guard has not run on real data.
 - **Rating**: Sound (for termination).
-- **Status**: **Open.** The guard is documented in `Parser.resolving` and `parse_concurrent`, but the skip is not reported to drift, although a cycle means malformed data.
+- **Status**: **Open.** The guard is documented in `Reader.resolving` and `parse_concurrent`, but the skip is not reported to drift, although a cycle means malformed data.
 
 #### P-31 A variant inherits the extent of the main provision's parent unless it has its own
 

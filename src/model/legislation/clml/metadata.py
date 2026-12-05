@@ -75,7 +75,7 @@ from model.provision import Status
 from model.registry import Category, UnknownDocumentType, type_for_clml
 
 if TYPE_CHECKING:
-    from model.clml.parser import Parser
+    from model.legislation.clml.parser import Parser
 
 _DCT_REL = "http://purl.org/dc/terms/"
 _E = TypeVar("_E", bound=Enum)

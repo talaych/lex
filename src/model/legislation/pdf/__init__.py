@@ -1,9 +1,9 @@
 """Fallback conversion of a PDF into the body of a legislation document.
 
 This is for items that have no CLML text. A PDF supplies only the text. The metadata always
-comes from the item's CLML metadata (`model.clml.Parser.parse_metadata`), which exists even when
-the item has no CLML text. A fallback takes that metadata and fills in the body. There are two
-ways to read the PDF, and both end in the same rules for structure:
+comes from the item's CLML metadata (`model.legislation.clml.Parser.parse_metadata`), which exists
+even when the item has no CLML text. A fallback takes that metadata and fills in the body. There are
+two ways to read the PDF, and both end in the same rules for structure:
 
     PDF bytes --read_pages--> pages of lines --layout--> chunks --structure--> provisions
     PDF page images --Transcriber--> transcript --transcript--> chunks --structure--> provisions

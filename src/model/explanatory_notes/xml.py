@@ -46,8 +46,7 @@ from lxml import etree
 from lxml.etree import _Element
 from pydantic import BaseModel
 
-from model.clml import Parser
-from model.clml.drift import Drift
+from model.clml import Drift, Reader
 from model.clml.xml import (
     COMMON_ATTRIBUTES,
     DC,
@@ -72,7 +71,6 @@ from model.explanatory_notes.explanatory_note import (
 )
 from model.explanatory_notes.passages import passages
 from model.identity import LegislationId, normalise_uri
-from model.legislation import Source, SourceKind
 from model.provision import Content, Provision, ProvisionKind
 from model.render.text import inline_text
 from utils.hashing import content_hash
@@ -206,13 +204,9 @@ class _Reader:
         self.item = item
         self.known = known
         self.drift = Drift()
-        self.parser = Parser(Source(kind=SourceKind.CLML, url=item.id_uri), self.drift)
-        # The converters of the blocks and inline runs read these from the document that is open.
-        self.parser.work = item
-        self.parser.root_extent = None
-        self.parser.versions = {}
-        self.parser.resolving = set()
-        self.parser.note_refs = []
+        self.reader = Reader(self.drift)
+        # The converters of the blocks and inline runs read the state of the document that is open.
+        self.reader.reset(item)
         self.prefix = item.id_uri + "/"
         # The context of each unit that has an `id`, for the repair of the links in it.
         self.contexts: dict[str, _Context] = {}
@@ -234,8 +228,8 @@ class _Reader:
         explanatory_notes = _find_body(root)
         assert explanatory_notes is not None
         body = self._read_explanatory_notes(explanatory_notes)
-        footnotes = self.parser.annotations.parse_footnotes(root, {})
-        resources = self.parser.annotations.parse_resources(root, {})
+        footnotes = self.reader.annotations.parse_footnotes(root, {})
+        resources = self.reader.annotations.parse_resources(root, {})
         self._check_references(footnotes, resources)
         explanatory_note = ExplanatoryNote(
             id=self._explanatory_note_id(),
@@ -276,7 +270,7 @@ class _Reader:
         """Reports a reference to a footnote or resource that the document does not hold."""
         in_text = {e.get("id") for e in self.root.iter(LEGISLATION + "Footnote")}
         held = {"footnote": footnotes.keys() | in_text, "resource": resources.keys()}
-        for note, ref in self.parser.note_refs:
+        for note, ref in self.reader.note_refs:
             if ref not in held.get(note, ()):
                 self.drift.dangling_reference(note)
 
@@ -339,7 +333,7 @@ class _Reader:
                 out.append(self._node(child, context))
             else:
                 others = [c for c in element if c is not child]
-                out.extend(self.parser.blocks.parse_blocks(element, skip=others))
+                out.extend(self.reader.blocks.parse_blocks(element, skip=others))
         return out
 
     def _node(self, element: _Element, context: _Context) -> Provision:
@@ -388,13 +382,13 @@ class _Reader:
         elif (block := element.find(LEGISLATION + "TitleBlock")) is not None:
             skip.append(block)
             title_el = block.find(LEGISLATION + "Title")
-            lead = self.parser.blocks.parse_blocks(
+            lead = self.reader.blocks.parse_blocks(
                 block, skip=[title_el] if title_el is not None else []
             )
         title: list[Any] = []
         if title_el is not None:
             check_attributes(title_el, {"id"} | COMMON_ATTRIBUTES, self.drift)
-            title = self.parser.inline.parse_inline(title_el)
+            title = self.reader.inline.parse_inline(title_el)
         return number, title, skip, lead
 
     def _numbered(self, element: _Element) -> Provision:
@@ -414,13 +408,13 @@ class _Reader:
             uri=_uri(element),
             number=number,
             attrs=_common(element),
-            content=self.parser.blocks.parse_blocks(element, skip=skip),
+            content=self.reader.blocks.parse_blocks(element, skip=skip),
         )
 
     def _para(self, element: _Element) -> list[Any]:
         """Reads a `Para` into blocks. The `id` of the `Para` goes to its first paragraph."""
         check_attributes(element, _NODE_ATTRIBUTES, self.drift)
-        blocks = self.parser.blocks.parse_blocks(element)
+        blocks = self.reader.blocks.parse_blocks(element)
         if (ident := element.get("id")) and blocks:
             first = blocks[0]
             if isinstance(first, Paragraph) and first.id is None:

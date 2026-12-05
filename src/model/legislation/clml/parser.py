@@ -1,9 +1,10 @@
 """Entry point of the CLML conversion.
 
 `Parser` converts a whole CLML document into a `Legislation`, converts only its metadata, or
-reports whether it has any legislative text. It creates the converter for each layer of the
-document and holds the state that they share while a document is converted. The layers are
-described in the `model.clml` package docstring.
+reports whether it has any legislative text. It is a `model.clml.Reader`, which creates the
+converter for each content layer and holds the state that they share while a document is
+converted, with the converter of the metadata added. The layers are described in the
+`model.clml` and `model.legislation.clml` package docstrings.
 """
 
 from __future__ import annotations
@@ -15,12 +16,8 @@ from typing import Any
 from lxml import etree
 from lxml.etree import _Element
 
-from model.clml.annotations import AnnotationParser
-from model.clml.blocks import BlockParser
-from model.clml.drift import Drift
-from model.clml.inline import InlineParser
-from model.clml.metadata import MetadataParser, class_metadata, english_text, ukm_value
-from model.clml.provisions import CLASS_CONTAINERS, ProvisionParser
+from model.clml import Drift, Reader
+from model.clml.provisions import CLASS_CONTAINERS
 from model.clml.xml import (
     COMMON_ATTRIBUTES,
     DC,
@@ -40,9 +37,9 @@ from model.clml.xml import (
 from model.clml.xml import (
     attrs as attributes,
 )
-from model.extent import Extent
 from model.identity import LegislationId, normalise_uri
 from model.legislation import Legislation, LegislationMetadata, Source, SourceKind
+from model.legislation.clml.metadata import MetadataParser, class_metadata, english_text, ukm_value
 
 _YEAR = re.compile(r"\d{4}")
 # A path segment that can follow the id of an item in the address of a whole version of it: a
@@ -101,11 +98,11 @@ _ROOT_ATTR_SKIPPED = {
 }
 
 
-class Parser:
+class Parser(Reader):
     """Converts CLML documents into the legislation model.
 
-    A parser creates one converter for each layer of a document and shares its state with them.
-    Each layer reaches the others through the parser.
+    A parser is a `Reader` with one more converter, for the metadata. Each layer reaches the
+    others through the parser.
 
     The state of the document being converted is reset whenever a document is opened. One parser
     can therefore convert any number of documents in turn. Its `drift` accumulates across all of
@@ -113,31 +110,10 @@ class Parser:
 
     Attributes:
         source: The source that the converted documents are attributed to.
-        drift: Collects the elements, attributes and values that the conversion does not
-            understand.
         metadata: Converts the metadata block and the root attributes.
-        provisions: Converts the structural tree.
-        blocks: Converts block content.
-        inline: Converts inline content.
-        annotations: Converts the commentaries, footnotes, margin notes, resources and citation
-            lists.
         work: The identity of the document being converted. It is read from the root `IdURI`,
             else from the metadata `dc:identifier`.
-        root_extent: The overall extent of the document, from the root `RestrictExtent`.
-        versions: The `Versions/Version` elements of the document, by id. They are used to
-            resolve `AltVersionRefs` on concurrent provisions.
-        resolving: The ids of the `Version` elements being converted. A version that refers to
-            itself is not expanded again.
-        note_refs: Every reference to a note or resource met so far, as a pair of kind
-            (`commentary`, `footnote`, `margin` or `resource`) and id. They are checked against
-            the blocks that hold them once those have been read.
     """
-
-    work: LegislationId
-    root_extent: Extent | None
-    versions: dict[str, _Element]
-    resolving: set[str]
-    note_refs: list[tuple[str, str]]
 
     def __init__(self, source: Source, drift: Drift | None = None) -> None:
         """Creates a parser and one converter for each layer.
@@ -149,13 +125,9 @@ class Parser:
             drift: The collector for unfamiliar content. A new one is created when omitted. Pass
                 one in to share it between parsers.
         """
+        super().__init__(drift)
         self.source = source
-        self.drift = drift if drift is not None else Drift()
         self.metadata = MetadataParser(self)
-        self.provisions = ProvisionParser(self)
-        self.blocks = BlockParser(self)
-        self.inline = InlineParser(self)
-        self.annotations = AnnotationParser(self)
 
     def parse(self, xml: bytes) -> Legislation:
         """Converts the CLML of one version of an item into a `Legislation`.
@@ -266,14 +238,12 @@ class Parser:
         if not identity:
             identifier = root.find(f"{UKM}Metadata/{DC}identifier")
             identity = "" if identifier is None else identifier.text or ""
-        self.work = LegislationId.parse(identity)
+        work = LegislationId.parse(identity)
+        self.reset(work)
         self._check_whole_item(root)
         self.root_extent = parse_extent(
             root.get("RestrictExtent"), "Legislation", "RestrictExtent", self.drift
         )
-        self.versions = {}
-        self.resolving = set()
-        self.note_refs = []
         return root
 
     def _check_whole_item(self, root: _Element) -> None:

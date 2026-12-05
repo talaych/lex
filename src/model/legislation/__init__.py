@@ -1,4 +1,4 @@
-"""The legislation model, and the conversions of PDF sources into it.
+"""The legislation model, and the conversions of CLML and PDF sources into it.
 
 `legislation.py` defines the model: `LegislationMetadata` and `Legislation`, and the classes that
 make up the metadata. They are re-exported here, so that `from model.legislation import Legislation`
@@ -6,6 +6,8 @@ is how the rest of the code names them. The package root imports nothing but tha
 importing a model type never loads a converter.
 
     legislation.py   the model
+    clml/            CLML into a `Legislation`: `Parser`, which builds on the content layers of
+                     `model.clml`, and the conversion of the metadata
     pdf/             PDF into the body of a `Legislation`, for items with no CLML text
 """
 

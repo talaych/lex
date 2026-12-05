@@ -1,10 +1,10 @@
 """The parse stage: raw files to a model, a fingerprint and a change.
 
 A parse reads an item's CLML from the raw store (the record's `xml_hash`), converts it to a
-`Legislation` with `model.clml.Parser`, fingerprints it (`model.fingerprint`), and compares the
-fingerprint with the one stored from the last parse. It also writes the parsed model, as gzipped
-JSON, to the raw store. The index stage and the API read that, so nothing is parsed again after
-this stage. The stage does not touch the network, so a parser change is applied to every item by
+`Legislation` with `model.legislation.clml.Parser`, fingerprints it (`model.fingerprint`), and
+compares the fingerprint with the one stored from the last parse. It also writes the parsed
+model, as gzipped JSON, to the raw store. The index stage and the API read that, so nothing is
+parsed again after this stage. The stage does not touch the network, so a parser change is applied to every item by
 parsing again. `parse_item` never deletes: the model file of an earlier parse is named in
 `ParseResult.superseded`, for the caller to delete once the state refers to the new one.
 
@@ -25,9 +25,9 @@ import gzip
 
 from pydantic import BaseModel, ConfigDict
 
-from model.clml import Parser
 from model.fingerprint import Fingerprint, diff, fingerprint
 from model.legislation import Legislation, Source, SourceKind
+from model.legislation.clml import Parser
 from model.legislation.pdf.build import legislation_from_text_pdf, legislation_from_transcript
 from model.legislation.pdf.select import choose_pdf
 from scraper.http import SITE

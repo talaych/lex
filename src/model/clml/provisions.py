@@ -34,7 +34,7 @@ from model.identity import normalise_uri, provision_uri
 from model.provision import Provision, ProvisionKind, Status
 
 if TYPE_CHECKING:
-    from model.clml.parser import Parser
+    from model.clml.reader import Reader
 
 # The kind of each structural CLML element, by element name. A top-level element that is not
 # listed here becomes a provision of kind `ProvisionKind.OTHER` and is reported to drift. Anywhere
@@ -189,14 +189,14 @@ class ProvisionParser:
     """Converts structural elements and their descendants into the provision tree.
 
     Attributes:
-        parser: The parser that owns this converter. It supplies the document state (the work
+        reader: The reader that owns this converter. It supplies the document state (the work
             id, the root extent, the `Versions` index) and the other layers.
         drift: The record to which unfamiliar content is reported.
     """
 
-    def __init__(self, parser: Parser) -> None:
-        self.parser = parser
-        self.drift = parser.drift
+    def __init__(self, reader: Reader) -> None:
+        self.reader = reader
+        self.drift = reader.drift
 
     def parse_class_container(
         self, container: _Element, extent: Extent | None = None
@@ -225,7 +225,7 @@ class ProvisionParser:
             {"id"} | COMMON_ATTRIBUTES if top is not None and local(top) == "Legislation" else (),
             self.drift,
         )
-        parent = extent if extent is not None else self.parser.root_extent
+        parent = extent if extent is not None else self.reader.root_extent
         out: list[Provision] = []
         for child in children(container):
             if local(child) in GROUPS:
@@ -271,7 +271,7 @@ class ProvisionParser:
         return Provision(
             tag=name,
             kind=kind,
-            content=[*lead, *self.parser.blocks.parse_content(element, extent, skip)],
+            content=[*lead, *self.reader.blocks.parse_content(element, extent, skip)],
             concurrent=self.parse_concurrent(element, parent_extent),
             **fields,
         )
@@ -282,7 +282,7 @@ class ProvisionParser:
         """Parses the variants of a provision that apply to other extents.
 
         The `AltVersionRefs` attribute of the element lists the ids of `Version` elements, which
-        the parser indexed in `Parser.versions`. For each one:
+        the reader holds in `Reader.versions`. For each one:
 
         1. A version that is not in the index is reported to drift and skipped.
         2. A version in a language other than English is skipped, as is a version that is already
@@ -300,15 +300,15 @@ class ProvisionParser:
         """
         out: list[Provision] = []
         for ref in (element.get("AltVersionRefs") or "").split():
-            version = self.parser.versions.get(ref)
+            version = self.reader.versions.get(ref)
             if version is None:
                 self.drift.bad_value(local(element), "AltVersionRefs", ref)
                 continue
             if version.get("Language", "English") not in _ENGLISH_VERSIONS:
                 continue
-            if ref in self.parser.resolving:
+            if ref in self.reader.resolving:
                 continue
-            self.parser.resolving.add(ref)
+            self.reader.resolving.add(ref)
             try:
                 out.extend(
                     self.parse_provision(child, parent_extent)
@@ -316,7 +316,7 @@ class ProvisionParser:
                     if flag(child.get("Concurrent"), local(child), "Concurrent", self.drift)
                 )
             finally:
-                self.parser.resolving.discard(ref)
+                self.reader.resolving.discard(ref)
         return out
 
     def parse_group(self, element: _Element, parent_extent: Extent | None) -> list[Provision]:
@@ -345,7 +345,7 @@ class ProvisionParser:
         These are the element's attributes, its number and its heading. Footnote and commentary
         references on the number and heading are collected into the reference fields, together
         with the `CommentaryRef` children of the element, which refer to the element as a whole.
-        Footnote references on the element are also recorded in the parser's note references, to
+        Footnote references on the element are also recorded in the reader's note references, to
         be checked once the footnotes are read.
 
         The prelims have no number or heading to read: the fields that hold them, and the
@@ -369,7 +369,7 @@ class ProvisionParser:
                start of the content.
         """
         name = local(element)
-        inline = self.parser.inline
+        inline = self.reader.inline
         specific = _ELEMENT_ATTRIBUTES.get(name, frozenset())
         check_attributes(element, _PROVISION_ATTRIBUTES | specific, self.drift)
         extra = {n: v for n, v in attributes(element).items() if n in ("lang", "space", "base")}
@@ -377,7 +377,7 @@ class ProvisionParser:
         extent = own if own is not None else parent_extent
         inherited = own if own is not None and own.regions else parent_extent
         footnotes: list[str] = (element.get("FootnoteRef") or "").split()
-        self.parser.note_refs.extend(("footnote", ref) for ref in footnotes)
+        self.reader.note_refs.extend(("footnote", ref) for ref in footnotes)
         skip: list[_Element] = []
         prelims = STRUCTURAL_KINDS.get(name) is ProvisionKind.PRELIMS
 
@@ -418,7 +418,7 @@ class ProvisionParser:
             title_align = title_el.get("Align")
             extra |= part_attrs(title_el, COMMON_ATTRIBUTES)
             if heading[1] is not title_el:
-                lead = self.parser.blocks.parse_blocks(heading[1], skip=[title_el])
+                lead = self.reader.blocks.parse_blocks(heading[1], skip=[title_el])
                 title_block_align = heading[1].get("Align")
                 extra |= part_attrs(heading[1], COMMON_ATTRIBUTES)
         else:
@@ -519,7 +519,7 @@ class ProvisionParser:
             return normalise_uri(raw)
         ident = element.get("id")
         if ident and not any(local(a) in _QUOTATIONS for a in element.iterancestors()):
-            return provision_uri(self.parser.work, ident)
+            return provision_uri(self.reader.work, ident)
         return None
 
 

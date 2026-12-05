@@ -15,9 +15,9 @@ import gzip
 
 from pydantic import BaseModel, ConfigDict
 
-from model.clml import Parser
 from model.explanatory_notes.select import choose_explanatory_notes
 from model.legislation import AssociatedDocument, LegislationMetadata, Source, SourceKind
+from model.legislation.clml import Parser
 from scraper.http import SITE
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore

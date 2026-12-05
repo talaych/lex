@@ -42,7 +42,7 @@ from model.content import (
 )
 
 if TYPE_CHECKING:
-    from model.clml.parser import Parser
+    from model.clml.reader import Reader
 
 InlineHandler = Callable[[_Element], list[Inline]]
 
@@ -180,16 +180,16 @@ class InlineParser:
     contains elisions is split into `Text` and `Elision` runs.
 
     Attributes:
-        parser: The parser that owns this converter.
+        reader: The reader that owns this converter.
         drift: The record to which unfamiliar content is reported.
         handlers: The handler for each inline element name, as listed above. Each takes the
             element and returns the runs that replace it. The table is built when the converter
             is created.
     """
 
-    def __init__(self, parser: Parser) -> None:
-        self.parser = parser
-        self.drift = parser.drift
+    def __init__(self, reader: Reader) -> None:
+        self.reader = reader
+        self.drift = reader.drift
         self.handlers: dict[str, InlineHandler] = {
             **dict.fromkeys(_MARKS, self._parse_marked),
             "Citation": self._parse_citation,
@@ -371,7 +371,7 @@ class InlineParser:
     def _parse_amendment(self, element: _Element) -> list[Inline]:
         """Converts an `Addition`, `Substitution` or `Repeal` into an `Amendment` run.
 
-        The reference to the commentary that explains the change is recorded in the parser's
+        The reference to the commentary that explains the change is recorded in the reader's
         note references, to be checked once the commentaries are read. Attributes that have no
         field, such as `Status`, are kept in `attrs`. Those that the schema does not define for
         a change are also reported to drift.
@@ -398,7 +398,7 @@ class InlineParser:
             children=self._parse_runs(element),
         )
         if node.commentary_ref:
-            self.parser.note_refs.append(("commentary", node.commentary_ref))
+            self.reader.note_refs.append(("commentary", node.commentary_ref))
         return [node]
 
     def _parse_note_ref(self, note: NoteKind, element: _Element) -> list[Inline]:
@@ -406,7 +406,7 @@ class InlineParser:
 
         Any text that follows the marker belongs to the surrounding content, not to the marker.
         A marker with no `Ref` is reported to drift and gives no run. Otherwise the reference is
-        recorded in the parser's note references, to be checked once the notes are read.
+        recorded in the reader's note references, to be checked once the notes are read.
 
         Args:
             note: The kind of note that the element refers to.
@@ -417,7 +417,7 @@ class InlineParser:
         if ref is None:
             self.drift.bad_value(local(element), "Ref", "")
             return []
-        self.parser.note_refs.append((note, ref))
+        self.reader.note_refs.append((note, ref))
         other = {k: v for k, v in attrs(element).items() if k != "Ref"}
         return [NoteRef(note=note, ref=ref, attrs=other)]
 
@@ -466,7 +466,7 @@ class InlineParser:
         """
         ref = element.get("ResourceRef") or ""
         if ref:
-            self.parser.note_refs.append(("resource", ref))
+            self.reader.note_refs.append(("resource", ref))
         else:
             self.drift.bad_value(local(element), "ResourceRef", "")
         return ref

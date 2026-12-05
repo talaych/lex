@@ -34,26 +34,26 @@ from model.legislation import Commentary, CommentaryType, Footnote, MarginNote
 _BLOCK_ATTRIBUTES = {"id"} | COMMON_ATTRIBUTES
 
 if TYPE_CHECKING:
-    from model.clml.parser import Parser
+    from model.clml.reader import Reader
 
 
 class AnnotationParser:
     """Converts the annotation and resource blocks found under the root element.
 
     Attributes:
-        parser: The parser that owns this converter. The content of each note is converted by
+        reader: The reader that owns this converter. The content of each note is converted by
             its `blocks` layer.
-        drift: The collector that receives unfamiliar content. It is the parser's.
+        drift: The collector that receives unfamiliar content. It is the reader's.
     """
 
-    def __init__(self, parser: Parser) -> None:
+    def __init__(self, reader: Reader) -> None:
         """Creates the converter.
 
         Args:
-            parser: The parser that owns it.
+            reader: The reader that owns it.
         """
-        self.parser = parser
-        self.drift = parser.drift
+        self.reader = reader
+        self.drift = reader.drift
 
     def parse_commentaries(
         self, root: _Element, block_attrs: dict[str, str]
@@ -104,7 +104,7 @@ class AnnotationParser:
             read=("Type",),
             type=kind,
             raw_type=raw if kind is None else None,
-            content=self.parser.blocks.parse_blocks(element),
+            content=self.reader.blocks.parse_blocks(element),
         )
 
     def parse_footnotes(self, root: _Element, block_attrs: dict[str, str]) -> dict[str, Footnote]:
@@ -145,7 +145,7 @@ class AnnotationParser:
                 self.drift,
                 {"id": "id"},
                 number=numbers.get(ident, labels[ident]),
-                content=self.parser.blocks.parse_content(element, None, skip),
+                content=self.reader.blocks.parse_content(element, None, skip),
             )
         return out
 
@@ -185,7 +185,7 @@ class AnnotationParser:
                 element,
                 self.drift,
                 {"id": "id"},
-                content=self.parser.blocks.parse_blocks(element),
+                content=self.reader.blocks.parse_blocks(element),
             )
         return out
 
@@ -290,7 +290,7 @@ class AnnotationParser:
                     continue
                 citations += [
                     run
-                    for run in self.parser.inline.parse_items([child], "CitationList")
+                    for run in self.reader.inline.parse_items([child], "CitationList")
                     if isinstance(run, Citation)
                 ]
             out[ident] = citations
