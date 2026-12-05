@@ -123,7 +123,7 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
 # ---- furniture and footnotes ----------------------------------------------------------------
 
 
-def _letters(text: str) -> str:
+def letters(text: str) -> str:
     """Returns the lower-case letters of the text, which is how furniture is compared."""
     return re.sub(r"[^a-z]", "", text.lower())
 
@@ -141,11 +141,11 @@ def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
     """Returns each page's lines without page numbers and repeated headers and footers."""
     zoned: dict[int, list[tuple[str, str]]] = {
         p.number: [
-            (zone, _letters(s.text))
+            (zone, letters(s.text))
             for line in p.lines
             if (zone := _zone(p, line))
             for s in line.segments
-            if len(_letters(s.text)) >= FURNITURE_MIN_LETTERS
+            if len(letters(s.text)) >= FURNITURE_MIN_LETTERS
         ]
         for p in pages
     }
@@ -165,7 +165,7 @@ def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
                 segments = [
                     s
                     for s in segments
-                    if not PAGE_NUMBER.match(s.text) and not _repeats(zone, s, near)
+                    if not PAGE_NUMBER.match(s.text) and not repeats(zone, s.text, near)
                 ]
             if segments:
                 kept.append(line.model_copy(update={"segments": segments}))
@@ -173,9 +173,19 @@ def _strip_furniture(pages: list[Page]) -> dict[int, list[Line]]:
     return out
 
 
-def _repeats(zone: str, segment: Segment, near: list[tuple[str, str]]) -> bool:
-    """Reports whether a similar segment is in the same zone of a nearby page."""
-    key = _letters(segment.text)
+def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
+    """Reports whether similar text is in the same zone of a nearby page.
+
+    Args:
+        zone: `top` or `bottom`.
+        text: The text of a segment or block at the edge of a page.
+        near: The `(zone, letters)` of the edge text of the pages within `FURNITURE_REACH`.
+
+    Returns:
+        True if the text has at least `FURNITURE_MIN_LETTERS` letters and its letters match those
+        of an entry for the same zone with a ratio of `FURNITURE_SIMILARITY` or more.
+    """
+    key = letters(text)
     if len(key) < FURNITURE_MIN_LETTERS:
         return False
     matcher = difflib.SequenceMatcher(None, autojunk=False)

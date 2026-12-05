@@ -9,8 +9,10 @@ dependencies = [
     "httpx>=0.28",
     "lxml>=5.4.0",
     "pdfminer-six>=20260107",
+    "pillow>=11",
     "psycopg[binary,pool]>=3.2",
     "pydantic>=2.11.3",
+    "pypdfium2>=4.30",
 ]
 
 [build-system]
@@ -44,3 +46,8 @@ ignore = ["D107"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[[tool.mypy.overrides]]
+# pypdfium2 ships no type information.
+module = ["pypdfium2"]
+ignore_missing_imports = true

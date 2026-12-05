@@ -51,12 +51,16 @@ def legislation_from_transcript(
         The legislation, with the metadata given and the body inferred from the transcript.
     """
     source = source.model_copy(update={"kind": SourceKind.PDF_VISION})
-    return _assemble(chunks_from_transcript(pages), metadata, source)
+    return _assemble(chunks_from_transcript(pages), metadata, source, unnumbered=True)
 
 
-def _assemble(chunks: list[Chunk], metadata: LegislationMetadata, source: Source) -> Legislation:
+def _assemble(
+    chunks: list[Chunk], metadata: LegislationMetadata, source: Source, *, unnumbered: bool = False
+) -> Legislation:
     """Attaches the provisions inferred from the chunks to the metadata."""
-    structure = build_provisions(chunks, metadata.classification.category)
+    structure = build_provisions(
+        chunks, metadata.classification.category, metadata.number, unnumbered=unnumbered
+    )
     return Legislation(
         **{
             **dict(metadata),

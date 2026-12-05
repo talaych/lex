@@ -46,7 +46,7 @@ from model.registry import Category
 MAX_SKIP = 4
 # A heading is shorter than this and does not end in punctuation.
 HEADING_MAX_CHARS = 90
-_HEADING_END = re.compile(r"[.;,:—-]$")
+_HEADING_END = re.compile(r"(?<!\betc)\.$|[;,:—-]$")  # a title may end in "etc."
 _SPACED_CAPITALS = re.compile(r"^(?:\S ){4,}\S[.:]?$")
 _CONTAINERS = (
     (
@@ -62,7 +62,11 @@ _CONTAINERS = (
     (
         "Schedule",
         ProvisionKind.SCHEDULE,
-        re.compile(r"^((?:THE )?(?:[A-Z]+ )?SCHEDULES?(?: \d+[A-Z]?)?)[.:]?\s*(.{0,60})$"),
+        # An EU act has annexes where an Act has schedules.
+        re.compile(
+            r"^((?:THE )?(?:[A-Z]+ )?(?:SCHEDULES?|ANNEXE?S?|APPENDIX)(?: (?:\d+[A-Z]?|[IVX]+))?)"
+            r"[.:]?\s*(.{0,60})$"
+        ),
     ),
 )
 _ARRANGEMENT = re.compile(r"^ARRANGEMENT OF\b.{0,40}$")
@@ -110,12 +114,23 @@ class _Node:
         )
 
 
-def build_provisions(chunks: list[Chunk], category: Category | None = None) -> Structure:
+def build_provisions(
+    chunks: list[Chunk],
+    category: Category | None = None,
+    number: str | None = None,
+    *,
+    unnumbered: bool = False,
+) -> Structure:
     """Infers the provisions of a document from its chunks.
 
     Args:
         chunks: The chunks in reading order.
         category: The category of the item, which decides the tag of the prelims.
+        number: The chapter or registered number of the item. A `CHAPTER` heading with this
+            number before the text begins is the citation of the Act, and not a chapter.
+        unnumbered: Whether a margin note followed by text with no number opens a section with no
+            number. It is for a transcript, in which a model decides what a margin note is: the
+            notes that a layout finds can be citations as well as titles.
 
     Returns:
         The top-level provisions in document order (prelims, body, schedules) and the footnotes,
@@ -125,10 +140,30 @@ def build_provisions(chunks: list[Chunk], category: Category | None = None) -> S
         f"footnote-{c.page}-{i}": _footnote(f"footnote-{c.page}-{i}", c)
         for i, c in enumerate(c for c in chunks if c.kind == "footnote")
     }
-    reader = _Reader(category)
+    reader = _Reader(
+        category, number, article_style=_is_article_style(chunks), unnumbered=unnumbered
+    )
     for chunk in _without_arrangement([c for c in chunks if c.kind != "footnote"]):
         reader.read(chunk)
     return Structure(provisions=reader.finish(), footnotes=footnotes)
+
+
+# At least this many `Article N` headings on their own make a document article-style.
+ARTICLE_STYLE_MIN = 3
+
+
+def _is_article_style(chunks: list[Chunk]) -> bool:
+    """Reports whether a document's articles are headings on their own, as in an EU act.
+
+    It is decided from the whole document, so that one sentence that starts `Article 17 applies`
+    in a different kind of document cannot change how that document is numbered.
+    """
+    headings = 0
+    for chunk in chunks:
+        label = read_label(chunk.text) if chunk.kind == "text" else None
+        if label is not None and label.number.startswith("Article") and not label.rest:
+            headings += 1
+    return headings >= ARTICLE_STYLE_MIN
 
 
 def _footnote(id_: str, chunk: Chunk) -> Footnote:
@@ -155,7 +190,7 @@ def _is_heading(chunk: Chunk) -> bool:
     )
 
 
-def _container(text: str) -> tuple[str, ProvisionKind, re.Match[str]] | None:
+def container(text: str) -> tuple[str, ProvisionKind, re.Match[str]] | None:
     """Reads a part, chapter or schedule heading, if the whole text is one."""
     if len(text) >= HEADING_MAX_CHARS:
         return None
@@ -199,14 +234,25 @@ def _without_arrangement(chunks: list[Chunk]) -> list[Chunk]:
 
 def _is_schedule(text: str) -> bool:
     """Reports whether the text is a schedule heading."""
-    found = _container(text)
+    found = container(text)
     return found is not None and found[0] == "Schedule"
 
 
 class _Reader:
     """Reads chunks one at a time and builds the provision tree."""
 
-    def __init__(self, category: Category | None) -> None:
+    def __init__(
+        self,
+        category: Category | None,
+        number: str | None,
+        *,
+        article_style: bool = False,
+        unnumbered: bool = False,
+    ) -> None:
+        self.unnumbered = unnumbered  # a margin note and text with no number is a section
+        self.article_style = article_style  # `Article N` is a provision, `N.` a paragraph in it
+        self.in_articles = False  # an article has opened, outside a schedule
+        self.number = number  # the chapter or registered number of the item
         self.prelims = _Node(_prelims_tag(category), ProvisionKind.PRELIMS)
         self.top: list[_Node] = [self.prelims]
         self.body: _Node | None = None
@@ -237,19 +283,24 @@ class _Reader:
         if (
             self.awaiting is not None
             and _is_heading(chunk)
-            and _container(chunk.text) is None
+            and container(chunk.text) is None
             and read_label(chunk.text) is None
+            # A margin note titles a section, and cannot title the chapter above it.
+            and not (chunk.kind == "heading" and self.awaiting.kind is not ProvisionKind.PROVISION)
         ):
             self.awaiting.title = chunk.text
             self.awaiting = None
             return
         self.awaiting = None
         if chunk.kind == "text":
-            found = _container(chunk.text)
+            found = container(chunk.text)
             if found and read_label(chunk.text) is None:
-                self._open_container(chunk, *found)
+                if self._is_citation(*found):
+                    self._place(chunk, [_paragraph(chunk.text)])
+                elif not self._is_open(*found):  # a repeat is a running header
+                    self._open_container(chunk, *found)
                 return
-        label = read_label(chunk.text) if chunk.kind == "text" else None
+        label = self._label(chunk.text) if chunk.kind == "text" else None
         accepted = self._accept(label) if label else None
         if accepted is not None:
             self._open(chunk, accepted)
@@ -259,10 +310,21 @@ class _Reader:
             self._flush()
             self._append_text(self.tail, chunk.text, join=True)
             return
-        self._flush()
         if _is_heading(chunk):
+            if (
+                self.pending is not None
+                and self.pending.kind == "heading"
+                and chunk.kind != "heading"
+            ):
+                # The margin note is the title; a bare heading after it is a cross-heading.
+                self._place(chunk, [_paragraph(chunk.text)])
+                return
+            self._flush()
             self.pending = chunk
+        elif self.unnumbered and self.pending is not None and self.pending.kind == "heading":
+            self._open_unnumbered(chunk)
         else:
+            self._flush()
             self._place(chunk, [_paragraph(chunk.text)])
 
     # -- numbering ---------------------------------------------------------------------------
@@ -318,7 +380,7 @@ class _Reader:
     def _open(self, chunk: Chunk, accepted: tuple[int, str]) -> None:
         """Opens a numbered provision for an accepted label."""
         level, number = accepted
-        label = read_label(chunk.text)
+        label = self._label(chunk.text)
         assert label is not None
         self._mark(level, number)
         node = _Node(f"P{level}", ProvisionKind.PROVISION, level, number, page=chunk.page)
@@ -345,6 +407,76 @@ class _Reader:
             self._append_text(self.tail, rest)
         elif number.startswith("Article"):
             self.awaiting = node
+        if number.startswith("Article") and self.schedule is None:
+            self.in_articles = True
+
+    def _open_unnumbered(self, chunk: Chunk) -> None:
+        """Opens a section that has a margin note and no number.
+
+        A margin note is the title of the section beside it. Text that follows one, with no
+        number, is the start of a section whose number is missing: because the Act does not
+        number its clauses, as before about 1800, or because a recognition error lost it.
+        """
+        assert self.pending is not None
+        node = _Node("P1", ProvisionKind.PROVISION, 1, None, page=chunk.page)
+        node.title = self.pending.text
+        self.pending = None
+        for lower in range(2, 6):
+            self.last[lower] = 0
+        parent = self._home()
+        parent.content.append(node)
+        self.stack = [node]
+        self.tail = node
+        self._append_text(node, chunk.text)
+
+    def _label(self, text: str) -> Label | None:
+        """Reads a numbering label, as a paragraph if the document numbers its articles.
+
+        In an EU act the articles are `Article 1`, `Article 2`, and their paragraphs `1.`, `2.`,
+        which would otherwise be read as sections that skip ahead of the next article. Once an
+        article has opened, outside a schedule, they are paragraphs, at level 2. A document in
+        which the articles come after sections, such as the Convention in a schedule to the Human
+        Rights Act 1998, keeps its sections.
+        """
+        label = read_label(text)
+        if (
+            label is not None
+            and self.article_style
+            and self.in_articles
+            and label.level == 1
+            and not label.number.startswith("Article")
+        ):
+            return label._replace(level=2)
+        return label
+
+    def _is_citation(self, tag: str, kind: ProvisionKind, match: re.Match[str]) -> bool:
+        """Reports whether a chapter heading is the Act's own chapter number on its title page.
+
+        `CHAPTER 56` on the title page of the Education Act 1996 is the citation of the Act, not
+        a chapter of it. It is told by being the number of the item, before anything is open.
+        """
+        return (
+            kind is ProvisionKind.CHAPTER
+            and self.number is not None
+            and match.group(1) == self.number
+            and self.body is None
+            and self.container is None
+        )
+
+    def _is_open(self, tag: str, kind: ProvisionKind, match: re.Match[str]) -> bool:
+        """Reports whether the part, chapter or schedule is the one that is already open.
+
+        A part or chapter printed at the top of every page repeats the heading that is open, and
+        is not a new element. A new schedule resets the part, so the same part number in the next
+        schedule is new.
+        """
+        if kind is ProvisionKind.SCHEDULE:
+            current = self.schedule
+        elif kind is ProvisionKind.PART:
+            current = self.part
+        else:
+            current = self.container if self.container and self.container.tag == tag else None
+        return current is not None and current.number == match.group(1)
 
     def _open_container(
         self, chunk: Chunk, tag: str, kind: ProvisionKind, match: re.Match[str]
@@ -356,6 +488,7 @@ class _Reader:
         if kind is ProvisionKind.SCHEDULE:
             self.top.append(node)
             self.schedule, self.part = node, None
+            self.in_articles = False
             self.last = dict.fromkeys(range(1, 6), 0)
         elif kind is ProvisionKind.PART:
             (self.schedule or self._body()).content.append(node)
