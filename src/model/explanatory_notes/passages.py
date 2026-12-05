@@ -1,26 +1,30 @@
 """The passages of an explanatory note: the units that are searched and embedded as one record.
 
 A passage is the text under one heading that a reader would look up on its own, with the numbered
-paragraphs that it holds:
+paragraphs that it holds. What it is depends on the form of the note:
 
-* In an XML note it is a unit of commentary: the notes on one section, or on a schedule or
-  paragraph of one.
-* In an HTML note it is a group under one heading of the commentary, and each other division
-  (overview, policy background, commencement) is a passage, or several where it has headings.
-* In a PDF note it is a section under one heading.
+* XML: a unit of commentary, such as the notes on one section, or on a schedule or a paragraph
+  of one.
+* HTML: a group under one heading of the commentary. Each other division (overview, policy
+  background, commencement) is a passage, or several where it has headings.
+* PDF: a section under one heading.
 
 All three are nodes of kind `PROVISION` in `ExplanatoryNote.body`. A container (a division, part,
-chapter or schedule) that holds text of its own and no such unit is a passage too. Where a
-container holds text of its own and units as well, the text that comes before or between the units
-is a passage of its own. Numbered paragraphs are not passages: they stay in the one that holds
-them.
+chapter or schedule) that holds text of its own and no such unit is a passage too. If it holds
+text and units, the text before or between the units is a passage of its own. Numbered paragraphs
+are not passages. They stay in the passage that holds them.
 
-The key of a passage is the key that `ExplanatoryNote.refs` uses. It is the `uri` of the node when
-the node has one, which a source gives to what it numbers, so the key of a numbered unit does not
-change when the note is republished with other units around it. A node with no `uri` is keyed by
-position, `<key of the node above>#<n>`, with n counted from 1 among the siblings of the node, and
-a key that would repeat is given `~2`, `~3` and so on. A key by position changes when units before
-it are added or removed.
+Passage keys. The key of a passage is the key that `ExplanatoryNote.refs` uses. It is the `uri` of
+the node if the node has one. A source gives a `uri` to what it numbers, such as a division or a
+numbered paragraph (`http://www.legislation.gov.uk/id/asp/2010/1/notes/division/3`), so the key of
+a numbered unit stays the same when the note is republished with other units around it.
+
+A node with no `uri` has a key made from its position, `<key of the node above>#<n>`. The node
+above is its parent, or the note for a top-level node, and n counts from 1 among the siblings of
+the node. With the note `http://www.legislation.gov.uk/id/asp/2010/1/notes`, the second node
+below its first top-level node, if neither has a `uri`, has the key `<note id>#1#2`. A key that
+would repeat gets `~2`, `~3` and so on. A key made from position changes when units before it are
+added or removed.
 """
 
 from __future__ import annotations
@@ -39,10 +43,10 @@ class Passage(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    key: str  # stable where the source numbers the node; see the module docstring
+    key: str  # see the module docstring for how a key is made
     # The headings from the top of the note down to the passage, outermost first, each as
-    # `number: title`. The last is the passage's own heading when it has one. It is the breadcrumb
-    # that goes in front of the text for search.
+    # `number: title` (`Section 5: Title`). The last is the passage's own heading, if it has one.
+    # The path is put in front of the text of the passage for search.
     path: list[str]
     # The node that the passage is read from. For a passage that is the text a container holds
     # before and between its units, it is a copy of the container with only that text.

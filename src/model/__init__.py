@@ -19,21 +19,21 @@ The model describes one version of one item of legislation. These modules define
 The explanatory notes that accompany an item are modelled apart from it:
 
     explanatory_notes/  `ExplanatoryNote`: an explanatory note, memorandum or policy note of an
-                     item, as a tree of provisions with its links to the item's provisions; its
-                     `Passage`s, the units that are searched; and the choice of an item's
-                     explanatory notes to fetch
+                        item, as a tree of provisions with its links to the item's provisions;
+                        its `Passage`s, the units that are searched; and the choice of an item's
+                        explanatory notes to fetch
 
 These packages convert a source into the model:
 
-    legislation/clml/ CLML (XML) into a `Legislation`, which is the primary route
-    legislation/pdf/  PDF into the body of a `Legislation`, for items with no CLML text
+    legislation/clml/  CLML (XML) into a `Legislation`, which is the primary route
+    legislation/pdf/   PDF into the body of a `Legislation`, for items with no CLML text
 
 Two packages read their sources without knowing what the document is. Both legislation and
 explanatory notes use them:
 
-    clml/            the content of a CLML document: provisions, blocks, inline runs, annotations
-                     and the drift report
-    pdf/             pages of lines of segments, page furniture, joined lines and table rows
+    clml/  the content of a CLML document: provisions, blocks, inline runs, annotations and the
+           drift report
+    pdf/   pages of lines of segments, page furniture, joined lines and table rows
 
 The model is rendered for reading by:
 

@@ -1525,7 +1525,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 
 #### P-04 The number is the first `Pnumber` or `Number` child
 
-- **Where**: `provisions:NUMBER_ELEMENTS`, `provisions:_first`, `provisions:_read_fields`.
+- **Where**: `provisions:_NUMBER_ELEMENTS`, `provisions:_first`, `provisions:_read_fields`.
 - **Purpose**: Fidelity and a model invariant. The heading number of a provision is held once, in `number`, and is not repeated in the content.
 - **The rule**: For every structural element except the prelims, the first direct child named `Pnumber` or `Number` is read as the number and left out of the content. A second such child stays in the content, as a `Tagged` block. Attributes of the number element other than `PuncBefore` and `PuncAfter` (and `Align` on a `Number`, P-34) are reported to drift.
 - **Basis**: C over Defined structure. The schema puts one `Pnumber` after optional `CommentaryRef`s in `P1` to `P7` and in `P2group`, and one `Number` in `Part`, `Chapter`, `Schedule`, `Pblock`, `Division`, the `EU*` levels and so on.
@@ -3152,7 +3152,7 @@ The conversion of a PDF into the body of an item (`src/model/legislation/pdf`), 
 
 #### F-02 A scanned page
 
-- **Where**: `extract:_read_page`, `extract:SCAN_COVERAGE`.
+- **Where**: `extract:_read_page`, `extract:_SCAN_COVERAGE`.
 - **Purpose**: Tell a page whose text is a recognition layer over a picture, and so liable to errors, from a typeset one. It sets `Source.ocr_layer` and, under `ALL_SCANNED`, the route.
 - **The rule**: A page is scanned if the areas of its images add up to at least 70% of the page.
 - **Basis**: D. The images stand in for what is wanted, which is whether the text is recognised.

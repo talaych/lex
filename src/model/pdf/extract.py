@@ -28,26 +28,26 @@ from pdfminer.layout import LTChar, LTImage, LTPage
 from pydantic import BaseModel, ConfigDict
 
 # Characters whose vertical centres are within this fraction of the font size share a row.
-ROW_TOLERANCE = 0.4
+_ROW_TOLERANCE = 0.4
 # A gap wider than this many em (font sizes) between characters is a space.
 WORD_GAP_EM = 0.15
 # A gap wider than this many em starts a new segment. Word gaps of typeset and recognised text
 # are almost all below 0.75 em; the gaps between columns and margin notes are above 1.5 em.
-SEGMENT_GAP_EM = 1.25
+_SEGMENT_GAP_EM = 1.25
 # A step back by more than this many em, in drawing order, starts a new segment.
-BACKWARD_EM = -1.0
-# A page has a justified right edge when this share of its rows of at least `EDGE_MIN_CHARS`
-# characters end within `EDGE_BIN` points of the same x position. Text beyond the edge is cut off
-# as a segment of its own, if the gap before it is more than `EDGE_MIN_GAP_EM`.
-EDGE_MIN_CHARS = 30
-EDGE_BIN = 1.5
-EDGE_SHARE = 0.2
-EDGE_MIN_ROWS = 4
-EDGE_MARGIN = 2.0
-EDGE_MIN_GAP_EM = 0.3
+_BACKWARD_EM = -1.0
+# A page has a justified right edge when this share of its rows of at least `_EDGE_MIN_CHARS`
+# characters end within `_EDGE_BIN` points of the same x position. Text beyond the edge is cut off
+# as a segment of its own, if the gap before it is more than `_EDGE_MIN_GAP_EM`.
+_EDGE_MIN_CHARS = 30
+_EDGE_BIN = 1.5
+_EDGE_SHARE = 0.2
+_EDGE_MIN_ROWS = 4
+_EDGE_MARGIN = 2.0
+_EDGE_MIN_GAP_EM = 0.3
 # A page is a scan if its images together cover at least this share of it. A scan is often stored
 # as several strips, so the areas are added up.
-SCAN_COVERAGE = 0.7
+_SCAN_COVERAGE = 0.7
 
 
 # The pages read to decide whether a PDF has a text layer, from the start of the PDF.
@@ -154,7 +154,7 @@ def _read_page(page: LTPage, number: int) -> Page:
         number=number,
         width=page.width,
         height=page.height,
-        scanned=covered >= SCAN_COVERAGE * area,
+        scanned=covered >= _SCAN_COVERAGE * area,
         lines=lines,
     )
 
@@ -174,7 +174,7 @@ def _rows(chars: list[LTChar]) -> list[tuple[float, list[LTChar]]]:
         mid = (c.y0 + c.y1) / 2
         # The most recent rows are tried first: text is drawn a row at a time.
         for row_mid, row in reversed(rows):
-            if abs(row_mid - mid) <= ROW_TOLERANCE * c.size:
+            if abs(row_mid - mid) <= _ROW_TOLERANCE * c.size:
                 row.append(c)
                 break
         else:
@@ -185,14 +185,14 @@ def _rows(chars: list[LTChar]) -> list[tuple[float, list[LTChar]]]:
 def _right_edge(rows: list[tuple[float, list[LTChar]]]) -> float | None:
     """Returns the x position of a justified page's right edge, or None if it has none."""
     ends = Counter(
-        round(max(c.x1 for c in row) / EDGE_BIN) for _, row in rows if len(row) >= EDGE_MIN_CHARS
+        round(max(c.x1 for c in row) / _EDGE_BIN) for _, row in rows if len(row) >= _EDGE_MIN_CHARS
     )
     if not ends:
         return None
     bin_, count = ends.most_common(1)[0]
-    if count < max(EDGE_MIN_ROWS, EDGE_SHARE * sum(ends.values())):
+    if count < max(_EDGE_MIN_ROWS, _EDGE_SHARE * sum(ends.values())):
         return None
-    return bin_ * EDGE_BIN + EDGE_MARGIN
+    return bin_ * _EDGE_BIN + _EDGE_MARGIN
 
 
 def _segments(row: list[LTChar], cut: float | None) -> list[Segment]:
@@ -200,8 +200,8 @@ def _segments(row: list[LTChar], cut: float | None) -> list[Segment]:
     runs: list[list[LTChar]] = [[row[0]]]
     for a, b in itertools.pairwise(row):
         gap = (b.x0 - a.x1) / max(a.size, 1.0)
-        beyond_edge = cut is not None and a.x0 < cut <= b.x0 and gap > EDGE_MIN_GAP_EM
-        if gap >= SEGMENT_GAP_EM or gap < BACKWARD_EM or beyond_edge:
+        beyond_edge = cut is not None and a.x0 < cut <= b.x0 and gap > _EDGE_MIN_GAP_EM
+        if gap >= _SEGMENT_GAP_EM or gap < _BACKWARD_EM or beyond_edge:
             runs.append([b])
         else:
             runs[-1].append(b)

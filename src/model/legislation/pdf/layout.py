@@ -30,34 +30,34 @@ from model.pdf.furniture import strip_furniture
 from model.pdf.lines import join_lines, table_rows
 
 # The bottom zone of a page, as a share of its height, where furniture is looked for.
-BOTTOM_ZONE = 0.90
+_BOTTOM_ZONE = 0.90
 # A line is footnote text if its font size is below this share of the body size, it is in the
 # lower part of the page, and a footnote began above it. Footnotes begin `(a)`.
-FOOTNOTE_SIZE = 0.85
-FOOTNOTE_ZONE = 0.6
-FOOTNOTE_START = re.compile(r"^\(\w{1,2}\)")
+_FOOTNOTE_SIZE = 0.85
+_FOOTNOTE_ZONE = 0.6
+_FOOTNOTE_START = re.compile(r"^\(\w{1,2}\)")
 # The body column is read from lines of one segment of at least this many characters. A segment
-# outside it by `MARGIN_SLACK` points, shorter than `NOTE_MAX_CHARS`, is a margin note.
-BODY_MIN_CHARS = 40
-BODY_MIN_LINES = 3
-RIGHT_PERCENTILE = 0.85
-MARGIN_SLACK = 3.0
-NOTE_MAX_CHARS = 40
+# outside it by `_MARGIN_SLACK` points, shorter than `_NOTE_MAX_CHARS`, is a margin note.
+_BODY_MIN_CHARS = 40
+_BODY_MIN_LINES = 3
+_RIGHT_PERCENTILE = 0.85
+_MARGIN_SLACK = 3.0
+_NOTE_MAX_CHARS = 40
 # Lines of a margin note are one note if they are within this many line pitches of each other and
-# start within `NOTE_ALIGN_X` points of each other.
-NOTE_PITCH = 2.0
-NOTE_ALIGN_X = 25.0
+# start within `_NOTE_ALIGN_X` points of each other.
+_NOTE_PITCH = 2.0
+_NOTE_ALIGN_X = 25.0
 # A margin note stands beside the first paragraph that starts within this many points above or
 # below its first line.
-NOTE_ALIGN_Y = 8.0
+_NOTE_ALIGN_Y = 8.0
 # A new paragraph starts after a line that ends this many em short of the right edge, if the next
-# line is indented by `INDENT_EM` or set off by `PARAGRAPH_GAP` line pitches.
-SHORT_EM = 1.5
-INDENT_EM = 0.5
-PARAGRAPH_GAP = 1.3
+# line is indented by `_INDENT_EM` or set off by `_PARAGRAPH_GAP` line pitches.
+_SHORT_EM = 1.5
+_INDENT_EM = 0.5
+_PARAGRAPH_GAP = 1.3
 # A line after a table row is a wrapped cell if it starts more than this many points to the right
 # of the table's first column.
-TABLE_INDENT_SLACK = 3.0
+_TABLE_INDENT_SLACK = 3.0
 
 
 def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
@@ -69,7 +69,7 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
     Returns:
         The chunks. Footnotes are in the list too, after the other chunks of their page.
     """
-    lines = strip_furniture(pages, bottom_zone=BOTTOM_ZONE, lone_page_numbers=False)
+    lines = strip_furniture(pages, bottom_zone=_BOTTOM_ZONE, lone_page_numbers=False)
     footnotes = _take_footnotes(pages, lines)
     pitch = _line_pitch(lines)
     keyed: list[tuple[tuple[int, float], Chunk]] = []
@@ -85,8 +85,8 @@ def chunks_from_pages(pages: list[Page]) -> list[Chunk]:
             found = found[1:]
         paragraphs.extend(found)
         for note in _note_blocks(notes, pitch):
-            # Sorted before the paragraphs that start within `NOTE_ALIGN_Y` of the note's top.
-            keyed.append(((page.number, note.y - NOTE_ALIGN_Y - 0.001), note))
+            # Sorted before the paragraphs that start within `_NOTE_ALIGN_Y` of the note's top.
+            keyed.append(((page.number, note.y - _NOTE_ALIGN_Y - 0.001), note))
     keyed.extend(((c.page, c.y), c) for c in paragraphs)
     keyed.extend(((c.page, float("inf")), c) for c in footnotes)
     keyed.sort(key=lambda item: item[0])
@@ -116,8 +116,8 @@ def _take_footnotes(pages: list[Page], lines: dict[int, list[Line]]) -> list[Chu
         kept: list[Line] = []
         current: list[str] | None = None
         for line in lines[page.number]:
-            small = line.size < FOOTNOTE_SIZE * body_size and line.y > FOOTNOTE_ZONE * page.height
-            if small and FOOTNOTE_START.match(line.text):
+            small = line.size < _FOOTNOTE_SIZE * body_size and line.y > _FOOTNOTE_ZONE * page.height
+            if small and _FOOTNOTE_START.match(line.text):
                 if current:
                     out.append(_footnote(current, page.number))
                 current = [line.text]
@@ -162,10 +162,10 @@ def _split_margins(lines: list[Line]) -> tuple[list[Line], list[Line]]:
         inside = [
             s
             for s in line.segments
-            if not (s.x1 <= left - MARGIN_SLACK or s.x0 >= right + MARGIN_SLACK)
+            if not (s.x1 <= left - _MARGIN_SLACK or s.x0 >= right + _MARGIN_SLACK)
         ]
         outside = [s for s in line.segments if s not in inside]
-        if outside and all(len(s.text) < NOTE_MAX_CHARS for s in outside):
+        if outside and all(len(s.text) < _NOTE_MAX_CHARS for s in outside):
             notes.append(line.model_copy(update={"segments": outside}))
             if inside:
                 body.append(line.model_copy(update={"segments": inside}))
@@ -180,12 +180,12 @@ def _column(lines: list[Line]) -> tuple[float, float] | None:
     The left edge is the commonest left edge of the lines of one long segment, the right edge a
     high percentile of their right edges.
     """
-    wide = [ln for ln in lines if len(ln.segments) == 1 and len(ln.text) >= BODY_MIN_CHARS]
-    if len(wide) < BODY_MIN_LINES:
+    wide = [ln for ln in lines if len(ln.segments) == 1 and len(ln.text) >= _BODY_MIN_CHARS]
+    if len(wide) < _BODY_MIN_LINES:
         return None
     left = statistics.mode(round(ln.x0) for ln in wide)
     rights = sorted(ln.x1 for ln in wide)
-    return float(left), rights[int(RIGHT_PERCENTILE * (len(rights) - 1))]
+    return float(left), rights[int(_RIGHT_PERCENTILE * (len(rights) - 1))]
 
 
 def _extent(lines: list[Line]) -> tuple[float, float]:
@@ -200,8 +200,8 @@ def _note_blocks(notes: list[Line], pitch: float) -> list[Chunk]:
         last = blocks[-1] if blocks else None
         if (
             last
-            and line.y - last[-1].y < NOTE_PITCH * pitch
-            and abs(line.x0 - last[0].x0) < NOTE_ALIGN_X
+            and line.y - last[-1].y < _NOTE_PITCH * pitch
+            and abs(line.x0 - last[0].x0) < _NOTE_ALIGN_X
         ):
             last.append(line)
         else:
@@ -266,7 +266,7 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
             previous = line
             continue
         if columns is not None:
-            if line.x0 > columns[0] + TABLE_INDENT_SLACK:  # a wrapped cell
+            if line.x0 > columns[0] + _TABLE_INDENT_SLACK:  # a wrapped cell
                 out[-1].text += " " + line.text
                 previous = line
                 continue
@@ -274,12 +274,12 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
         starts = previous is None or out[-1].kind == "table" or read_label(line.text) is not None
         if not starts:
             assert previous is not None
-            short = previous.x1 < right - SHORT_EM * line.size
-            indented = line.x0 >= left + INDENT_EM * line.size
-            spaced = line.y - previous.y >= PARAGRAPH_GAP * pitch
+            short = previous.x1 < right - _SHORT_EM * line.size
+            indented = line.x0 >= left + _INDENT_EM * line.size
+            spaced = line.y - previous.y >= _PARAGRAPH_GAP * pitch
             starts = short and (indented or spaced)
         if starts:
-            out.append(_Open("text", line.text, line.y, line.x0 >= left + INDENT_EM * line.size))
+            out.append(_Open("text", line.text, line.y, line.x0 >= left + _INDENT_EM * line.size))
         else:
             out[-1].text = join_lines(out[-1].text, line.text)
         previous = line

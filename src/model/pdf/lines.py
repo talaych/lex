@@ -12,11 +12,11 @@ from model.pdf.extract import Segment
 SOFT_HYPHEN = "\u00ad"
 
 # Segments of neighbouring lines are in the same columns if their x positions agree within
-# `COLUMN_BIN` points (and the bin next to it) on at least `TABLE_COLUMNS` columns, for lines up
-# to `TABLE_REACH` lines apart.
-COLUMN_BIN = 3.0
-TABLE_REACH = 4
-TABLE_COLUMNS = 2
+# `_COLUMN_BIN` points (and the bin next to it) on at least `_TABLE_COLUMNS` columns, for lines up
+# to `_TABLE_REACH` lines apart.
+_COLUMN_BIN = 3.0
+_TABLE_REACH = 4
+_TABLE_COLUMNS = 2
 
 
 def join_lines(first: str, second: str) -> str:
@@ -36,7 +36,7 @@ def join_lines(first: str, second: str) -> str:
 def table_rows(lines: Sequence[Sequence[Segment]]) -> list[bool]:
     """Marks the lines that are rows of a table.
 
-    A line of several segments is a table row if a line within `TABLE_REACH` lines has segments at
+    A line of several segments is a table row if a line within `_TABLE_REACH` lines has segments at
     the same x positions in at least two columns. Any other line of several segments has a stray
     gap in running text.
 
@@ -47,16 +47,16 @@ def table_rows(lines: Sequence[Sequence[Segment]]) -> list[bool]:
         For each line, whether it is a table row.
     """
     columns = [
-        {round(s.x0 / COLUMN_BIN) for s in segments} if len(segments) >= 2 else set()
+        {round(s.x0 / _COLUMN_BIN) for s in segments} if len(segments) >= 2 else set()
         for segments in lines
     ]
     marks = []
     for i, mine in enumerate(columns):
         near = [
             columns[j]
-            for j in range(max(0, i - TABLE_REACH), min(len(columns), i + TABLE_REACH + 1))
+            for j in range(max(0, i - _TABLE_REACH), min(len(columns), i + _TABLE_REACH + 1))
             if j != i and columns[j]
         ]
         spread = {c + d for c in mine for d in (-1, 0, 1)}
-        marks.append(bool(mine) and any(len(spread & other) >= TABLE_COLUMNS for other in near))
+        marks.append(bool(mine) and any(len(spread & other) >= _TABLE_COLUMNS for other in near))
     return marks

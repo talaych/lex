@@ -21,6 +21,26 @@ from model.explanatory_notes.explanatory_note import ExplanatoryNoteKind
 from model.legislation import AssociatedDocument, AssociatedKind, AttachedTo, LegislationMetadata
 from model.registry import Category, UnknownDocumentType, get_type
 
+# The language that a PDF's file name ends in: `_en`, `_cy` (Welsh) or `_mi` (both), with an
+# optional `_001` for a second file of the same kind.
+_LANGUAGE = re.compile(r"_([a-z]{2})(?:_\d+)?\.pdf$", re.IGNORECASE)
+# The code that starts the file name of a PDF, which says what kind of document it is
+# (`uksiem` in `.../uksiem_20201055_en.pdf`), and the kind that each code means.
+_CODE = re.compile(r"/([a-z]+)_[^/]*$", re.IGNORECASE)
+_CODES = {
+    "uksiem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
+    "nisrem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
+    "ssien": ExplanatoryNoteKind.EXECUTIVE_NOTE,
+    "ssipn": ExplanatoryNoteKind.POLICY_NOTE,
+    "ssirpn": ExplanatoryNoteKind.POLICY_NOTE,
+}
+# Words in the title of a document, and the kind that each means, in the order they are tried.
+_TITLES = (
+    ("memorandum", ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM),
+    ("policy note", ExplanatoryNoteKind.POLICY_NOTE),
+    ("executive note", ExplanatoryNoteKind.EXECUTIVE_NOTE),
+)
+
 
 class ExplanatoryNoteRoute(StrEnum):
     """A way of obtaining the text of an explanatory note."""
@@ -30,25 +50,6 @@ class ExplanatoryNoteRoute(StrEnum):
     PDF = "pdf"  # the PDF that the metadata lists
 
 
-# The language that a PDF's file name ends in: `_en`, `_cy` (Welsh) or `_mi` (both), with an
-# optional `_001` for a second file of the same kind.
-_LANGUAGE = re.compile(r"_([a-z]{2})(?:_\d+)?\.pdf$", re.IGNORECASE)
-# The code that starts the file name of a PDF, which says what kind of document it is.
-_CODE = re.compile(r"/([a-z]+)_[^/]*$", re.IGNORECASE)
-_CODES = {
-    "uksiem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
-    "nisrem": ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM,
-    "ssien": ExplanatoryNoteKind.EXECUTIVE_NOTE,
-    "ssipn": ExplanatoryNoteKind.POLICY_NOTE,
-    "ssirpn": ExplanatoryNoteKind.POLICY_NOTE,
-}
-_TITLES = (
-    ("memorandum", ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM),
-    ("policy note", ExplanatoryNoteKind.POLICY_NOTE),
-    ("executive note", ExplanatoryNoteKind.EXECUTIVE_NOTE),
-)
-
-
 def choose_explanatory_notes(metadata: LegislationMetadata) -> list[AssociatedDocument]:
     """Chooses the documents of an item that are its explanatory notes.
 
@@ -56,9 +57,9 @@ def choose_explanatory_notes(metadata: LegislationMetadata) -> list[AssociatedDo
     correction slip to a note is not), and is either the notes resource or a PDF. The notes are
     English only. A document that holds Welsh text is left out: one that the metadata lists as
     bilingual (`Mixed`), or whose file name ends in the code of Welsh or of both languages
-    (`_cy`, `_mi`). The metadata already leaves out the Welsh-only documents. Every bilingual PDF
-    in the sampled corpus has an English one beside it. One that has none is left out all the
-    same, and its item has no note of that kind.
+    (`_cy`, `_mi`). The metadata already leaves out the Welsh-only documents. A bilingual PDF is
+    left out even if no English one is listed beside it, and its item then has no note of that
+    kind.
 
     Args:
         metadata: The metadata of the item.
@@ -84,11 +85,9 @@ def routes(
     """Returns the routes to try for a chosen document, in order.
 
     A PDF has the one route, the PDF. A notes resource has XML if the metadata gives it a
-    `DocumentURI`, then HTML if the item is primary legislation, which is the only kind whose
-    notes the site has been seen to serve as pages. A resource of any other item is a stub that
-    points to a PDF and has no route of its own. An XML note that turns out to be a stub, and a
-    request for HTML that finds no page, are for the caller to find out, and to go on to the next
-    route.
+    `DocumentURI`, then HTML if the item is primary legislation. A resource of any other item is
+    a stub that points to a PDF and has no route of its own. The caller finds out whether an XML
+    note is a stub, or a request for HTML finds no page, and then goes on to the next route.
 
     Args:
         metadata: The metadata of the item.

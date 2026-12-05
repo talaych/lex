@@ -1,11 +1,11 @@
 """Conversion of the XML of an explanatory note (`en.xsd`, root `EN`) into an `ExplanatoryNote`.
 
-The document is read with the machinery that converts CLML: the blocks and inline runs of an
-explanatory note are those of `model.clml`, so a paragraph, list, table or citation is converted in
-the same way as in legislation. What this module adds is the structure of the note and its links to
-the item:
+The document is read with the code that converts CLML. The blocks and inline runs of an
+explanatory note are those of `model.clml`, so a paragraph, list, table or citation is converted
+in the same way as in legislation. This module adds the structure of the note and its links to
+the item, which is the legislation that the note explains.
 
-* **Tree.** A `Division` (and its `SubDivision`s), a `CommentaryGroup`, `CommentaryDivision`,
+* Tree: a `Division` (and its `SubDivision`s), a `CommentaryGroup`, `CommentaryDivision`,
   `CommentarySubDivision`, `CommentaryPart`, `CommentaryChapter`, `CommentarySchedule` and an
   `Annex` are container nodes. A `CommentaryP1`, the notes on one provision, is a node of kind
   `PROVISION`. A `NumberedPara` is a `PARAGRAPH` node of level 1 with its number. A `Para` that
@@ -13,20 +13,8 @@ the item:
   Northern Ireland Act. A node is titled as printed, with the citation kept in the title, and its
   `uri` is the `IdURI` that the note gives it. Paragraphs before the first unit of the `Body` are
   held in a node of kind `BODY` that has no title.
-* **Links.** The links of a passage to the item are read from the `CitationSubRef` elements of its
-  text. The title of a commentary unit names the provision it is about, so those links come first.
-  A unit that covers several sections has a `Title` for each: the first is the title of the node
-  and the others are `Tagged` blocks at the start of its content, so their links come next. The
-  `CitationSubRef` elements in the text of its paragraphs follow, without repeats. A link from a
-  title has `RefRole.TITLE`, and one found only in the text `RefRole.INLINE`. A reference
-  `UpTo` another is a range and goes in `ProvisionRef.end`. A link is resolved only to a provision
-  that the item has, and `known` is the set of its provision URIs. One mechanical repair is made
-  from the structure of the note, for a reference that has lost its context: a `paragraph/N` with
-  no schedule takes the schedule of the enclosing `CommentarySchedule`, and a `chapter/N` with no
-  part takes the part of the enclosing `CommentaryPart`, each from the unit's own title link. The
-  repaired URI is used only if the item has it. The words of a heading are never read for a link.
-  A passage with no link at all is joined to the item as a whole.
-* **Language.** An explanatory note in Welsh is refused. The Welsh variant has the `IdURI` of the
+* Links: `_Reader._refs` describes how the links of a passage to the item are read.
+* Language: an explanatory note in Welsh is refused. The Welsh variant has the `IdURI` of the
   English note, so the language is read from `xml:lang` and `dc:language`.
 
 Whatever the converters do not understand is reported to the `Drift` of the conversion, and logged
@@ -75,10 +63,11 @@ from model.provision import Content, Provision, ProvisionKind
 from model.render.text import inline_text
 from utils.hashing import content_hash
 
+# The `xml:lang` attribute.
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 
 # The kind of node that each structural element of a note becomes.
-_KINDS: dict[str, ProvisionKind] = {
+_NODE_KINDS = {
     "Division": ProvisionKind.DIVISION,
     "SubDivision": ProvisionKind.DIVISION,
     "SubSubDivision": ProvisionKind.DIVISION,
@@ -93,23 +82,26 @@ _KINDS: dict[str, ProvisionKind] = {
     "Annex": ProvisionKind.APPENDIX,
 }
 
-# The attributes that a structural element or a paragraph may have. `DocumentURI` is the page form
-# of `IdURI`, and `shortId` a shortened `id`.
+# The attributes that a structural element or a paragraph may have (`_NODE_ATTRIBUTES`), and those
+# of the root `EN` (`_ROOT_ATTRIBUTES`). `DocumentURI` is the page form of `IdURI`, and `shortId`
+# a shortened `id`.
 _NODE_ATTRIBUTES = frozenset({"id", "IdURI", "DocumentURI", "shortId"}) | COMMON_ATTRIBUTES
 _ROOT_ATTRIBUTES = frozenset({"IdURI", "DocumentURI", "SchemaVersion", "schemaLocation"}) | (
     COMMON_ATTRIBUTES
 )
-# The elements that a note holds beside its body, and what each is for. `ExplanatoryNotes`
-# holds `ENprelims` (the title and number of the item, which are in the metadata), `Body` and
-# `Annexes`. `Contents` is a table of contents that the site generates.
+# The elements that the root `EN` may have (`_ROOT_CHILDREN`), and those that `ExplanatoryNotes` may
+# have (`_EXPLANATORY_NOTES_CHILDREN`). `ENprelims` holds the title and number of the item, which
+# are in the metadata. `Contents` is a table of contents that the site generates.
 _ROOT_CHILDREN = frozenset(
     {"Metadata", "Contents", "ExplanatoryNotes", "Footnotes", "Versions", "Resources"}
 )
 _EXPLANATORY_NOTES_CHILDREN = frozenset({"ENprelims", "Body", "Annexes"})
 
-# The path from the item to a schedule or a part, as a link to one is written.
+# The path from the item to a schedule (`schedule/2`) or to a part (`part/3`).
 _SCHEDULE = re.compile(r"schedule/[^/]+")
 _PART = re.compile(r"part/[^/]+")
+# The scheme and host at the start of a page address, if the path after it does not start with
+# `id/`: `http://www.legislation.gov.uk` in `http://www.legislation.gov.uk/asp/2010/1`.
 _HOST = re.compile(r"^(https?://[^/]+)/(?!id/)")
 
 
@@ -158,7 +150,7 @@ def parse_xml(
 ) -> ExplanatoryNote:
     """Converts the XML of an explanatory note or memorandum into an `ExplanatoryNote`.
 
-    The links of each passage to the item are read as the module docstring describes.
+    The links of each passage to the item are read as `_Reader._refs` describes.
 
     Args:
         xml: The bytes of the document, as fetched.
@@ -312,7 +304,7 @@ class _Reader:
 
         Returns:
             Nodes for the numbered paragraphs and units, and the blocks of a `Para`. Any other child
-            (a table or list that stands directly in a unit, a second `Title`) is converted by the
+            (a table or list that is directly in a unit, a second `Title`) is converted by the
             block converter, which reports to drift what it does not know.
         """
         parent = local(element)
@@ -329,7 +321,7 @@ class _Reader:
                 out.append(self._numbered(child))
             elif name == "Para":
                 out.extend(self._para(child))
-            elif name in _KINDS:
+            elif name in _NODE_KINDS:
                 out.append(self._node(child, context))
             else:
                 others = [c for c in element if c is not child]
@@ -348,7 +340,7 @@ class _Reader:
             self.contexts[ident] = context
         return Provision(
             tag=name,
-            kind=_KINDS[name],
+            kind=_NODE_KINDS[name],
             id=ident,
             uri=_uri(element),
             number=number,
@@ -424,7 +416,27 @@ class _Reader:
     # ---- Links ------------------------------------------------------------------------------
 
     def _refs(self, explanatory_note: ExplanatoryNote) -> dict[str, list[ProvisionRef]]:
-        """Returns the links of every passage of the note, by passage key."""
+        """Returns the links of every passage of the note, by passage key.
+
+        The links are read from the `CitationSubRef` elements of the passage, in this order and
+        without repeats:
+
+        1. The title of a commentary unit names the provision it is about. A unit that covers
+           several sections has a `Title` for each. The first is the title of the node, and the
+           others are `Tagged` blocks at the start of its content. These links have
+           `RefRole.TITLE`.
+        2. The `CitationSubRef` elements in the text of its paragraphs. A link found only here has
+           `RefRole.INLINE`.
+
+        A reference `UpTo` another is a range, and the other end goes in `ProvisionRef.end`. A
+        link resolves only to a provision that the item has, and `known` holds their URIs. One
+        repair is made from the structure of the note, for a reference that has lost its context
+        (`_repaired`). A `paragraph/N` with no schedule takes the schedule of the enclosing
+        `CommentarySchedule`, and a `chapter/N` with no part takes the part of the enclosing
+        `CommentaryPart`, each from the unit's own title link. The repaired URI is used only if
+        the item has it. The words of a heading are never read for a link. A passage with no link
+        at all is linked to the item as a whole.
+        """
         out: dict[str, list[ProvisionRef]] = {}
         for passage in passages(explanatory_note):
             node = passage.provision

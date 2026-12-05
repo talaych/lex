@@ -25,7 +25,7 @@ from model.pdf.lines import SOFT_HYPHEN
 
 # Its text belongs to the item if at least this share of the title's words are on the first two
 # pages.
-MIN_TITLE_RECALL = 0.5
+_MIN_TITLE_RECALL = 0.5
 _TITLE_PAGES = 2
 _SMALL_WORDS = frozenset({"the", "of", "and", "a", "in"})
 
@@ -75,7 +75,7 @@ def choose_route(
     if chars < MIN_CHARS:
         return Decision(Route.VISION, "no text layer")
     recall = _title_recall(probe[:_TITLE_PAGES], metadata.title)
-    if recall < MIN_TITLE_RECALL:
+    if recall < _MIN_TITLE_RECALL:
         return Decision(Route.VISION, f"the text does not match the title (recall {recall:.2f})")
     if policy is TranscriptionPolicy.ALL_SCANNED and any(page.scanned for page in probe):
         return Decision(Route.VISION, "scanned pages, and every scan is transcribed")

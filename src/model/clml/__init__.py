@@ -37,9 +37,8 @@ in turn. Whatever converts a whole document subclasses `Reader` or creates one: 
 `model.legislation.clml` for legislation, and the explanatory note converter for the blocks and
 inline runs of a note.
 
-`provisions` is in this package, not with the legislation assembly, because a quoted amendment
-holds provisions: blocks and provisions call each other, so neither can be converted without the
-other.
+A quoted amendment holds provisions, so `provisions` and `blocks` call each other. Both are in
+this package and not with the legislation assembly.
 
 `drift.py` holds `Drift`, which records what the document contains that the model does not
 understand. It is available as `Reader.drift`. Nothing in this package raises on unfamiliar

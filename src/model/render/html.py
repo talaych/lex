@@ -27,7 +27,7 @@ from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
 
-# The kinds of provision that have a heading of their own when they have a number or a title.
+# The kinds of provision that never have a heading of their own, even with a number or a title.
 # A heading group's title is also the title of the provisions under it, which show it.
 _NO_HEADING = {
     ProvisionKind.PRELIMS,
@@ -36,6 +36,7 @@ _NO_HEADING = {
     ProvisionKind.GROUP,
 }
 _CLASS = re.compile(r"[^a-z0-9-]")  # what is left out of a name that goes in a class
+# The HTML element for each `Marked.mark` that has one. Other marks are a `span` with a class.
 _MARKS = {
     "emphasis": "em",
     "strong": "strong",

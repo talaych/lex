@@ -78,7 +78,7 @@ STRUCTURAL_KINDS: Mapping[str, ProvisionKind] = {
 # The elements that hold a provision's number. The first such child of an element is read into
 # `Provision.number` and is not part of the content. Any further one is left in the content. The
 # prelims are the exception: they read no number, and `Number` stays in their content.
-NUMBER_ELEMENTS = ("Pnumber", "Number")
+_NUMBER_ELEMENTS = ("Pnumber", "Number")
 
 # Wrappers around a provision's content and child provisions that are not provisions themselves.
 # The content of a wrapper is converted as if it were written directly in the enclosing provision.
@@ -388,7 +388,7 @@ class ProvisionParser:
 
         number = punc_before = punc_after = number_align = None
         number_runs: list[Inline] = []
-        if not prelims and (number_el := _first(element, *NUMBER_ELEMENTS)) is not None:
+        if not prelims and (number_el := _first(element, *_NUMBER_ELEMENTS)) is not None:
             skip.append(number_el)
             runs = inline.parse_inline(number_el)
             text, alternatives = _plain(runs)

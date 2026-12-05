@@ -1,52 +1,30 @@
-"""Conversion of a PDF explanatory note into an `ExplanatoryNote`, from the text layer of the PDF.
+"""Conversion of a PDF explanatory note into an `ExplanatoryNote`, from its text layer.
 
-This is for explanatory memoranda, executive notes and policy notes of statutory instruments,
+This is for the explanatory memoranda, executive notes and policy notes of statutory instruments,
 which are published only as PDFs, and for the PDF of an Act's explanatory notes, which is used
-when the item has no XML or HTML note. All of them are typeset digitally, and none is
-structured like legislation: the paragraphs are numbered `4.1` or `18.` and run on through the
-document, and what groups them is a heading. The numbering rules that a legislation PDF is read by
-do not apply, so this module reads its own.
+when the Act has no XML or HTML note. All of them are typeset digitally, and none is structured
+like legislation: the paragraphs are numbered `4.1` or `18.` and run on through the document, and
+a heading groups them. The item is the legislation that the note explains.
 
-    PDF bytes --read_pages--> pages of lines --> rows --> blocks --> headings --> tree
-      --> `ExplanatoryNote`
+A PDF is read in six steps.
 
-A PDF is read as follows.
-
-1. **Clean or raw.** The first `PROBE_PAGES` pages decide, as the choice of how to read a
-   legislation PDF does under its `ALL_SCANNED` policy: a PDF whose probe pages include a scan is
-   not read, whatever recognition layer the scan carries, and one with fewer than `MIN_CHARS`
-   characters in all has no text layer. Either is an `ExplanatoryNote` with
-   `ExplanatoryNoteForm.PDF_RAW`, which holds the file's hash and no text. The check of the text
-   against the item's title is left out, because a note is named for the instrument that it
-   explains and the title that the caller holds is the note's own. A scanned page after the probe
-   pages, or a page with no text, adds nothing to an otherwise clean note, and a warning says how
-   many were left out.
-2. **Rows.** The segments of a line are put in order from the left, which brings a hanging
-   paragraph number (`4.1`, drawn after the text on some PDFs) back to the front, and a number
-   alone in front of its text is joined to it. Page numbers, running headers and footers are
-   removed by their repetition, as `model.pdf.furniture` finds them. A page that holds the
-   rotated text of a cover, and the pages of a table of contents, are dropped. A font with no
-   character map gives glyph references such as `(cid:3)`; the three that mean the same in every
-   PDF seen (space, underscore, bullet) are read, and the others are left in the text.
-3. **Blocks.** Rows are gathered into paragraphs, list items, tables and footnotes. A paragraph
-   starts at a number that continues the numbering, at a bullet or `(a)`, after a line set off
-   by extra space, and after a short line that the next one is indented from. A table is a run
-   of rows whose cells line up. A footnote, a small digit-led block at the foot of a page, is a
-   paragraph of its own, placed after the paragraph that it interrupts.
-4. **Headings.** PDFs carry no font weight here and the sizes differ little, so a heading is a
-   short block that has no final stop and a signal: it is larger than the text, set in capitals,
-   centred, numbered `1.` or smaller than the text and set off by space, or a short title-case
-   line set off by space. A run of heading-like blocks at the head of the first page is the
-   title block, which is text. Headings are ranked by their style, larger first.
-5. **Tree.** A heading that has no heading below it is a section, a node of kind `PROVISION`
-   (`ExplanatoryNote.body` and `model.explanatory_notes.passages`: one passage for each), and one
-   that has headings below it is a container. A numbered paragraph is a `PARAGRAPH` of level 1 that
-   holds the unnumbered blocks that follow it. Every node has its `page`. A PDF with no heading is
-   one section, or sections of `SECTION_PAGES` pages if it is long.
-6. **Joins.** A passage is joined to the item as a whole (`JoinKind.ITEM`). For the PDF of an
-   Act's notes (`join_headings`) a heading of the form `Section 5: Title`, `Sections 5 to 7`,
-   `Section 5 and Schedule 2`, `Part 1 of Schedule 4`, `Part 2`, `Chapter 1` or `Schedule 3`
-   also gives a `JoinKind.HEADING` link, to the provision `known` to the caller or else none.
+1. Check for a usable text layer in the first `PROBE_PAGES` pages (`parse_pdf`). A scan there, or
+   fewer than `MIN_CHARS` characters in all, gives a note of form `ExplanatoryNoteForm.PDF_RAW`
+   that has the file's hash and no text.
+2. Rows (`_rows`): the segments of each line are put in order from the left. Furniture and the
+   pages of a table of contents are removed.
+3. Blocks (`_blocks`): the rows are gathered into paragraphs, list items, tables and footnotes.
+4. Headings (`_find_headings`): a heading is a short block that has no final stop and a signal,
+   such as a larger size, capitals or centring. Headings are ranked by their style.
+5. Tree (`_body`): a heading with no heading below it is a section, a node of kind `PROVISION`.
+   One with headings below it is a container. A numbered paragraph is a `PARAGRAPH` node of level
+   1 that holds the unnumbered blocks after it. A PDF with no heading is one section, or sections
+   of `_SECTION_PAGES` pages if it is long.
+6. Links (`_refs`): each passage is linked to the item as a whole (`JoinKind.ITEM`). For the PDF
+   of an Act's notes (`join_headings`), a heading such as `Section 5: Title`, `Sections 5 to 7`,
+   `Section 5 and Schedule 2`, `Part 1 of Schedule 4`, `Part 2`, `Chapter 1` or `Schedule 3` also
+   gives a `JoinKind.HEADING` link to the provision it names, if the caller's set `known` has
+   that provision. Otherwise it gives no such link.
 """
 
 from __future__ import annotations
@@ -80,77 +58,176 @@ from utils.hashing import content_hash
 
 log = logging.getLogger(__name__)
 
-# The pages of a long PDF with no heading that make up one section.
-SECTION_PAGES = 5
+# The number of pages that make up one section of a long PDF that has no heading.
+_SECTION_PAGES = 5
 
+# Rows and pages.
+#
 # The bottom zone of a page, as a share of its height, where furniture is looked for.
 _BOTTOM_ZONE = 0.86
-# A page is rotated text, as on a cover, if at least this share of its lines are one character.
+# A page is rotated text, as on a cover, if it has more than `_ROTATED_MIN_LINES` lines and at
+# least `_ROTATED_SHARE` of them are one character.
+_ROTATED_MIN_LINES = 8
 _ROTATED_SHARE = 0.5
-# Two rows are one line if they are less than `_RAISED_GAP` em apart and meet within `_RAISED_JOIN`
-# points of each other.
+# Raised text, such as the `th` of a date, makes a row of its own. Two rows are one line if they
+# are less than `_RAISED_GAP` em apart and meet within `_RAISED_JOIN` points of each other.
 _RAISED_GAP = 0.55
 _RAISED_JOIN = 4.0
-# A page is part of a table of contents if at least this share of its rows (and `_TOC_MIN_ROWS`
-# of them) end in a page number, and the contents are the pages from the first such page to the
-# last page where at least `_TOC_KEEP_SHARE` do.
+# A page starts a table of contents if at least `_TOC_SHARE` of its rows, and at least
+# `_TOC_MIN_ROWS` rows, end in a page number. The contents run from that page to the first later
+# page that has `_TOC_MIN_ROWS` rows of which fewer than `_TOC_KEEP_SHARE` end in one.
 _TOC_SHARE = 0.4
 _TOC_KEEP_SHARE = 0.2
 _TOC_MIN_ROWS = 5
-# A line of a footnote is smaller than this share of the size of the body text, in the lower part
-# of the page, and the first line of one starts with its number.
+# A page number at the end of a row of a table of contents, after spaces or dots: `Aims   12` or
+# `Background ..... 3`.
+_PAGE_REF = re.compile(r"(?:\s{2,}|\.{3,}\s*)\d{1,3}$")
+# A font with no character map leaves glyph references such as `(cid:3)` in the text. The glyph
+# numbers that are read as a character are the bullets (1, 2, 120 and 131), the space after a
+# paragraph number (3) and the underscore of a rule (66).
+_CID = re.compile(r"\(cid:(?P<n>\d+)\)")
+_GLYPHS = {1: "•", 2: "•", 3: " ", 66: "_", 120: "•", 131: "•"}
+# The text of a segment that is a paragraph number, bullet or list marker in front of its text:
+# `4.1`, `12.`, `•`, `(a)` or `a.`.
+_MARKER = re.compile(r"^(?:\d{1,4}(?:\.\d{1,3})*\.?|[•▪·●■◦–]|\(?[A-Za-z0-9]{1,4}[).])$")
+
+# Footnotes. A line of a footnote is at most `_FOOTNOTE_SIZE` times the size of the body text, and
+# lower on the page than `_FOOTNOTE_ZONE` of its height. The first line of one starts with its
+# number, as `1 Text` or `2) Text` (`_FOOTNOTE_START`).
 _FOOTNOTE_SIZE = 0.88
 _FOOTNOTE_ZONE = 0.55
 _FOOTNOTE_START = re.compile(r"^\d{1,3}[.)]?\s+\S")
-# A paragraph starts after a gap of this many times the usual gap between lines of its size, or
-# after a short line if the next is indented by `_INDENT_EM` em. A line is short if it ends more
-# than `_SHORT_EM` em before the right edge of the text.
+
+# Blocks.
+#
+# The right edge of the text is the `_EDGE_PERCENTILE` percentile of the right ends of the one-cell
+# lines of at least `_EDGE_MIN_CHARS` characters. The left margin is the most common start of
+# such lines.
+_EDGE_MIN_CHARS = 40
+_EDGE_PERCENTILE = 0.85
+# The body size to assume when there are no rows, and the line spacing (as a multiple of the font
+# size) to assume when no two lines of one size follow each other. Two lines are of one size if
+# their sizes differ by less than `_SAME_SIZE` points. The spacing is the median of the steps
+# between such lines that are between `_STEP_MIN` and `_STEP_MAX` times the size.
+_DEFAULT_SIZE = 12.0
+_DEFAULT_RATIO = 1.2
+_SAME_SIZE = 0.5
+_STEP_MIN = 0.8
+_STEP_MAX = 2
+# A paragraph starts after a gap of at least `_GAP` times the usual spacing of lines of its size,
+# or after a short line if the next is indented by `_INDENT_EM` em. A line is short if it ends
+# more than `_SHORT_EM` em before the right edge of the text. The line above is at the left
+# margin if it starts within `_INDENT_SLACK` points of it.
 _GAP = 1.25
 _SHORT_EM = 1.5
 _INDENT_EM = 0.5
 _INDENT_SLACK = 2.0
-# A line is centred if its middle is this close to the middle of the page.
+# A block also starts where the font size changes by at least `_SIZE_JUMP` points.
+_SIZE_JUMP = 0.9
+# A line is set in if it starts more than `_CENTRE_INSET` points to the right of the left margin.
+# A block is centred if it is set in and the middle of each of its lines is within `_CENTRE_SLACK`
+# points of the middle of the page.
 _CENTRE_SLACK = 8.0
 _CENTRE_INSET = 8.0
-# The title block's lines are centred within this many points of the middle of the page.
-_TITLE_SLACK = 30.0
-_TITLE_START = 3
-_TITLE_PAGES = 1
-# A row after a table row is a wrapped cell if it starts more than this many points to the right
-# of the table's first column.
+# A row after a table row is a wrapped cell if it starts more than `_TABLE_INDENT_SLACK` points to
+# the right of the table's first column.
 _TABLE_INDENT_SLACK = 3.0
-# The right edge of the text is a high percentile of the ends of its long lines.
-_EDGE_MIN_CHARS = 40
-_EDGE_PERCENTILE = 0.85
-# A heading is at most this many lines and characters. Its size is larger than the text if over
-# `_LARGER`, and smaller if under `_SMALLER`, of the body size.
+# The start of a block that is a list item: a bullet, `(a)`, `(A)` or `a.`, then a space.
+_BULLET = re.compile(r"^(?:[•▪·●■◦–]|\([a-z]{1,4}\)|\([A-Z]\)|[a-z][.)])\s")
+# A paragraph number at the start of a block: `12.` or `4.1`, then a capital, quote or bracket.
+_NUMBER = re.compile(r"^(\d{1,4})(?:\.(\d{1,3}))?(\.?)(?:\s+(?=[A-Z0-9“‘\"'(])|(?<=\.)(?=[A-Z“‘]))")
+# Whether a number continues the numbering (`_starts_numbered`). Before any number is accepted, a
+# number above `_NUMBER_STEP` is not taken as one, since it is probably a year. Otherwise a number
+# such as `12.` is at most `_NUMBER_STEP` above the last one, and a number with no full stop that
+# does not hang in the margin is at most `_NUMBER_NEAR` above it. A sub-number such as `4.2` is at
+# most `_NUMBER_SKIP` above the last sub-number of the same number. The first sub-number of a
+# later number (`5.1`) is at most `_NUMBER_FIRST`. The last sub-number is held as one integer,
+# `4 * _SUB_RADIX + 2`.
+_NUMBER_STEP = 10
+_NUMBER_FIRST = 3
+_NUMBER_NEAR = 3
+_NUMBER_SKIP = 5
+_SUB_RADIX = 1000
+
+# Headings.
+#
+# A heading is at most `_HEADING_LINES` lines and `_HEADING_CHARS` characters. If it is numbered
+# it is at most `_NUMBERED_HEADING_CHARS` characters, and has at most `_NUMBERED_PLAIN_WORDS` words
+# after its number unless it reads as a title. A text reads as a title if it has at most
+# `_PLAIN_HEADING_WORDS` words and starts with a capital or a digit, and either has at most
+# `_TITLE_SHORT_WORDS` words or at least `_TITLE_CAPS_SHARE` of its significant words start with
+# a capital. A significant word has more than `_TITLE_WORD_CHARS` characters and is not in
+# `_WORD_STOP`. Text is in capitals if it has at least `_CAPS_LETTERS` letters, all upper case.
 _HEADING_LINES = 3
 _HEADING_CHARS = 150
 _NUMBERED_HEADING_CHARS = 100
 _NUMBERED_PLAIN_WORDS = 6
 _PLAIN_HEADING_WORDS = 14
+_TITLE_SHORT_WORDS = 4
+_TITLE_CAPS_SHARE = 0.6
+_TITLE_WORD_CHARS = 3
+_CAPS_LETTERS = 4
+_WORD_STOP = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "under",
+        "with",
+        "via",
+        "per",
+        "than",
+        "that",
+        "this",
+    }
+)
+# A block is larger than the body text if its size is at least `_LARGER` times the body size, and
+# smaller if it is between `_SMALLEST` and `_SMALLER` times it.
 _LARGER = 1.08
 _SMALLER = 0.97
 _SMALLEST = 0.8
-
-_CID = re.compile(r"\(cid:(?P<n>\d+)\)")
-_GLYPHS = {1: "•", 2: "•", 3: " ", 66: "_", 120: "•", 131: "•"}
-# The text of a segment that is a paragraph number, bullet or list marker in front of its text.
-_MARKER = re.compile(r"^(?:\d{1,4}(?:\.\d{1,3})*\.?|[•▪·●■◦–]|\(?[A-Za-z0-9]{1,4}[).])$")
-_BULLET = re.compile(r"^(?:[•▪·●■◦–]|\([a-z]{1,4}\)|\([A-Z]\)|[a-z][.)])\s")
-# A paragraph number at the start of a block: `12.` or `4.1`, then a capital, quote or bracket.
-_NUMBER = re.compile(r"^(\d{1,4})(?:\.(\d{1,3}))?(\.?)(?:\s+(?=[A-Z0-9“‘\"'(])|(?<=\.)(?=[A-Z“‘]))")
+# The title block is a run of centred or capitalised blocks on the first page. Its lines are
+# centred within `_TITLE_SLACK` points of the middle of the page, and it starts within the first
+# `_TITLE_START` blocks. A run of headings at the head of the note (`_first_run`) is taken only if
+# its first heading is no more than `_TITLE_PAGES` pages after the page of the first block.
+_TITLE_SLACK = 30.0
+_TITLE_START = 3
+_TITLE_PAGES = 1
 # A heading of the notes of an Act: `Section 5: Title`, `Sections 5 to 7 - Title`, `Part 2: Title`.
 _UNIT_HEADING = re.compile(
     r"^(?:Sections?|Schedules?|Parts?|Chapters?)\s+\d+[A-Z]{0,3}\b.{0,40}?(?::|\s[-–—]\s)\s*\S"
 )
-_NUMBER_STEP = 10
-_NUMBER_FIRST = 3
-_NUMBER_NEAR = 3
-_NUMBER_SKIP = 5
-_PAGE_REF = re.compile(r"(?:\s{2,}|\.{3,}\s*)\d{1,3}$")
 
-Kind = Literal["text", "table"]
+# Links.
+#
+# A heading that names provisions, read from its start: `Part 1 of Schedule 4` (groups `part`,
+# `pn`, `sched` and `sn`), or `Section`, `Schedule`, `Part` or `Chapter` with a list of numbers
+# (groups `kind` and `numbers`: `Sections 5 to 7`, `Section 5, 6 and 8`), optionally followed by
+# `and Section ...` or `and Schedule ...` with more numbers (group `more`). A colon, a spaced
+# dash or the end of the text follows.
+_UNIT = re.compile(
+    r"^(?:(?P<part>Part)\s+(?P<pn>\d+[A-Z]{0,3})\s+of\s+(?P<sched>Schedule)\s+(?P<sn>\d+[A-Z]{0,3})"
+    r"|(?P<kind>Sections?|Schedules?|Parts?|Chapters?)\s+(?P<numbers>\d+[A-Z]{0,3}"
+    r"(?:\s*(?:,|and|to|-|–)\s*\d+[A-Z]{0,3})*))"
+    r"(?P<more>\s+and\s+(?:Sections?|Schedules?)\s+\d+[A-Z]{0,3}"
+    r"(?:\s*(?:,|and|to|-|–)\s*\d+[A-Z]{0,3})*)?"
+    r"\s*(?::|\s[-–—]\s|$)"
+)
+
+# The kind of a block: running text, or a table.
+_Kind = Literal["text", "table"]
 
 
 class PdfError(ValueError):
@@ -165,7 +242,7 @@ class _Row:
     y: float
     size: float
     cells: list[Segment]
-    marker: str | None = None  # a paragraph number or bullet that stood in front of the text
+    marker: str | None = None  # a paragraph number or bullet in front of the text
 
     @property
     def x0(self) -> float:
@@ -188,7 +265,7 @@ class _Row:
 class _Block:
     """A paragraph, list item, table or footnote, before it is read as a heading or not."""
 
-    kind: Kind
+    kind: _Kind
     page: int
     y: float
     size: float
@@ -248,8 +325,12 @@ def parse_pdf(
 ) -> ExplanatoryNote:
     """Converts a PDF explanatory note into an `ExplanatoryNote`.
 
-    A PDF that opens but has no usable text layer is not an error. It gives a note with form
-    `PDF_RAW`, `has_text` false and no body, which records that the file exists.
+    The first `PROBE_PAGES` pages are read first. If any is a scan, whatever recognition layer it
+    has, or the pages have fewer than `MIN_CHARS` characters in all, the PDF is not read further.
+    It gives a note with form `PDF_RAW`, `has_text` false and no body, which records that the file
+    exists. This is not an error. Otherwise the other pages are read. The text is not compared
+    with the item's title, as it is for legislation. Scanned pages after the probe pages and pages
+    with no text are left out, and a warning gives how many.
 
     Args:
         pdf: The bytes of the PDF.
@@ -260,8 +341,8 @@ def parse_pdf(
         title: The title of the note, as the metadata gives it.
         date: When the note was published, as the metadata gives it.
         known: The URIs of the provisions of the item, for `join_headings`.
-        join_headings: Whether to join passages to the provisions that their headings name, as
-            for the PDF of an Act's notes. A note of a statutory instrument is joined to the
+        join_headings: Whether to link passages to the provisions that their headings name, as
+            for the PDF of an Act's notes. A note of a statutory instrument is linked to the
             item as a whole only.
         retrieved_at: When the PDF was fetched.
 
@@ -337,9 +418,9 @@ def _decode_glyphs(page: Page) -> Page:
     """Returns the page with the glyph references `(cid:N)` that are known read as characters.
 
     A font without a character map leaves its glyphs as `(cid:N)`, whose meaning is the font's
-    own. Those in `_GLYPHS` stand for the same character in every PDF seen with them: the space
-    that follows a paragraph number, a bullet and the underscore of a rule. Any other reference
-    is left as it is, not guessed. A segment left with no text, such as a lone space, is dropped.
+    own. The numbers in `_GLYPHS` are read as the character they mean: the space after a
+    paragraph number, a bullet or the underscore of a rule. Any other reference is left as it is.
+    A segment left with no text, such as a lone space, is dropped.
     """
     if not any(_CID.search(s.text) for line in page.lines for s in line.segments):
         return page
@@ -363,7 +444,11 @@ def _glyph(match: re.Match[str]) -> str:
 
 
 def _rows(pages: list[Page]) -> tuple[dict[int, list[_Row]], dict[int, Page]]:
-    """Returns the rows of each page that holds text, without furniture or contents pages."""
+    """Returns the rows of each page that holds text, without furniture or contents pages.
+
+    A page of rotated text, as on a cover, is dropped first. Page numbers, running headers and
+    footers are removed by their repetition, as `model.pdf.furniture` finds them.
+    """
     pages = [p for p in pages if not _rotated(p)]
     lines = strip_furniture(pages, bottom_zone=_BOTTOM_ZONE, lone_page_numbers=True)
     rows = {p.number: _join_raised([_row(line) for line in lines[p.number]]) for p in pages}
@@ -376,13 +461,17 @@ def _rows(pages: list[Page]) -> tuple[dict[int, list[_Row]], dict[int, Page]]:
 
 def _rotated(page: Page) -> bool:
     """Returns whether the page is rotated text, which reads as lines of one character."""
-    return len(page.lines) > 8 and (
+    return len(page.lines) > _ROTATED_MIN_LINES and (
         sum(len(line.text) <= 1 for line in page.lines) >= _ROTATED_SHARE * len(page.lines)
     )
 
 
 def _row(line: Line) -> _Row:
-    """Makes a row of a line, its cells from the left and a marker joined to its text."""
+    """Makes a row of a line, with its cells in order from the left.
+
+    The order brings a hanging paragraph number (`4.1`, drawn after the text on some PDFs) back to
+    the front. A line of two segments whose first is a number or bullet gives the row's `marker`.
+    """
     cells = sorted(line.segments, key=lambda s: s.x0)
     marker = None
     if len(cells) == 2 and _MARKER.match(cells[0].text):
@@ -393,10 +482,9 @@ def _row(line: Line) -> _Row:
 def _join_raised(rows: list[_Row]) -> list[_Row]:
     """Joins a row of raised text, such as the `th` of a date, to the row it belongs to.
 
-    Raised characters far enough above the baseline form a row of their own, together with the
-    text after them, which sits above the row that holds the text before them. The two are one
-    line if they are less than `_RAISED_GAP` em apart and the end of one meets the start of the
-    other.
+    Raised characters form a row of their own, with the text that follows them. It is drawn above
+    the row that holds the text before them. The two are one line if they are less than
+    `_RAISED_GAP` em apart and the end of one meets the start of the other.
     """
     out: list[_Row] = []
     for row in rows:
@@ -431,8 +519,8 @@ def _contents_pages(rows: dict[int, list[_Row]]) -> set[int]:
     """Returns the pages of a table of contents, which repeats the headings that follow.
 
     A contents page is mostly rows of text and a page number. The contents are the pages from the
-    first page that is such a page to the last page of the run of pages that are at least
-    `_TOC_KEEP_SHARE` such rows.
+    first such page up to the first later page, with at least `_TOC_MIN_ROWS` rows, where fewer
+    than `_TOC_KEEP_SHARE` of the rows end in a page number.
     """
     shares = {}
     for number, page_rows in rows.items():
@@ -461,7 +549,13 @@ def _contents_pages(rows: dict[int, list[_Row]]) -> set[int]:
 
 
 def _blocks(rows: dict[int, list[_Row]], pages: dict[int, Page]) -> list[_Block]:
-    """Gathers the rows into blocks, in reading order."""
+    """Gathers the rows into blocks, in reading order.
+
+    A paragraph starts at a number that continues the numbering, at a bullet or `(a)`, after a
+    line set off by extra space, and after a short line that the next one is indented from. A
+    table is a run of rows whose cells line up. A footnote is a block of its own, placed after the
+    paragraph that it interrupts.
+    """
     all_rows = [r for n in sorted(rows) for r in rows[n]]
     body_size = _body_size(all_rows)
     ratio = _line_ratio(all_rows)
@@ -507,7 +601,7 @@ def _blocks(rows: dict[int, list[_Row]], pages: dict[int, Page]) -> list[_Block]
                 or _starts_numbered(row.text, last, row.marker is not None)
                 or _BULLET.match(row.text) is not None
                 or _UNIT_HEADING.match(row.text) is not None
-                or abs(row.size - previous.size) >= 0.9
+                or abs(row.size - previous.size) >= _SIZE_JUMP
                 or _breaks(
                     previous, row, left, right, spaced, fresh, bool(current) and _ends(current.text)
                 )
@@ -539,7 +633,7 @@ def _flush(out: list[_Block], pending: list[_Block]) -> None:
     pending.clear()
 
 
-def _start(row: _Row, page: Page, left: float, spaced: bool, kind: Kind) -> _Block:
+def _start(row: _Row, page: Page, left: float, spaced: bool, kind: _Kind) -> _Block:
     """Starts a block at a row."""
     return _Block(
         kind=kind,
@@ -599,7 +693,9 @@ def _starts_numbered(text: str, last: dict[tuple[bool, ...], int], hanging: bool
     """Returns whether the text starts with a paragraph number that continues the numbering.
 
     `last` holds the last number of each kind of numbering, `(False,)` for `12.` and `(True,)` for
-    `4.1`, as the integers that count them, and is updated when a number is accepted.
+    `4.1`, as the integers that count them, and is updated when a number is accepted. How far a
+    number may be above the last is set by `_NUMBER_STEP`, `_NUMBER_NEAR`, `_NUMBER_SKIP` and
+    `_NUMBER_FIRST`.
     """
     found = _NUMBER.match(text)
     if not found:
@@ -618,12 +714,12 @@ def _starts_numbered(text: str, last: dict[tuple[bool, ...], int], hanging: bool
     sub = int(minor)
     before = last.get((True,))
     if before is not None:
-        old_major, old_minor = divmod(before, 1000)
+        old_major, old_minor = divmod(before, _SUB_RADIX)
         same = major == old_major and 1 <= sub - old_minor <= _NUMBER_SKIP
         next_ = 1 <= major - old_major <= _NUMBER_STEP and sub <= _NUMBER_FIRST
         if not (same or next_):
             return False
-    last[(True,)] = major * 1000 + sub
+    last[(True,)] = major * _SUB_RADIX + sub
     return True
 
 
@@ -644,7 +740,7 @@ def _body_size(rows: list[_Row]) -> float:
     sizes: Counter[float] = Counter()
     for row in rows:
         sizes[round(row.size, 1)] += len(row.text)
-    return sizes.most_common(1)[0][0] if sizes else 12.0
+    return sizes.most_common(1)[0][0] if sizes else _DEFAULT_SIZE
 
 
 def _line_ratio(rows: list[_Row]) -> float:
@@ -652,9 +748,11 @@ def _line_ratio(rows: list[_Row]) -> float:
     steps = [
         (b.y - a.y) / b.size
         for a, b in zip(rows, rows[1:])
-        if a.page == b.page and abs(a.size - b.size) < 0.5 and 0.8 * b.size < b.y - a.y < 2 * b.size
+        if a.page == b.page
+        and abs(a.size - b.size) < _SAME_SIZE
+        and _STEP_MIN * b.size < b.y - a.y < _STEP_MAX * b.size
     ]
-    return statistics.median(steps) if steps else 1.2
+    return statistics.median(steps) if steps else _DEFAULT_RATIO
 
 
 def _left_margin(rows: list[_Row]) -> float:
@@ -710,17 +808,14 @@ def _note_blocks(notes: list[list[_Row]], page: Page, left: float) -> list[_Bloc
 
 # ---- headings -------------------------------------------------------------------------------
 
-_WORD_STOP = frozenset(
-    "a an and as at by for from in into of on or the to under with via per than that this".split()
-)
-
 
 def _find_headings(blocks: list[_Block], body_size: float) -> None:
     """Marks the blocks that are headings, and gives each its style.
 
     A run of heading-like blocks at the head of the first page is the title block, which stays
     text. A heading must be followed by a block that is not a heading, so that a run of short
-    lines at the end of a note, such as a signature, stays text.
+    lines at the end of a note, such as a signature, stays text. Of the headings that follow one
+    another at the head of the note, only the last stays a heading (`_first_run`).
     """
     for block in blocks:
         block.heading = _is_heading(block, body_size)
@@ -745,7 +840,8 @@ def _first_run(blocks: list[_Block]) -> list[_Block]:
     """Returns the first run of headings with nothing between them, if it starts the note.
 
     Headings that follow one another at the head of a note, with no text between, are the title
-    of the note and then its first heading, as `Act 2022`, `Explanatory Notes`, `Introduction`.
+    of the note and then its first heading, such as `Act 2022`, `Explanatory Notes` and
+    `Introduction`.
     """
     first = next((i for i, b in enumerate(blocks) if b.heading), None)
     if first is None or blocks[first].page > blocks[0].page + _TITLE_PAGES:
@@ -761,7 +857,14 @@ def _first_run(blocks: list[_Block]) -> list[_Block]:
 
 
 def _is_heading(block: _Block, body_size: float) -> bool:
-    """Returns whether a block reads as a heading, from its shape and its size."""
+    """Returns whether a block reads as a heading, from its shape and its size.
+
+    The text layer gives no font weight and the sizes differ little. A heading is therefore a
+    short block that has no final stop and a signal. The signal is a size larger than the text, or
+    capitals, or centring. A numbered block (`1. Introduction`) is a heading if it is short and
+    not a sentence. Text smaller than the body, or a short title-case line, is a heading if it is
+    also set off by space. A block that starts like `Section 5: Title` is a heading.
+    """
     text = block.text.strip()
     if block.kind != "text" or block.footnote or block.lines > _HEADING_LINES:
         return False
@@ -794,7 +897,7 @@ def _is_heading(block: _Block, body_size: float) -> bool:
 def _caps(text: str) -> bool:
     """Returns whether the text is set in capitals: at least four letters, and none lower case."""
     marks = [c for c in text if c.isalpha()]
-    return len(marks) >= 4 and all(c.isupper() for c in marks)
+    return len(marks) >= _CAPS_LETTERS and all(c.isupper() for c in marks)
 
 
 def _title_like(text: str) -> bool:
@@ -806,14 +909,20 @@ def _title_like(text: str) -> bool:
         or not (text[0].isupper() or text[0].isdigit())
     ):
         return False
-    if text.endswith("?") or len(words) <= 4:
+    if text.endswith("?") or len(words) <= _TITLE_SHORT_WORDS:
         return True
-    significant = [w for w in words if w.lower() not in _WORD_STOP and len(w) > 3]
-    return bool(significant) and sum(w[0].isupper() for w in significant) >= 0.6 * len(significant)
+    significant = [w for w in words if w.lower() not in _WORD_STOP and len(w) > _TITLE_WORD_CHARS]
+    return bool(significant) and sum(
+        w[0].isupper() for w in significant
+    ) >= _TITLE_CAPS_SHARE * len(significant)
 
 
 def _style(block: _Block) -> tuple[int, int]:
-    """Returns the style of a heading, which orders headings: larger sizes, then kinds, first."""
+    """Returns the style of a heading, which orders headings: larger sizes, then kinds, first.
+
+    The style is minus the rounded size and a kind: 0 for a centred heading, 1 for capitals, 2 for
+    a numbered heading and 3 for any other.
+    """
     text = block.text.strip()
     if block.number:
         kind = 2
@@ -862,7 +971,8 @@ def _body(pages: list[Page]) -> list[Provision]:
 def _title_block(blocks: list[_Block]) -> list[_Block]:
     """Returns the title block: blocks at the head of the first page that are centred or capitals.
 
-    The block is a run of such blocks that starts within the first `_TITLE_START` blocks.
+    The title block is the first run of such blocks that starts within the first `_TITLE_START`
+    blocks.
     """
 
     def titled(block: _Block) -> bool:
@@ -963,30 +1073,27 @@ def _paragraph(open_: _Open) -> Provision:
 
 
 def _unheaded(blocks: list[_Block]) -> list[Provision]:
-    """Builds the sections of a note that has no heading: one for each `SECTION_PAGES` pages."""
+    """Builds the sections of a note that has no heading: one for each `_SECTION_PAGES` pages."""
     first = blocks[0].page
     groups: dict[int, _Node] = {}
     for block in blocks:
-        group = groups.setdefault((block.page - first) // SECTION_PAGES, _Node(block=block, rank=0))
+        group = groups.setdefault(
+            (block.page - first) // _SECTION_PAGES, _Node(block=block, rank=0)
+        )
         _add(group, block)
     return [_leaf(node, ProvisionKind.PROVISION) for node in groups.values()]
 
 
-# ---- joins ----------------------------------------------------------------------------------
-
-_UNIT = re.compile(
-    r"^(?:(?P<part>Part)\s+(?P<pn>\d+[A-Z]{0,3})\s+of\s+(?P<sched>Schedule)\s+(?P<sn>\d+[A-Z]{0,3})"
-    r"|(?P<kind>Sections?|Schedules?|Parts?|Chapters?)\s+(?P<numbers>\d+[A-Z]{0,3}"
-    r"(?:\s*(?:,|and|to|-|–)\s*\d+[A-Z]{0,3})*))"
-    r"(?P<more>\s+and\s+(?:Sections?|Schedules?)\s+\d+[A-Z]{0,3}(?:\s*(?:,|and|to|-|–)\s*\d+[A-Z]{0,3})*)?"
-    r"\s*(?::|\s[-–—]\s|$)"
-)
+# ---- links ----------------------------------------------------------------------------------
 
 
 def _refs(
     explanatory_note: ExplanatoryNote, join_headings: bool, known: AbstractSet[str]
 ) -> dict[str, list[ProvisionRef]]:
-    """Returns the links of each passage of the note to its item."""
+    """Returns the links of each passage of the note to its item, by passage key.
+
+    A passage with no heading link has one link to the item as a whole.
+    """
     out: dict[str, list[ProvisionRef]] = {}
     base = explanatory_note.item.id_uri
     context: dict[str, str] = {}

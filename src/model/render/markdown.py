@@ -29,14 +29,19 @@ from model.provision import Content, Provision, ProvisionKind
 from model.render import format as fmt
 from model.render.options import RenderOptions
 
+# The kinds of provision that never have a heading of their own, even with a number or a title.
 _NO_HEADING = {
     ProvisionKind.PRELIMS,
     ProvisionKind.BODY,
     ProvisionKind.PARAGRAPH,
     ProvisionKind.GROUP,
 }
+# A character that Markdown reads as markup, such as the `*` of `a*b`.
 _SPECIAL = re.compile(r"([\\`*_\[\]<>|])")
+# The start of a line that Markdown reads as a block: `# `, `- `, `+ `, `> ` or a list number such
+# as `1.` or `2)`. The indentation before it is kept.
 _LINE_START = re.compile(r"^(\s*)(#|[-+>]|\d+[.)])")
+# What is left out of a note's label to make its footnote id, such as the brackets of `[F1]`.
 _FOOTNOTE_ID = re.compile(r"[^A-Za-z0-9]")
 
 

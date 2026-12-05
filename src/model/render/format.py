@@ -15,9 +15,12 @@ from model.legislation import Legislation
 from model.provision import Content, Provision
 from model.render.options import RenderOptions
 
+# The roman numerals, from the largest value down, that `_roman` uses.
 _ROMAN = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"))
 _ROMAN += ((40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+# The bullet for each `ListBlock.decoration` of an unordered list.
 _BULLETS = {"bullet": "•", "dash": "–", "arrow": "→", "none": ""}
+# The format for each `ListBlock.decoration` of an ordered list, with `{}` for the number.
 _DECORATION = {
     "none": "{}",
     "parens": "({})",
@@ -211,7 +214,7 @@ def site_url(uri: str | None, options: RenderOptions) -> str | None:
 
 
 def citation_url(citation: Citation, options: RenderOptions) -> str | None:
-    """Returns where a citation links to, from its URI or else its class, year and number."""
+    """Returns where a citation links to, from its URI, or None if it has none or links are off."""
     if citation.uri:
         return site_url(citation.uri, options)
     return None

@@ -14,13 +14,13 @@ from model.pdf.extract import Line, Page
 
 # A zone segment is furniture if one this similar (by `difflib` ratio of its letters) is in the
 # same zone of a page within `FURNITURE_REACH` pages. Alternating headers repeat every second page.
-FURNITURE_SIMILARITY = 0.8
+_FURNITURE_SIMILARITY = 0.8
 FURNITURE_REACH = 4
-FURNITURE_MIN_LETTERS = 4
+_FURNITURE_MIN_LETTERS = 4
 PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
 # The top zone of a page, as a share of its height, where furniture is looked for. The bottom zone
 # starts at a share that the caller gives.
-TOP_ZONE = 0.12
+_TOP_ZONE = 0.12
 
 
 def letters(text: str) -> str:
@@ -37,11 +37,11 @@ def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
         near: The `(zone, letters)` of the edge text of the pages within `FURNITURE_REACH`.
 
     Returns:
-        True if the text has at least `FURNITURE_MIN_LETTERS` letters and its letters match those
-        of an entry for the same zone with a ratio of `FURNITURE_SIMILARITY` or more.
+        True if the text has at least `_FURNITURE_MIN_LETTERS` letters and its letters match those
+        of an entry for the same zone with a ratio of `_FURNITURE_SIMILARITY` or more.
     """
     key = letters(text)
-    if len(key) < FURNITURE_MIN_LETTERS:
+    if len(key) < _FURNITURE_MIN_LETTERS:
         return False
     matcher = difflib.SequenceMatcher(None, autojunk=False)
     matcher.set_seq2(key)
@@ -50,9 +50,9 @@ def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
             continue
         matcher.set_seq1(other)
         if (
-            matcher.real_quick_ratio() >= FURNITURE_SIMILARITY
-            and matcher.quick_ratio() >= FURNITURE_SIMILARITY
-            and matcher.ratio() >= FURNITURE_SIMILARITY
+            matcher.real_quick_ratio() >= _FURNITURE_SIMILARITY
+            and matcher.quick_ratio() >= _FURNITURE_SIMILARITY
+            and matcher.ratio() >= _FURNITURE_SIMILARITY
         ):
             return True
     return False
@@ -77,7 +77,7 @@ def strip_furniture(
     """
 
     def zone(page: Page, line: Line) -> str | None:
-        if line.y < TOP_ZONE * page.height:
+        if line.y < _TOP_ZONE * page.height:
             return "top"
         if line.y > bottom_zone * page.height:
             return "bottom"
@@ -89,7 +89,7 @@ def strip_furniture(
             for line in p.lines
             if (where := zone(p, line))
             for s in line.segments
-            if len(letters(s.text)) >= FURNITURE_MIN_LETTERS
+            if len(letters(s.text)) >= _FURNITURE_MIN_LETTERS
         ]
         for p in pages
     }

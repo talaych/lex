@@ -1,63 +1,27 @@
 """Conversion of the static HTML explanatory notes of an Act into an `ExplanatoryNote`.
 
-The notes of a recent Act (most of those from 2016) are served as one page for each division,
-`<notes>/division/<k>/index.htm`, with the left-hand table of contents of every page listing all
-the divisions. `division_urls` reads that list from the first page, `article_hash` fingerprints a
-page for change detection, and `parse_html` converts the pages into an `ExplanatoryNote`.
+The notes of an Act can be served as one page for each division, `<notes>/division/<k>/index.htm`.
+The left-hand table of contents of every page lists all the divisions. `division_urls` reads that
+list from the first page, `article_hash` fingerprints a page for change detection, and
+`parse_html` converts the pages into an `ExplanatoryNote`. The item is the Act that the notes
+explain.
 
-The text of a page is its single `article`. Every other part of the page is furniture and is
-ignored. The pages are untrusted: they are parsed with a parser that loads nothing, only the
-elements and attributes named below are read, and scripts, styles and event handlers are never
-looked at. A link is kept as the text of its `href` and is never followed, and an image is kept as
-a resource that names its file.
+The text of a page is its single `article`. The rest of the page is furniture and is ignored. The
+pages are untrusted: they are parsed with a parser that loads nothing, only the elements that this
+module names are read, and a link is kept as the text of its `href` and never followed.
 
-How the article becomes a tree (`ExplanatoryNote.body`):
+The article becomes a tree (`ExplanatoryNote.body`) as follows:
 
-* The `h2` of class `title` is the division, a node of kind `DIVISION` with the address
-  `<note id>/division/<k>`. Text that comes before the first heading is its own.
-* An `h2` or `h3` that names a Part (`Part 2: Title`), a Chapter or a Schedule is a container of
-  that kind, and any other `h2` or `h3` (`Neighbourhood planning`) is a container of kind
-  `CROSSHEADING`. A Chapter is nested in the Part before it. A Part of a Schedule is nested in
-  that Schedule.
-* An `h4`, and an `h2` or `h3` that names a section or a schedule paragraph, is a unit of
-  commentary: a node of kind `PROVISION` that holds the text up to the next heading. It is the
-  unit that is searched as one passage.
-* An `ol` is a run of numbered paragraphs, from its `start` (the value may carry a full stop,
-  `1642.`). Each is a node of kind `PARAGRAPH` and level 1, with the number and the address
-  `<note id>/paragraph/<n>`. The numbers run on from one `ol` to the next across the whole note.
-  The oldest pages type the number in a `p` (`7. Section 1 applies`), or in a `span` of class
-  `number`; both are read as numbered paragraphs.
-* `ul` and nested `ol` are lists, `table` is a table, a paragraph or any other text is a
-  paragraph, a footnote reference (`span.FootnoteReference`) is a reference to the footnote that
-  the page's `div.footnotes` holds, and an `img` that is not the site's icon for a link that opens
-  a new window is an image. An `h5`, and a heading that begins `New` (`New section 292A`), name
-  provisions that the Act inserts into another enactment. They are kept as a bold line of the
-  commentary that they are in and are never joined to a provision.
+* The `h2` of class `title` is the division, a node of kind `DIVISION`.
+* An `h2` or `h3` that names a Part, a Chapter or a Schedule is a container of that kind.
+* An `h4`, or an `h2` or `h3` that names a section, is a unit of commentary, a `PROVISION` node.
+* An `ol` is a run of numbered paragraphs, each a `PARAGRAPH` node of level 1.
+* Other elements become lists, tables, paragraphs, footnote references and images.
 
-How a heading joins to the provisions of the item (`heading_refs`): the heading must be, as a
-whole, a label of one of these shapes, followed by a colon or a spaced dash and a title, or by
-nothing:
-
-    Section N                    Sections N to M     Sections N-M     Sections N, M and K
-    Section N and Schedule M     Schedule N          Part N           Chapter N
-    Paragraph N                  Paragraphs N to M
-
-A number is digits with up to three capital letters (`292A`). Each group in a label is a link of
-kind `HEADING`, to the URI that the item and the context give it (`section/N`, `schedule/N`,
-`part/N`, `part/P/chapter/N` or `chapter/N`, `schedule/S/part/N` inside a Schedule, and
-`schedule/S/paragraph/N`). The context is the Part and the Schedule that the headings before it
-and the title of the division have named. It is reset by each division, by a section heading
-(which ends a Schedule) and by a Part of the Act (which ends a Schedule). A link resolves only
-when its URI is one of the provisions of the item that the caller gives. A `Paragraph` heading
-needs the Schedule of its context and a provision of the item, and otherwise joins the item as a
-whole. Any other heading, such as one with no number, a Roman numeral, `Clause`, `Article` or
-`Regulation`, an amended Act's name or `Part 1 of new Schedule 4A`, takes the links of the nearest
-open Part, Chapter or Schedule heading that joined (the same links, with that heading as `raw`),
-and joins the item as a whole if there is none. Every passage under a heading takes the links of
-that heading.
-
-Departures from the schema of the pages are logged as warnings and never raise. Only a set of pages
-with no `article` at all raises `NoArticleError`.
+`_Converter` gives the rules in detail. How a heading is linked to the provisions of the item is
+described at `split_heading` and `heading_refs`. Departures from the schema of the pages are
+logged as warnings and never raise. Only a set of pages with no `article` at all raises
+`NoArticleError`.
 """
 
 from __future__ import annotations
@@ -105,19 +69,61 @@ from model.legislation import Footnote
 from model.provision import Content, Provision, ProvisionKind
 from utils.hashing import content_hash
 
-__all__ = [
-    "HeadingContext",
-    "NoArticleError",
-    "article_hash",
-    "division_urls",
-    "heading_refs",
-    "item_ref",
-    "parse_html",
-    "split_heading",
-]
-
-_MAX_DIVISIONS = 500  # no real note has more than a few dozen
+# The most division pages that a note may have. A link to a higher number is not followed.
+_MAX_DIVISIONS = 500
+# Runs of whitespace, which are folded to one space.
 _WS = re.compile(r"\s+")
+# The path of a division page, `/ukpga/2022/12/notes/division/3/index.htm`: `base` is the path up
+# to `division/` and `k` is the number of the division.
+_DIVISION_PATH = re.compile(r"^(?P<base>.*/notes/division/)(?P<k>\d+)/index\.htm$")
+
+# The pieces of a heading label (see `split_heading`). They are plain strings because the patterns
+# below are built from them.
+# A number: digits and up to three capital letters (`5`, `292A`).
+_NUMBER = r"\d+[A-Z]{0,3}"
+# A number, or two numbers with `to` or a dash between them (`70 to 74`, `70-74`).
+_RANGE = rf"{_NUMBER}(?:\s*(?:(?i:to)|[-–—])\s*{_NUMBER})?"
+# One or more ranges, separated by a comma or `and` (`5, 6 and 8`).
+_ITEMS = rf"{_RANGE}(?:\s*(?:,|(?i:and)|,\s*(?i:and))\s*{_RANGE})*"
+# The name of a kind of unit, in any case (`Section`, `Sections`, `Part`, ...).
+_WORD = r"(?i:sections?|schedules?|parts?|chapters?|paragraphs?)"
+# A unit name and its numbers (`Sections 5 to 7`).
+_GROUP = rf"{_WORD}\s+{_ITEMS}"
+# A label: one or more groups, separated by a comma or `and` (`Section 5 and Schedule 2`).
+_LABEL = re.compile(rf"{_GROUP}(?:\s*(?:,|(?i:and)|,\s*(?i:and))\s*{_GROUP})*")
+# The unit name (`word`) and numbers (`items`) of one group.
+_GROUP_PARTS = re.compile(rf"(?P<word>{_WORD})\s+(?P<items>{_ITEMS})")
+# The first (`start`) and last (`end`) number of one range.
+_RANGE_PARTS = re.compile(rf"(?P<start>{_NUMBER})(?:\s*(?:(?i:to)|[-–—])\s*(?P<end>{_NUMBER}))?")
+# What separates a label from its title: a colon, or a dash with a space each side.
+_SEPARATOR = re.compile(r"\s*:\s*|\s+[-–—]\s+")
+# The start of a heading about provisions that the Act inserts into another enactment, such as
+# `New section 292A`.
+_NEW = re.compile(r"new\b", re.IGNORECASE)
+
+# The `type` of an `ol` (`a`, `A`, `i`, `I`, `1`) and the list type that it gives.
+_LIST_TYPES = {"a": "alpha", "A": "alphaUpper", "i": "roman", "I": "romanUpper", "1": "arabic"}
+# Inline elements that are read as strong and as emphasised text.
+_STRONG = frozenset({"strong", "b"})
+_EMPHASIS = frozenset({"em", "i", "cite"})
+# Elements that are never read: scripts, styles and other embedded content.
+_SKIP = frozenset({"script", "style", "noscript", "iframe", "object", "embed", "template", "svg"})
+# Heading elements, and block elements that hold other blocks, which are converted as blocks and
+# not as inline runs.
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_CONTAINERS = frozenset(
+    {"div", "section", "header", "blockquote", "center", "figure", "address", "pre", "article"}
+)
+# A paragraph number typed at the start of a paragraph: `7. Section 1 applies`.
+_TYPED_NUMBER = re.compile(r"(\d{1,4})\.\s+(?=\S)")
+# A date as printed on a page: `29th September 2016`.
+_DATE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})")
+# The kind of container that a heading naming a Part, Chapter or Schedule makes, and its tag.
+_CONTAINER_KINDS = {
+    "part": (ProvisionKind.PART, "Part"),
+    "chapter": (ProvisionKind.CHAPTER, "Chapter"),
+    "schedule": (ProvisionKind.SCHEDULE, "Schedule"),
+}
 
 
 class NoArticleError(ValueError):
@@ -179,9 +185,6 @@ def article_hash(page: bytes) -> str:
     return content_hash(_article_text(article).encode("utf-8"))
 
 
-_DIVISION_PATH = re.compile(r"^(?P<base>.*/notes/division/)(?P<k>\d+)/index\.htm$")
-
-
 def division_urls(first: bytes, url: str) -> list[str]:
     """Returns the addresses of every division page of an explanatory note, from the first.
 
@@ -219,18 +222,7 @@ def division_urls(first: bytes, url: str) -> list[str]:
     return [f"{base}{k}/index.htm" for k in sorted(numbers)]
 
 
-# ---- Headings and their joins -----------------------------------------------------------------
-
-_NUMBER = r"\d+[A-Z]{0,3}"
-_RANGE = rf"{_NUMBER}(?:\s*(?:(?i:to)|[-–—])\s*{_NUMBER})?"
-_ITEMS = rf"{_RANGE}(?:\s*(?:,|(?i:and)|,\s*(?i:and))\s*{_RANGE})*"
-_WORD = r"(?i:sections?|schedules?|parts?|chapters?|paragraphs?)"
-_GROUP = rf"{_WORD}\s+{_ITEMS}"
-_LABEL = re.compile(rf"{_GROUP}(?:\s*(?:,|(?i:and)|,\s*(?i:and))\s*{_GROUP})*")
-_GROUP_PARTS = re.compile(rf"(?P<word>{_WORD})\s+(?P<items>{_ITEMS})")
-_RANGE_PARTS = re.compile(rf"(?P<start>{_NUMBER})(?:\s*(?:(?i:to)|[-–—])\s*(?P<end>{_NUMBER}))?")
-_SEPARATOR = re.compile(r"\s*:\s*|\s+[-–—]\s+")
-_NEW = re.compile(r"new\b", re.IGNORECASE)
+# ---- Headings and their links -----------------------------------------------------------------
 
 
 class _Target(NamedTuple):
@@ -243,24 +235,20 @@ class _Target(NamedTuple):
 
 @dataclass(frozen=True)
 class HeadingContext:
-    """What the headings so far say about where a heading is.
+    """What the headings so far say about where a heading is: the Part and the Schedule."""
 
-    Attributes:
-        part: The number of the Part of the Act that the commentary is in, if one has been named.
-        schedule: The number of the Schedule that the commentary is in, if one has been named.
-    """
-
-    part: str | None = None
-    schedule: str | None = None
+    part: str | None = None  # the number of the Part of the Act that the commentary is in
+    schedule: str | None = None  # the number of the Schedule that the commentary is in
 
     def after(self, text: str, level: int = 2) -> HeadingContext:
         """Returns the context after a heading.
 
-        A section or Chapter heading ends a Schedule, and a Schedule heading of the second or third
-        level starts one (a fourth-level `Schedule 1: ...` is the commentary on a Schedule that a
-        section introduces, and holds no paragraphs of its own). A Part heading starts a Part of
-        the Act and ends a Schedule, unless a Schedule is open and the heading is below the second
-        level, when it is a Part of that Schedule. Any other heading changes nothing.
+        * A section or Chapter heading ends a Schedule.
+        * A Schedule heading of level 2 or 3 starts a Schedule. At level 4 or more it changes
+          nothing.
+        * A Part heading starts a Part of the Act and ends a Schedule. If a Schedule is open and the
+          level is more than 2, it is a Part of that Schedule and changes nothing.
+        * Any other heading changes nothing.
 
         Args:
             text: The heading.
@@ -284,8 +272,11 @@ class HeadingContext:
 def split_heading(text: str) -> tuple[str | None, str]:
     """Splits a heading into its label and its title.
 
-    The label is what comes before the first colon or spaced dash, and is returned only if the
-    whole of it is of one of the shapes listed in the module docstring.
+    The label is what comes before the first colon or spaced dash. It is returned only if the
+    whole of it names units in one of these ways, where each number is digits with up to three
+    capital letters (`292A`): `Section 5`, `Sections 5 to 7`, `Sections 5-7`, `Sections 5, 6 and
+    8`, `Section 5 and Schedule 2`, `Schedule 3`, `Part 2`, `Chapter 1`, `Paragraph 4` or
+    `Paragraphs 4 to 6`. A heading that is only a label has an empty title.
 
     Args:
         text: The heading, as printed.
@@ -341,7 +332,7 @@ def _address(
 
 
 def item_ref(item: LegislationId, raw: str | None = None) -> ProvisionRef:
-    """Returns the link that joins a passage to the item as a whole."""
+    """Returns the link of a passage to the item as a whole."""
     return ProvisionRef(uri=item.id_uri, via=JoinKind.ITEM, raw=raw)
 
 
@@ -353,16 +344,19 @@ def heading_refs(
 ) -> list[ProvisionRef]:
     """Returns the links that a heading makes to the provisions of an item.
 
-    Nothing is guessed: a heading joins only when it is of one of the shapes in the module
-    docstring, and a link resolves only when its URI is one of `known`.
+    Nothing is guessed. A heading links only when its label is of a shape that `split_heading`
+    describes, and a link resolves only when its URI is one of `known`. Each number in the label
+    gives a link of kind `HEADING`, to the URI that the item and the context give it:
+    `section/5`, `schedule/3`, `part/2` (`schedule/3/part/2` inside a Schedule), `chapter/1`
+    (`part/2/chapter/1` inside a Part) and `schedule/3/paragraph/4`.
 
     Args:
         text: The heading, as printed (`Section 3: Protected rent debt`).
         item: The item that the note belongs to.
         context: The Part and Schedule that the headings before this one name.
         known: The `/id/` URIs of the provisions of the item, as held in `Provision.uri`. None
-            if they are not known, so that no link is resolved and a `Paragraph` heading that
-            has a Schedule in its context is a link that is not yet checked.
+            if they are not known. Then no link is resolved, and a `Paragraph` heading that has
+            a Schedule in its context gives a link that has not been checked against the item.
 
     Returns:
         A link of kind `HEADING` for each number in the label. A `Paragraph` heading that has no
@@ -414,29 +408,13 @@ class _Node:
     unit: bool = False  # a unit of commentary: it holds text and no headings
 
 
-_LIST_TYPES = {"a": "alpha", "A": "alphaUpper", "i": "roman", "I": "romanUpper", "1": "arabic"}
-_STRONG = frozenset({"strong", "b"})
-_EMPHASIS = frozenset({"em", "i", "cite"})
-_SKIP = frozenset({"script", "style", "noscript", "iframe", "object", "embed", "template", "svg"})
-_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
-_CONTAINERS = frozenset(
-    {"div", "section", "header", "blockquote", "center", "figure", "address", "pre", "article"}
-)
-_TYPED_NUMBER = re.compile(r"(\d{1,4})\.\s+(?=\S)")
-_DATE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})")
-_KINDS = {
-    "part": (ProvisionKind.PART, "Part"),
-    "chapter": (ProvisionKind.CHAPTER, "Chapter"),
-    "schedule": (ProvisionKind.SCHEDULE, "Schedule"),
-}
-
-
 def _text(element: html.HtmlElement) -> str:
     """Returns the text of an element with whitespace folded."""
     return _WS.sub(" ", element.text_content()).strip()
 
 
 def _class(element: html.HtmlElement) -> set[str]:
+    """Returns the class names of an element."""
     return set((element.get("class") or "").split())
 
 
@@ -476,7 +454,12 @@ def _has_text(runs: Sequence[Inline]) -> bool:
 
 
 class _Converter:
-    """Converts the pages of one explanatory note: it holds what is shared between the divisions."""
+    """Converts the pages of one explanatory note.
+
+    It holds what the divisions share (footnotes, resources and the paragraph numbers) and, for the
+    division being converted, the stack of nodes that are open. Each heading closes the nodes that
+    it does not nest in, and then opens a node of its own.
+    """
 
     def __init__(
         self, item: LegislationId, known: AbstractSet[str], drift: _Drift, urls: Sequence[str]
@@ -502,7 +485,12 @@ class _Converter:
     # ---- division -----------------------------------------------------------------------------
 
     def division(self, article: html.HtmlElement, root: html.HtmlElement, index: int) -> _Node:
-        """Converts the article of one page into a division node."""
+        """Converts the article of one page into a division node.
+
+        The division is a node of kind `DIVISION` titled by the `h2` of class `title`, with the
+        address `<note id>/division/<k>`. Text that comes before the first heading is its own. The
+        heading context starts afresh for each division.
+        """
         url = self.urls[index] if index < len(self.urls) else ""
         found = _DIVISION_PATH.match(urlsplit(url).path)
         self.page = int(found.group("k")) if found else index + 1
@@ -580,7 +568,18 @@ class _Converter:
         )
 
     def _heading(self, element: html.HtmlElement, level: int) -> None:
-        """Opens a container or a unit for a heading, or notes a heading about another Act."""
+        """Opens a container or a unit for a heading, or notes a heading about another Act.
+
+        An `h2` or `h3` that names a Part, a Chapter or a Schedule opens a container of that kind.
+        A Chapter is nested in the Part before it, and a Part of a Schedule in that Schedule. Any
+        other `h2` or `h3` (`Neighbourhood planning`) opens a container of kind `CROSSHEADING`.
+        An `h4`, or an `h2` or `h3` that names a section or a schedule paragraph, opens a unit of
+        commentary, which holds the text up to the next heading. An `h5`, and a heading that
+        begins `New` (`New section 292A`), name provisions that the Act inserts into another
+        enactment. They are kept as a bold line of the commentary that they are in, and are never
+        linked to a provision. A heading that gives no links takes those of the nearest open
+        heading that has them.
+        """
         text = _text(element)
         if not text:
             return
@@ -593,7 +592,7 @@ class _Converter:
             while len(self.stack) > 1 and self.stack[-1].unit:
                 self.stack.pop()
         else:
-            kind, tag = _KINDS.get(
+            kind, tag = _CONTAINER_KINDS.get(
                 first.kind if first else "", (ProvisionKind.CROSSHEADING, "Heading")
             )
             node = self._heading_node(text, level, kind, tag)
@@ -609,7 +608,10 @@ class _Converter:
         self.context = self.context.after(text, level)
 
     def _enclosing_refs(self) -> list[ProvisionRef]:
-        """Returns the links of the nearest open heading that joins, else the item's own link."""
+        """Returns the links of the nearest open heading that has heading links.
+
+        If no open heading has them, the result is the link to the item as a whole.
+        """
         for node in reversed(self.stack):
             if node.refs and node.refs[0].via is JoinKind.HEADING:
                 return node.refs
@@ -633,7 +635,12 @@ class _Converter:
     # ---- numbered paragraphs ------------------------------------------------------------------
 
     def _numbered(self, element: html.HtmlElement) -> None:
-        """Converts an `ol` of the article: each `li` is a numbered paragraph."""
+        """Converts an `ol` of the article: each `li` is a numbered paragraph.
+
+        The first number is the `start` of the `ol`, which may carry a full stop (`1642.`), or else
+        the number after the last paragraph. The numbers run on from one `ol` to the next across
+        the whole note.
+        """
         start = _integer(element.get("start"))
         if start is None:
             start = (self.last_number or 0) + 1
@@ -648,7 +655,7 @@ class _Converter:
                 self.stack[-1].content.extend(self._block(child))
 
     def _typed_number(self, element: html.HtmlElement) -> tuple[int, list[Content]] | None:
-        """Reads a `p` whose number is printed in it, as `7. Text` or in a `span.number`."""
+        """Reads a `p` whose number is typed in it, as `7. Text` or in a `span.number`."""
         lead = next(iter(element), None)
         if lead is not None and lead.tag == "span" and "number" in _class(lead):
             number = _integer(_text(lead))
@@ -792,6 +799,7 @@ class _Converter:
         )
 
     def _rows(self, parent: html.HtmlElement, only: html.HtmlElement | None = None) -> list[Row]:
+        """Converts the `tr` children of an element into rows, or only the row `only` if given."""
         rows = []
         for tr in [only] if only is not None else parent:
             if tr.tag != "tr":

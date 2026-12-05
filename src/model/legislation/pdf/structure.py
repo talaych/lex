@@ -48,11 +48,11 @@ from model.registry import Category
 
 # A label may skip this many numbers ahead of the last one of its level, as a recognition error
 # can lose a number.
-MAX_SKIP = 4
+_MAX_SKIP = 4
 # At least this many `Article N` headings on their own make a document article-style.
-ARTICLE_STYLE_MIN = 3
+_ARTICLE_STYLE_MIN = 3
 # A heading is shorter than this and does not end in punctuation.
-HEADING_MAX_CHARS = 90
+_HEADING_MAX_CHARS = 90
 _HEADING_END = re.compile(r"(?<!\betc)\.$|[;,:—-]$")  # a title may end in "etc."
 _SPACED_CAPITALS = re.compile(r"^(?:\S ){4,}\S[.:]?$")
 _CONTAINERS = (
@@ -210,7 +210,7 @@ def _is_article_style(chunks: list[Chunk]) -> bool:
         label = read_label(chunk.text) if chunk.kind == "text" else None
         if label is not None and label.number.startswith("Article") and not label.rest:
             headings += 1
-    return headings >= ARTICLE_STYLE_MIN
+    return headings >= _ARTICLE_STYLE_MIN
 
 
 def _footnote(id_: str, chunk: Chunk) -> Footnote:
@@ -232,14 +232,14 @@ def _is_heading(chunk: Chunk) -> bool:
         return True
     return (
         chunk.kind == "text"
-        and len(chunk.text) < HEADING_MAX_CHARS
+        and len(chunk.text) < _HEADING_MAX_CHARS
         and not _HEADING_END.search(chunk.text)
     )
 
 
 def container(text: str) -> tuple[str, ProvisionKind, re.Match[str]] | None:
     """Reads a part, chapter or schedule heading, if the whole text is one."""
-    if len(text) >= HEADING_MAX_CHARS:
+    if len(text) >= _HEADING_MAX_CHARS:
         return None
     flat = text.replace(" ", "") if _SPACED_CAPITALS.match(text) else text
     if _RUNNING_TEXT.search(flat):
@@ -390,7 +390,7 @@ class _Reader:
             n = leading_int(number)
             if n == self.last[1]:
                 return (1, number) if number[-1:].isalpha() else None
-            return (1, number) if self.last[1] < n <= self.last[1] + MAX_SKIP else None
+            return (1, number) if self.last[1] < n <= self.last[1] + _MAX_SKIP else None
         if not self.stack:
             return None
         if level == 2:
@@ -601,7 +601,7 @@ class _Reader:
             (
                 i
                 for i, b in enumerate(blocks)
-                if isinstance(b, Paragraph) and len(b.runs[0].text) >= HEADING_MAX_CHARS  # type: ignore[union-attr]
+                if isinstance(b, Paragraph) and len(b.runs[0].text) >= _HEADING_MAX_CHARS  # type: ignore[union-attr]
             ),
             len(blocks),
         )
