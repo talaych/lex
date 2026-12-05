@@ -8,7 +8,8 @@ the PDF draws them. Its own layout analysis is not used. A page is read in three
    unreliable there, while the drawing order is the order the words were recognised in.
 2. A row is cut into segments where the horizontal gap between characters is wide, and where a
    justified page's right edge is crossed, so that margin notes, columns and table cells come out
-   as separate segments of a line instead of running into the text.
+   as separate segments of a line instead of running into the text. The segments of a line are
+   put in left-to-right order.
 3. Each segment's text is built with a space wherever the gap is that of a word.
 
 `Page` and `Line` hold the result. A page also records whether images cover it, which
@@ -23,8 +24,10 @@ import statistics
 from collections import Counter
 from collections.abc import Iterator
 
-from pdfminer.high_level import extract_pages
+from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LTChar, LTImage, LTPage
+from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+from pdfminer.pdfpage import PDFPage
 from pydantic import BaseModel, ConfigDict
 
 # Characters whose vertical centres are within this fraction of the font size share a row.
@@ -125,12 +128,25 @@ def read_pages(pdf: bytes, *, max_pages: int | None = None) -> list[Page]:
     try:
         return [
             _read_page(page, number)
-            for number, page in enumerate(
-                extract_pages(io.BytesIO(pdf), laparams=None, maxpages=max_pages or 0), 1
-            )
+            for number, page in enumerate(_layout_pages(io.BytesIO(pdf), max_pages or 0), 1)
         ]
     except Exception as e:  # pdfminer raises many types for a damaged file
         raise ValueError(f"cannot read the PDF: {e}") from e
+
+
+def _layout_pages(file: io.BytesIO, max_pages: int) -> Iterator[LTPage]:
+    """Yields pdfminer's page objects with their characters in the order the PDF draws them.
+
+    `pdfminer.high_level.extract_pages` runs pdfminer's layout analysis even when it is given no
+    `laparams`. This uses the page aggregator directly, with no `laparams`, so no characters are
+    regrouped or reordered.
+    """
+    manager = PDFResourceManager()
+    device = PDFPageAggregator(manager, laparams=None)
+    interpreter = PDFPageInterpreter(manager, device)
+    for page in PDFPage.get_pages(file, maxpages=max_pages):
+        interpreter.process_page(page)
+        yield device.get_result()
 
 
 def _read_page(page: LTPage, number: int) -> Page:
@@ -147,7 +163,12 @@ def _read_page(page: LTPage, number: int) -> Page:
     rows = _rows(chars)
     cut = _right_edge(rows)
     lines = [
-        Line(page=number, y=page.height - mid, segments=_segments(row, cut)) for mid, row in rows
+        Line(
+            page=number,
+            y=page.height - mid,
+            segments=sorted(_segments(row, cut), key=lambda segment: segment.x0),
+        )
+        for mid, row in rows
     ]
     lines.sort(key=lambda line: line.y)
     return Page(
