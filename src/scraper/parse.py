@@ -27,8 +27,8 @@ from model.fingerprint import Fingerprint, diff, fingerprint
 from model.legislation import Source, SourceKind
 from scraper.http import SITE
 from scraper.report import ChangeKind, ItemChange
-from scraper.store.raw import RawStore
 from scraper.store.state import ItemRecord
+from utils.blobs import RawStore
 
 # Identifies the conversion. An item parsed with another value is pending a parse. It is raised
 # whenever a change to the model or the parser can alter the output. A change to the fingerprint

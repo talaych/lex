@@ -36,8 +36,8 @@ from model.identity import normalise_uri
 from model.legislation import AssociatedDocument, Legislation, Source, SourceKind
 from model.pdf.select import choose_pdf
 from scraper.http import FetchError, Fetcher
-from scraper.store.raw import RawStore
 from scraper.store.state import ItemRecord
+from utils.blobs import RawStore
 
 logger = logging.getLogger(__name__)
 

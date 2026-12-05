@@ -23,8 +23,8 @@ from scraper.feeds.snapshot import take_snapshot
 from scraper.http import Fetcher
 from scraper.report import ChangeKind, RunReport
 from scraper.scraper import Scraper
-from scraper.store.raw import open_raw_store
 from scraper.store.state import State
+from utils.blobs import open_raw_store
 
 _SCOPED_COMMANDS = ("discover", "fetch", "parse", "index", "run")  # the commands that take a scope
 

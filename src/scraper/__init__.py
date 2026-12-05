@@ -17,7 +17,7 @@ fetches an item and parses it straight away, and anything still pending a parse 
 
 The state is in two places:
 
-* The raw store (`store.raw`) holds downloaded files and the parsed model of each item (gzipped
+* The raw store (`utils.blobs`) holds downloaded files and the parsed model of each item (gzipped
   JSON, which the index stage and the API read), all named by the hash of their content. Only the
   latest of each is kept. The downloaded files are the source of truth; everything else can be
   rebuilt from them.
@@ -38,7 +38,7 @@ serialise differently from one request to the next.
     fetch.py           the fetch stage: one item to raw files
     parse.py           the parse stage: raw files to a model, a fingerprint and a change
     report.py          what a run did to each item, and the counts for the run
-    store/             the raw store and the state database
+    store/             the state database (the raw store is `utils.blobs`)
     scraper.py         `Scraper`, which runs the stages
     cli.py             the command line
 

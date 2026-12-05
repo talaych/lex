@@ -35,8 +35,8 @@ from scraper.fetch import Outcome, fetch_item
 from scraper.http import Fetcher
 from scraper.parse import PARSE_VERSION, parse_item
 from scraper.report import ChangeKind, ItemChange, RunReport
-from scraper.store.raw import RawStore
 from scraper.store.state import ItemRecord, State
+from utils.blobs import RawStore
 
 log = logging.getLogger(__name__)
 

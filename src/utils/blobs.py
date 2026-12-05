@@ -1,6 +1,7 @@
-"""The raw store: immutable files named by the hash of their content.
+"""Content-addressed blob stores: immutable files named by the hash of their content.
 
-It holds the downloaded XML and PDFs and the parsed models.
+The scraper keeps the downloaded XML and PDFs and the parsed models in one, and the API reads the
+parsed models from it.
 
 Naming by content makes a write idempotent and safe to repeat, and lets a reader hold a file
 while a newer one is written. Only the latest file of each kind for an item is kept: the caller
