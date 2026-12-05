@@ -1,8 +1,8 @@
 """Maintainer-facing scraper that copies legislation.gov.uk and builds the index from it.
 
 The package is for those who maintain the index and is not part of the user-facing API. It
-depends on `model`, `index` and `utils`, and `api` never imports it. It does not know how the index is
-stored: it hands parsed models to `index.Index`.
+depends on `model`, `index` and `utils`, and `api` never imports it. It does not know how the index
+is stored: it hands parsed models to `index.Index`.
 
 Work flows through these stages. Bulk scraping and update scraping differ only in the first; the
 rest is shared:
@@ -11,26 +11,25 @@ rest is shared:
     fetch        download each item's raw source (CLML, or its PDF if it has no CLML text)
     transcribe   decide how each PDF is read, and have a vision model transcribe those that need it
     parse        convert the raw source into the model and compare it with what was parsed before
-    fetch explanatory notes
-                 download each item's explanatory notes, memoranda and policy notes (XML, HTML or
-                 PDF, as the site holds them), keeping a hash of each so that only what changed is
-                 stored again
-    parse explanatory notes
-                 convert the explanatory notes into `ExplanatoryNote` models, linked to the
-                 provisions of the item's own parsed model
     index        write the items whose parsed model the index does not hold as it is now, embedding
                  the texts that need it, in batches across items
+
+Three more stages work on an item's explanatory notes (the notes of an Act, the memoranda of an
+instrument and the policy notes of a Scottish one). The fetch downloads them, as XML, HTML or PDF
+as the site holds them, and keeps a hash of each so that only what changed is stored again. The
+parse converts them into `ExplanatoryNote` models, linked to the provisions of the item's own parsed
+model. The index writes them to the notes collection.
 
 Each stage reads and writes durable state, so a stage can run on its own, be interrupted and
 resumed, and be repeated without effect. `Scraper.run` discovers first; then each worker thread
 fetches an item and parses it straight away (an item with a PDF waits for the transcribe stage,
 which is the only one that pays for a model), and anything still pending a parse is parsed last.
-The explanatory notes stages follow, because an explanatory note is joined to the provisions of the
+The explanatory notes stages follow, because an explanatory note is linked to the provisions of the
 item it belongs to. An item's explanatory notes have their own state, failure count and lease
-(`item.notes_*` and the `note` table), so an explanatory notes failure never demotes the item's
-other stages. The explanatory notes fetch is driven by the notes that the item's metadata lists, by
-the publication log of associated documents, which update discovery reads, and by an optional slow
-sweep of the notes fetched longest ago.
+(`item.notes_*` and the `note` table), so a failure in them never demotes the item's other stages.
+The notes fetch is driven by the notes that the item's metadata lists, by the publication log of
+associated documents (which update discovery reads), and by an optional slow sweep of the notes
+fetched longest ago.
 
 The state is in two places:
 
@@ -54,8 +53,8 @@ serialise differently from one request to the next.
     http.py            the rate-limited HTTP client for legislation.gov.uk, and the download of the
                        PDFs that an item's metadata lists
     feeds/             the Atom feeds: listings, the publication log, the type facets
-    runner.py          `Runner`, the machinery that runs a stage (the run, the pool of worker
-                       threads, the failure records), which the stages derive from
+    runner.py          `Runner`, the code that runs a stage (the run, the pool of worker threads,
+                       the failure records), which the stages derive from
     legislation/       the stages of an item's legislation text: the work on one item (`fetch`,
                        `transcribe`, `parse`), the vision model client (`vision`), and
                        `LegislationStages`, which runs them (`stages`)

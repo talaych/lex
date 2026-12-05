@@ -48,8 +48,9 @@ class ItemRecord(BaseModel):
     dc_modified: dt.date | None = None  # the document's `dc:modified`
     version_label: str | None = None
 
-    # Transcription: the `pdf_hash` that the stage has decided how to read, and the `TranscriptionPolicy` that
-    # it decided under. A PDF is read from its text layer unless it has a transcript.
+    # Transcription: the `pdf_hash` that the stage has decided how to read, and the
+    # `TranscriptionPolicy` that it decided under. A PDF is read from its text layer unless it has
+    # a transcript.
     transcribed_hash: str | None = None
     transcribed_with: str | None = None
     transcribed_by: str | None = None  # the `VisionTranscriber.identity` that made the transcript
@@ -98,7 +99,7 @@ class ExplanatoryNoteRecord(BaseModel):
     date: dt.date | None = None  # of a PDF, as the metadata gives it
     fallback: bool = False  # a PDF of an Act's notes, used because it has no XML or HTML note
     marker: str | None = None  # the metadata's marker of the document: address, date and size
-    hash: str  # of what was fetched, which says whether the note changed
+    hash: str  # of what was fetched; a different hash means the note changed
     urls: list[str]  # the address of each raw file, in order
     raw_hashes: list[str]  # the raw files in the store, in the same order
     has_text: bool = False  # false for a PDF that has no usable text layer
@@ -140,9 +141,7 @@ _COPIED_FIELDS = tuple(
 
 
 # The fields of `ExplanatoryNoteRecord` that are columns of `note` of the same name.
-_EXPLANATORY_NOTE_FIELDS = tuple(
-    name for name in ExplanatoryNoteRecord.model_fields if name != "id"
-)
+EXPLANATORY_NOTE_FIELDS = tuple(name for name in ExplanatoryNoteRecord.model_fields if name != "id")
 
 
 def explanatory_notes_parse_key(notes_hash: str, model_hash: str, parse_version: str) -> str:

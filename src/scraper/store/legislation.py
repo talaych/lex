@@ -187,12 +187,12 @@ class LegislationState(StateBase):
 
         The item is created if it is not known, which is the case when the fetch followed a
         redirect to an id that discovery had not seen. The record's fetch fields (`stale`,
-        `fetched_at`, the hashes, `transcript_hash`, `pdf_marker`, `dc_modified`, `version_label`, `failures` and
-        `last_error`) are stored as they are, so the caller says whether the fetch succeeded or
-        the item is gone; the other fields of a known item are left alone. Each alias is recorded
-        as pointing at the item, and any item that was held under the alias's own id is removed,
-        with what an index target holds of it, since it is the same item. An alias equal to the
-        item's id is ignored.
+        `fetched_at`, the hashes, `transcript_hash`, `pdf_marker`, `dc_modified`, `version_label`,
+        `failures` and `last_error`) are stored as they are, so the caller says whether the fetch
+        succeeded or the item is gone; the other fields of a known item are left alone. Each alias
+        is recorded as pointing at the item, and any item that was held under the alias's own id
+        is removed, with what an index target holds of it, since it is the same item. An alias
+        equal to the item's id is ignored.
 
         Args:
             record: The record with its fetch fields set.

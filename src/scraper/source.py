@@ -98,9 +98,10 @@ def load_transcript(store: RawStore, transcript_hash: str) -> Transcript:
 
 
 def document_marker(document: AssociatedDocument) -> str:
-    """Returns the marker of an associated document: its address, date and size as the metadata gives them.
+    """Returns the marker of an associated document, made of its address, date and size.
 
-    The form is `<address>|<date>|<size>`, with an empty field for a value the metadata omits.
+    The three are as the metadata gives them. The form is `<address>|<date>|<size>`, with an
+    empty field for a value the metadata omits.
     """
     date = "" if document.date is None else document.date.isoformat()
     size = "" if document.size is None else str(document.size)
@@ -113,9 +114,9 @@ def explanatory_notes_marker(metadata: LegislationMetadata) -> str:
     It is a digest of the markers of the documents that
     `model.explanatory_notes.select.choose_explanatory_notes` chooses, in their order, so it
     changes when a note is added, withdrawn or replaced by a file with another date or size. It is
-    empty if the item has no notes. It says nothing of a note that changes in place, which has no
-    date or size in the metadata (XML and HTML notes): the publication log and the content hash
-    cover those.
+    empty if the item has no notes. It cannot show a change to a note in place, because an XML or
+    HTML note has no date or size in the metadata. The publication log and the content hash find
+    those changes.
 
     Args:
         metadata: The metadata of the item.

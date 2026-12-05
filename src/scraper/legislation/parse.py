@@ -4,9 +4,9 @@ A parse reads an item's CLML from the raw store (the record's `xml_hash`), conve
 `Legislation` with `model.legislation.clml.Parser`, fingerprints it (`model.fingerprint`), and
 compares the fingerprint with the one stored from the last parse. It also writes the parsed
 model, as gzipped JSON, to the raw store. The index stage and the API read that, so nothing is
-parsed again after this stage. The stage does not touch the network, so a parser change is applied to every item by
-parsing again. `parse_item` never deletes: the model file of an earlier parse is named in
-`ParseResult.superseded`, for the caller to delete once the state refers to the new one.
+parsed again after this stage. The stage does not touch the network, so a parser change is applied
+to every item by parsing again. `parse_item` never deletes: the model file of an earlier parse is
+named in `ParseResult.superseded`, for the caller to delete once the state refers to the new one.
 
 An item with no CLML text has a PDF as its source, and its body is built from that, on the item's
 CLML metadata (`model.legislation.pdf`). The body is read from the transcript that the transcribe

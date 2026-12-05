@@ -1,12 +1,13 @@
 """`ExplanatoryNoteStages`, the scraper stages of an item's explanatory notes.
 
 `fetch_explanatory_notes` downloads the explanatory notes, memoranda and policy notes that an
-item's metadata lists, `parse_explanatory_notes` converts them into `ExplanatoryNote` models,
-`index_explanatory_notes` writes them to the notes collection, and the update discovery of notes
-reads the log of associated documents. The work on one item's notes is in
-`scraper.explanatory_notes.fetch` and `parse`; the methods here claim the pending items, run that
-work in the pool, and record what it did in the notes state, which has a lease and failure count of
-its own.
+item's metadata lists. `parse_explanatory_notes` converts them into `ExplanatoryNote` models.
+`index_explanatory_notes` writes them to the notes collection. The update discovery of notes reads
+the log of associated documents.
+
+The work on one item's notes is in `scraper.explanatory_notes.fetch` and `parse`. The methods here
+claim the pending items, run that work in the pool, and record the result in the notes columns of
+the state database, which have a lease and failure count of their own.
 
 Nothing here imports `scraper.legislation`.
 """
@@ -37,7 +38,9 @@ from scraper.runner import Runner, _now
 from scraper.source import load_model
 from scraper.store.state import ExplanatoryNotesIndexedRecord, ItemRecord
 
-_EXPLANATORY_NOTES_CURSOR = "notes-log"
+# The name of the discovery cursor of the log of associated documents. The key of the scope is
+# added to it, as for the cursor of the legislation log.
+EXPLANATORY_NOTES_CURSOR = "notes-log"
 
 
 class ExplanatoryNoteStages(Runner):
@@ -60,24 +63,24 @@ class ExplanatoryNoteStages(Runner):
         """Fetches the explanatory notes, memoranda and policy notes of the items that need it.
 
         An item is pending if its metadata lists notes that have not been fetched (or lists none
-        and notes were), or its notes were marked as stale by an event of the publication log. A
-        stale item has every file requested again, PDFs included, though their markers are
-        unchanged (otherwise a PDF is downloaded only when its marker moves). A note that has
-        not changed, by the hash of its content, keeps its files and its parsed
-        model, and a note that the site no longer has is dropped with its files. An item that has
-        no notes on the site has no notes, which is not a failure. A request that fails after its
-        retries fails the item's notes only: its notes failure count goes up, the item's own
-        `failures` stay as they are, and the notes stay pending.
+        and notes were), or if an event of the publication log marked its notes as stale. A stale
+        item has every file requested again, PDFs included, even though their markers are
+        unchanged. Otherwise a PDF is downloaded only when its marker changes. A note whose content
+        hash is unchanged keeps its files and its parsed model. A note that the site no longer has
+        is dropped with its files. An item that has no notes on the site has no notes, which is
+        not a failure. A request that fails after its retries fails the item's notes only: its
+        notes failure count goes up, the item's own `failures` stay as they are, and the notes
+        stay pending.
 
         Args:
             scope: Only items in scope.
             limit: The most items to fetch, or None for all that are pending.
-            dry_run: Whether to decide and count only. Nothing is requested, stored or recorded;
-                the report counts the note documents that the metadata of the pending items lists.
+            dry_run: Whether to count only. Nothing is requested, stored or recorded; the report
+                counts the note documents that the metadata of the pending items lists.
             older_than: If set, the items that list notes and whose notes were last fetched longer
-                ago than this are pending too, and have every file requested again, PDFs included: a slow
-                sweep that looks at every note again, so that a change the publication log did
-                not report is found by its hash.
+                ago than this are pending too, and have every file requested again, PDFs
+                included. This is a slow sweep that looks at every note again, so that a change
+                the publication log did not report is found by its hash.
 
         Returns:
             The report.
@@ -87,7 +90,7 @@ class ExplanatoryNoteStages(Runner):
 
             def work(record: ItemRecord) -> bool:
                 # A note that the log named, or that the sweep revisits, has every file requested
-                # again, whatever its marker, and its hash says whether it changed.
+                # again, whatever its marker. Its hash is then compared to see whether it changed.
                 force = record.notes_stale or (
                     cutoff is not None
                     and record.notes_fetched_at is not None
@@ -136,8 +139,8 @@ class ExplanatoryNoteStages(Runner):
         Args:
             scope: Only items in scope.
             limit: The most items to parse, or None for all that are pending.
-            dry_run: Whether to decide and count only. Nothing is parsed or recorded; the report
-                counts the note documents that would be parsed.
+            dry_run: Whether to count only. Nothing is parsed or recorded; the report counts the
+                note documents that would be parsed.
 
         Returns:
             The report.
@@ -174,15 +177,19 @@ class ExplanatoryNoteStages(Runner):
         """Brings the explanatory notes collection up to date with the parsed notes.
 
         An item is pending if its notes are parsed as they are now and the collection has no
-        record of them for the current `notes_parsed_key` and spec, or if it no longer has notes
-        and the collection holds some. The key is made of the item's parsed model as well as its
-        notes, so a new parse of the item is pending here, and writing it changes the joins of the
-        passages to the item's provisions without embedding a text again. Each item's notes are
-        read from the raw store together with its parsed model, compared with what the collection
-        holds, and the texts that need embedding are embedded together across the batch. The
-        records of an item are written and replaced together, and an item with no notes left has
-        its records deleted. Each item that is written is recorded in the state; one that fails
-        is recorded as failed, with the notes failure count, and left pending.
+        record of them for the current `notes_parsed_key` and spec. It is also pending if it no
+        longer has notes and the collection holds some.
+
+        The key is made of the item's parsed model as well as its notes, so a new parse of the
+        item is pending here. Writing it changes the links of the passages to the item's
+        provisions, and no text is embedded again.
+
+        Each item's notes are read from the raw store together with its parsed model, and compared
+        with what the collection holds. The texts that need embedding are embedded together
+        across the batch. The records of an item are written and replaced together, and an item
+        with no notes left has its records deleted. Each item that is written is recorded in the
+        state. One that fails is recorded as failed, with the notes failure count, and left
+        pending.
 
         Args:
             scope: Only items in scope.
@@ -282,20 +289,20 @@ class ExplanatoryNoteStages(Runner):
     def _discover_explanatory_note_updates(
         self, scope: Scope, started: dt.datetime
     ) -> set[LegislationId]:
-        """Marks the items that the log of associated documents names as having a note event.
+        """Marks the items that the log of associated documents reports a note event for.
 
-        The window and the cursor are those of the legislation log, with a cursor of their own.
-        An event that concerns explanatory notes (`concerns_explanatory_notes`), whether it
-        publishes or withdraws one, marks the item as needing a fetch, so that the metadata that
-        lists its notes is fresh, and marks its notes as needing an explanatory notes fetch, which
-        finds out by the content hash what changed. A withdrawal is not acted on from the event: the
-        explanatory notes fetch finds that the site no longer serves the note and drops it. The
-        cursor moves only when the whole window has been read.
+        It reads the same window of the log as the legislation discovery, but keeps its own cursor.
+        An event about explanatory notes (`concerns_explanatory_notes`) does two things, whether it
+        publishes a note or withdraws one. It marks the item as needing a fetch, so that the
+        metadata that lists its notes is up to date. It also marks the item's notes as needing a
+        notes fetch, which compares content hashes to find what changed. A withdrawal is not
+        handled from the event itself: the notes fetch finds that the site no longer serves the
+        note and drops it. The cursor moves only after the whole window has been read.
 
         Returns:
             The items named.
         """
-        cursor = f"{_EXPLANATORY_NOTES_CURSOR}/{scope.key}"
+        cursor = f"{EXPLANATORY_NOTES_CURSOR}/{scope.key}"
         stored = self._state.get_cursor(cursor)
         since = (dt.datetime.fromisoformat(stored) if stored else started) - dt.timedelta(
             days=self._settings.update_lookback_days

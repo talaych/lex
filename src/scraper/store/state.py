@@ -9,7 +9,7 @@ One row per item holds the hashes that mark how far each stage has got. What is 
 comparison, not a queue, and because the comparison is between stored values, a stage that is
 interrupted leaves the item pending and nothing else to repair.
 
-`State` is made of the parts that the layout of `scraper.store` names:
+`State` is assembled from these parts, which are modules of `scraper.store`:
 
     `StateBase`               the connections, the migration and the lease (`base`)
     `LegislationState`        the fetch, transcribe, parse and index stages of an item's

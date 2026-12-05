@@ -9,30 +9,36 @@
 
 The stage commands and `run` take the scope (`--types`, `--years FIRST-LAST`, `--ids`,
 `--include-eu`), `--limit` (not `discover`), and for `discover` and `run` the mode
-(`--mode full|listing|update`). `fetch` also takes `--refresh-pdf`. `transcribe` decides how each
-PDF is read (`LEX_TRANSCRIPTION_POLICY`, `only_unusable_text` or `all_scanned`) and has a vision
-model transcribe the ones that it reads, with the endpoint and key of the embeddings
-(`AZURE_OPENAI_PDF_ENDPOINT` and `AZURE_OPENAI_PDF_API_KEY` if the model is on another resource);
-its `--dry-run` counts the items and pages that would be sent, and `--redo` transcribes again the
-PDFs whose transcript another model, effort or prompt made. `fetch-explanatory-notes` fetches the
-explanatory notes, memoranda and policy notes of the items (an item's explanatory notes are pending
-when its metadata lists notes not yet fetched or the publication log named them, which `discover
---mode update` reads); its `--dry-run` counts the note documents that the pending items list, and
-`--older-than DAYS` also takes the items whose notes were last fetched longer ago than that, a
-sweep that finds changes by the content hash. `parse-explanatory-notes` converts the fetched
-explanatory notes, resolving their links against the item's parsed model, and takes `--dry-run`.
-`run` fetches and parses the explanatory notes after the items. `index` takes `--no-dense` (sparse
-vectors only) and `--dry-run` (count the records and tokens that would be embedded).
-`index-explanatory-notes` does the same for the explanatory notes collection
-(`LEX_AUXILIARY_INDEX_NAME`, by default `lex_auxiliary`): it indexes the explanatory notes that are
-parsed against the item's parsed model, and deletes the records of an item that has no notes any
-more. `run` includes the index stages with `--index`, which also takes `--no-dense`; the
-explanatory notes stage goes after the provisions stage. Settings come from the environment
-(`Settings.from_env`), and dense vectors need `AZURE_OPENAI_ENDPOINT` and
-`AZURE_OPENAI_API_KEY`. Each of these commands prints the counts of its report.
+(`--mode full|listing|update`). Settings come from the environment (`Settings.from_env`). Dense
+vectors need `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`. Each of these commands prints the
+counts of its report.
+
+Options of the stages:
+
+* `fetch` takes `--refresh-pdf`.
+* `transcribe` decides how each PDF is read (`LEX_TRANSCRIPTION_POLICY`, `only_unusable_text` or
+  `all_scanned`) and has a vision model transcribe the ones that it reads. The model uses the
+  endpoint and key of the embeddings, or `AZURE_OPENAI_PDF_ENDPOINT` and
+  `AZURE_OPENAI_PDF_API_KEY` if it is on another resource. `--dry-run` counts the items and pages
+  that would be sent. `--redo` transcribes again the PDFs whose transcript another model, effort
+  or prompt made.
+* `fetch-explanatory-notes` fetches the explanatory notes, memoranda and policy notes of the items.
+  An item's notes are pending when its metadata lists notes that are not yet fetched, or when the
+  publication log named them (`discover --mode update` reads the log). `--dry-run` counts the note
+  documents that the pending items list. `--older-than DAYS` also takes the items whose notes were
+  last fetched longer ago than that. This is a sweep that finds changes by the content hash.
+* `parse-explanatory-notes` converts the fetched notes, resolving their links against the item's
+  parsed model, and takes `--dry-run`.
+* `index` takes `--no-dense` (sparse vectors only) and `--dry-run` (count the records and tokens
+  that would be embedded).
+* `index-explanatory-notes` takes the same options for the explanatory notes collection
+  (`LEX_AUXILIARY_INDEX_NAME`, by default `lex_auxiliary`). It indexes the notes that are parsed
+  against the item's parsed model, and deletes the records of an item that has no notes any more.
+* `run` fetches and parses the explanatory notes after the items. With `--index` it also runs the
+  index stages, the provisions first and then the explanatory notes. It takes `--no-dense` too.
 
 `publish` moves the alias that the API queries to the collection of the embedding spec, once
-nothing is pending in it; with `--explanatory-notes` it does so for the explanatory notes
+nothing is pending in it. With `--explanatory-notes` it does so for the explanatory notes
 collection.
 """
 

@@ -32,7 +32,15 @@ from scraper.http import Fetcher
 
 log = logging.getLogger(__name__)
 
+# The namespace of the tags that are the log's own, such as `ContentType` and `Event`.
 PBL = "{http://www.legislation.gov.uk/namespaces/publication-log}"
+
+# `_PDF_CODE` matches the code that starts the file name of a PDF of an associated document, such
+# as `uksiem` in `/.../uksiem_...pdf`, and captures it. The codes of explanatory notes end in one
+# of `_EXPLANATORY_NOTES_CODE_ENDINGS`: `em` (`uksiem`, a memorandum), `en` (`ssien` and `ukpgaen`,
+# an executive note and a note) and `pn` (`ssipn`, a policy note).
+_PDF_CODE = re.compile(r"/([a-z]+)_[^/]*\.pdf$", re.IGNORECASE)
+_EXPLANATORY_NOTES_CODE_ENDINGS = ("em", "en", "pn")
 
 
 class ContentType(StrEnum):
@@ -67,13 +75,6 @@ class PublicationEntry(BaseModel):
     new: bool = False
     republished: bool = False
     timestamp: dt.datetime  # when the event happened
-
-
-# The code that starts the file name of a PDF of an associated document, and the endings of the
-# codes of explanatory notes: `uksiem` (memorandum), `ssien` and `ukpgaen` (executive note, note),
-# `ssipn` (policy note).
-_PDF_CODE = re.compile(r"/([a-z]+)_[^/]*\.pdf$", re.IGNORECASE)
-_EXPLANATORY_NOTES_CODE_ENDINGS = ("em", "en", "pn")
 
 
 def publication_log_url(
@@ -178,8 +179,9 @@ def iter_publication_log(
     """Walks the events since a time.
 
     Each content type is walked on its own, from its first page, in the order of `ContentType`,
-    and stops at the first entry older than `since` or at the last page. An event published while a walk is under way moves later entries onto the next
-    page, so an entry can be yielded twice, and never missed.
+    and stops at the first entry older than `since` or at the last page. An event published while
+    a walk is under way moves later entries onto the next page, so an entry can be yielded twice,
+    and never missed.
 
     Args:
         fetcher: The client.

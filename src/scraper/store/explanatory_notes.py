@@ -1,25 +1,23 @@
 """The stages of an item's explanatory notes in the state database.
 
-The explanatory notes of an item (explanatory notes, memoranda and policy notes) are a separate
-track with their own columns, failure count and lease, so that an explanatory notes stage neither
-blocks nor is blocked by the item's other stages, and a failing explanatory notes fetch never
-demotes its legislation:
+The explanatory notes of an item (explanatory notes, memoranda and policy notes) have their own
+columns, failure count and lease. So a notes stage does not block the item's other stages and is
+not blocked by them, and a failing notes fetch never demotes the item's legislation. An item is
+pending for a notes stage when:
 
-    fetch explanatory notes   `notes_stale` is set, or the marker of the notes that the metadata
-                  lists (`notes_marker`) is not the one at the last fetch (`notes_fetched_marker`)
-    parse explanatory notes   the item has notes and a parsed model, and `notes_parsed_key` is not
-                  made of the current `notes_hash`, `model_hash` and explanatory notes parse
-                  version
-    index explanatory notes   for a target (the explanatory notes collection), the item's notes are
-                  parsed as they are now and the target does not hold the item's
-                  `notes_parsed_key` for the current embedding spec; or the item has no notes any
-                  more and the target holds some
+    fetch   `notes_stale` is set, or the marker of the notes that the metadata lists
+            (`notes_marker`) is not the one at the last fetch (`notes_fetched_marker`)
+    parse   the item has notes and a parsed model, and `notes_parsed_key` is not made of the
+            current `notes_hash`, `model_hash` and notes parse version
+    index   for a target (the notes collection), the item's notes are parsed as they are now and
+            the target does not hold the item's `notes_parsed_key` for the current embedding
+            spec; or the item has no notes any more and the target holds some
 
-One row of `note` for each document records what was fetched and where it is stored. What an
-explanatory notes target holds of an item is one row of `notes_indexed`
-(`ExplanatoryNotesIndexedRecord`). The key of an explanatory notes parse is made of the item's
-parsed model as well as the notes, so a new parse of the item is a new key, and the target is
-written again, which changes the links of the passages and no vectors.
+One row of `note` for each document records what was fetched and where it is stored. What a notes
+target holds of an item is one row of `notes_indexed` (`ExplanatoryNotesIndexedRecord`). The key of
+a notes parse is made of the item's parsed model as well as the notes. A new parse of the item is
+a new key, so the target is written again, which changes the links of the passages and not the
+vectors.
 """
 
 from __future__ import annotations
@@ -31,17 +29,17 @@ from model.identity import LegislationId
 from scraper.config import Scope
 from scraper.store.base import StateBase, _scope_sql
 from scraper.store.records import (
-    _EXPLANATORY_NOTE_FIELDS,
+    EXPLANATORY_NOTE_FIELDS,
     ExplanatoryNoteRecord,
     ExplanatoryNotesIndexedRecord,
     ItemRecord,
 )
 
-# The condition that makes an item's notes pending for the notes index stage: they are parsed as
-# they are now (the key of the parse is made of the current notes, model and parse version, and no
-# document lacks a model) and the target does not hold that key for the spec; or the item has no
-# notes and the target holds some, which are to be deleted. Its placeholders are the parse version,
-# the target, the spec and the target.
+# The condition that makes an item's notes pending for the notes index stage. Either they are
+# parsed as they are now (the key of the parse is made of the current notes, model and parse
+# version, and no document lacks a model) and the target does not hold that key for the spec. Or the
+# item has no notes and the target holds some, which are to be deleted. Its placeholders are the
+# parse version, the target, the spec and the target.
 _EXPLANATORY_NOTES_INDEX_PENDING = (
     "((notes_hash IS NOT NULL AND model_hash IS NOT NULL"
     " AND notes_parsed_key = notes_hash || '+' || model_hash || '+' || %s"
@@ -52,9 +50,9 @@ _EXPLANATORY_NOTES_INDEX_PENDING = (
     " WHERE x.path = item.path AND x.target = %s)))"
 )
 
-# The condition that makes an item's notes pending a fetch: its metadata lists notes that have not
-# been fetched, lists none and notes were fetched, or something has marked them. An item whose
-# marker is not worked out yet is pending, and the stage works it out.
+# The condition that makes an item's notes pending a fetch. It holds if its metadata lists notes
+# that have not been fetched, if it lists none and notes were fetched, or if something has marked
+# them. An item whose marker is not worked out yet is pending, and the stage works it out.
 _EXPLANATORY_NOTES_FETCH_PENDING = (
     "xml_hash IS NOT NULL AND (notes_stale OR coalesce(notes_marker, '?')"
     " IS DISTINCT FROM coalesce(notes_fetched_marker, ''))"
@@ -76,14 +74,15 @@ class ExplanatoryNoteState(StateBase):
         with self._pool.connection() as conn:
             rows = conn.execute(
                 "SELECT i.type, i.year, i.number, n.* FROM note n JOIN item i USING (path)"
-                " WHERE n.path = %(p)s OR n.path = (SELECT canonical FROM alias WHERE alias = %(p)s)"
+                " WHERE n.path = %(p)s"
+                " OR n.path = (SELECT canonical FROM alias WHERE alias = %(p)s)"
                 " ORDER BY n.uri",
                 {"p": id.path},
             ).fetchall()
         return [
             ExplanatoryNoteRecord(
                 id=LegislationId(type=row["type"], year=row["year"], number=row["number"]),
-                **{name: row[name] for name in _EXPLANATORY_NOTE_FIELDS},
+                **{name: row[name] for name in EXPLANATORY_NOTE_FIELDS},
             )
             for row in rows
         ]
@@ -118,8 +117,8 @@ class ExplanatoryNoteState(StateBase):
             limit: The most items to claim.
             fetched_before: If set, also the items that list notes and whose notes were last
                 fetched before this time, so that a slow sweep looks at every note again and the
-                content hash decides whether it changed. A fixed time, so that an item that has
-                just been fetched is not claimed again in the same pass.
+                content hash shows whether it changed. It is a fixed time, so that an item that
+                has just been fetched is not claimed again in the same pass.
 
         Returns:
             The claimed records, those that have failed least first and then those whose notes
@@ -158,7 +157,8 @@ class ExplanatoryNoteState(StateBase):
         return self._claim(
             "notes_hash IS NOT NULL AND model_hash IS NOT NULL AND ("
             " notes_parsed_key IS DISTINCT FROM notes_hash || '+' || model_hash || '+' || %s"
-            " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path AND note.model_hash IS NULL))",
+            " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path"
+            " AND note.model_hash IS NULL))",
             [parse_version],
             "notes_fetched_at",
             scope,
@@ -205,9 +205,9 @@ class ExplanatoryNoteState(StateBase):
             conn.execute("DELETE FROM note WHERE path = %s", (record.id.path,))
             with conn.cursor() as cursor:
                 cursor.executemany(
-                    f"INSERT INTO note (path, {', '.join(_EXPLANATORY_NOTE_FIELDS)})"
+                    f"INSERT INTO note (path, {', '.join(EXPLANATORY_NOTE_FIELDS)})"
                     " VALUES (%(path)s, "
-                    f"{', '.join(f'%({f})s' for f in _EXPLANATORY_NOTE_FIELDS)})",
+                    f"{', '.join(f'%({f})s' for f in EXPLANATORY_NOTE_FIELDS)})",
                     [n.model_dump() | {"path": record.id.path} for n in explanatory_notes],
                 )
 

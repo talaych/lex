@@ -1,16 +1,16 @@
-"""`Runner`, the machinery that runs a stage, and the context of a run.
+"""`Runner`, the code that runs a stage, and the context of a run.
 
-Whatever a stage does is part of a run, which has a row in the state and a `_RunContext` that its
-threads add their results to. A stage called on its own is a run by itself; a stage called inside
+Whatever a stage does is part of a run. A run has a row in the state and a `_RunContext` that its
+threads add their results to. A stage called on its own is a run by itself. A stage called inside
 another (`Scraper.run`) joins the run in progress, so they share a context and the report covers
 all of them.
 
 A stage claims the items whose work is pending (`State.claim_*`) in batches, and hands them to a
-pool of `Settings.workers` threads (`Runner._drain` for work on one item at a time, `Runner._loop`
-for work on a batch). Fetching is limited by the HTTP client's rate, so threads serve to keep
-requests in flight; parsing shares the interpreter's lock, so it gains only where it overlaps with
-waiting. An item that fails is recorded and left pending. It keeps its claim until its stage's pass
-ends, so the pass does not take it again, and the next pass tries it afresh.
+pool of `Settings.workers` threads. `Runner._drain` works on one item at a time and
+`Runner._loop` works on a batch. Fetching is limited by the HTTP client's rate, so threads serve
+to keep requests in flight. Parsing shares the interpreter's lock, so it gains only where it
+overlaps with waiting. An item that fails is recorded and left pending. It keeps its claim until
+its stage's pass ends, so the pass does not take it again, and the next pass tries it afresh.
 
 The stages themselves are in `scraper.legislation.stages` and `scraper.explanatory_notes.stages`,
 which derive from `Runner`; this module imports neither.
@@ -135,9 +135,9 @@ class _RunContext:
 
 
 class Runner:
-    """What the stages of both areas share: the collaborators, and the running of a stage.
+    """The base of the stage classes: it holds the objects they use and runs a stage in a pool.
 
-    A stage is a method of a subclass that opens a run with `_run`, and has `_drain` or `_loop`
+    A stage is a method of a subclass. It opens a run with `_run`, and has `_drain` or `_loop`
     claim its pending items and work on them in the pool. A runner runs one stage at a time.
     """
 
@@ -209,8 +209,8 @@ class Runner:
 
         `work` returns False for an item that failed and is to stay pending. An item that fails,
         by that return or by raising, keeps its claim until the pass ends, which stops the pass
-        from claiming it again. `notes` says that the stage is a notes stage, whose lease and
-        failure count are the notes ones.
+        from claiming it again. `explanatory_notes` says that the stage is a notes stage, whose
+        lease and failure count are the notes ones.
         """
 
         def guarded(record: ItemRecord) -> bool:
@@ -244,8 +244,8 @@ class Runner:
         `handle` returns a flag for each item of the batch, False for an item that is to stay
         pending. Such an item keeps its claim until the pass ends, which stops the pass from
         claiming it again, and `handle` records why it failed. The pass ends when nothing is
-        left to claim or `limit` items have been claimed. `notes` says that the claims are of a
-        notes stage, so that they are released from the notes lease.
+        left to claim or `limit` items have been claimed. `explanatory_notes` says that the claims
+        are of a notes stage, so that they are released from the notes lease.
         """
         workers = self._settings.workers
         started = time.monotonic()
@@ -275,4 +275,5 @@ class Runner:
 
 
 def _now() -> dt.datetime:
+    """Returns the current time in UTC."""
     return dt.datetime.now(dt.UTC)

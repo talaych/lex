@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from index.writer import Index
 from scraper.config import Mode, Scope, Settings
-from scraper.explanatory_notes.stages import _EXPLANATORY_NOTES_CURSOR, ExplanatoryNoteStages
+from scraper.explanatory_notes.stages import EXPLANATORY_NOTES_CURSOR, ExplanatoryNoteStages
 from scraper.feeds.listing import iter_listing
 from scraper.feeds.publication_log import Event, iter_publication_log
 from scraper.feeds.snapshot import Snapshot, take_snapshot
@@ -59,7 +59,7 @@ class Scraper(LegislationStages, ExplanatoryNoteStages):
             `run` leaves it out.
         explanatory_notes_index: The explanatory notes collection, which
             `index_explanatory_notes` writes to, with the same conditions.
-        vision: The model that the transcribe stage has read PDFs with. Without one, an item whose
+        vision: The model that the transcribe stage reads PDFs with. Without one, an item whose
             PDF is to be read by a model fails in that stage and stays pending.
     """
 
@@ -88,13 +88,13 @@ class Scraper(LegislationStages, ExplanatoryNoteStages):
         * `Mode.UPDATE` reads the publication log from its cursor less
           `Settings.update_lookback_days`, and marks the items of the types in scope that it
           names as published. The log is ordered by time, not by year, so the scope's years are
-          not used. The cursor, which is kept for each scope, moves to the time the pass began
-          when it has finished. It also reads the log of associated documents the same way, from
-          a cursor of its own, and for each event that concerns an item's notes (published or
-          withdrawn) marks the item for a fetch and its notes for a notes fetch, whether or not
-          the metadata's list of notes has changed.
-          A listing walk sets that cursor, if there is none, to the time the walk began, so that
-          the first update pass after a bulk load reads the log from before the load.
+          not used. The cursor is kept for each scope. It moves to the time the pass began when
+          the pass has finished. The pass also reads the log of associated documents in the same
+          way, from a cursor of its own. For each event that concerns an item's notes (published
+          or withdrawn), it marks the item for a fetch and its notes for a notes fetch, whether
+          or not the metadata's list of notes has changed. A listing walk sets both cursors, if
+          they are not set, to the time the walk began, so that the first update pass after a
+          bulk load reads the logs from before the load.
 
         An item whose ids are given in `scope.ids` is marked without reading any feed.
 
@@ -127,12 +127,11 @@ class Scraper(LegislationStages, ExplanatoryNoteStages):
         Each worker fetches an item and parses it at once, so there is no wait between the stages,
         except for an item with a PDF, which waits for the transcribe stage. Then the PDFs are
         read or transcribed, and the items that are waiting for a parse are parsed. The explanatory
-        notes follow, once the items they are joined to are parsed: they are fetched, and then
-        parsed. If the scraper has an index, the items that are pending there are then indexed, and
-        if it has an explanatory notes index, the items whose notes are pending there are then
-        indexed. The explanatory notes index stage goes last, after the explanatory notes parse and
-        the provisions index, because it reads each item's `ExplanatoryNote` models with its parsed
-        model.
+        notes follow, once the items they are linked to are parsed: they are fetched, and then
+        parsed. If the scraper has an index, the items that are pending there are then indexed. If
+        it has an explanatory notes index, the items whose notes are pending there are indexed
+        last, after the explanatory notes parse and the provisions index, because that stage reads
+        each item's `ExplanatoryNote` models together with its parsed model.
 
         Args:
             scope: The items to cover.
@@ -169,7 +168,7 @@ class Scraper(LegislationStages, ExplanatoryNoteStages):
         """Marks the items of the listing feeds of every type and year in scope."""
         # The logs are read, by a later update pass of the same scope, from before the walk began.
         started = _now().isoformat()
-        for name in (_PUBLICATION_CURSOR, _EXPLANATORY_NOTES_CURSOR):
+        for name in (_PUBLICATION_CURSOR, EXPLANATORY_NOTES_CURSOR):
             self._state.set_cursor_if_absent(f"{name}/{scope.key}", started)
         snapshot = self._snapshot()
         run.unknown_types = snapshot.unregistered()

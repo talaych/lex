@@ -1,20 +1,21 @@
 """The explanatory notes parse stage: an item's raw files to `ExplanatoryNote` models.
 
-A parse reads the raw files that the explanatory notes fetch stored for each document of an item,
-converts them with the converter of the document's form (`model.explanatory_notes.xml`, `html` or
-`pdf`), and stores each `ExplanatoryNote` as gzipped JSON in the raw store, as the parse stage does
-for the item. It does not touch the network. The links of an explanatory note to provisions are
-resolved against the item's own parsed model, which the stage loads, so the explanatory notes of an
-item are parsed after the item and again whenever the item's model changes. What a parse is of is
-its key (`explanatory_notes_parse_key`): the hash of the explanatory notes, the hash of the item's
-model and `EXPLANATORY_NOTES_PARSE_VERSION`. A change to any is a pending parse, and nothing else
-is.
+A parse reads the raw files that the explanatory notes fetch stored for each document of an item.
+It converts them with the converter of the document's form (`model.explanatory_notes.xml`, `html`
+or `pdf`). It stores each `ExplanatoryNote` as gzipped JSON in the raw store, as
+`scraper.legislation.parse` does for the item. It does not use the network.
+
+The links of an explanatory note to provisions are resolved against the item's own parsed model,
+which the stage loads. So an item's notes are parsed after the item, and again whenever the item's
+model changes. A parse has a key (`explanatory_notes_parse_key`): the hash of the explanatory
+notes, the hash of the item's model and `EXPLANATORY_NOTES_PARSE_VERSION`. A parse is pending when
+any of the three changes, and only then.
 
 A PDF that has no usable text layer is an `ExplanatoryNote` with no text
-(`ExplanatoryNoteForm.PDF_RAW`), which records that the file exists; the stored document is updated
-to say so. `parse_explanatory_notes_item` never deletes: the models of an earlier parse are named
-in `ExplanatoryNotesParseResult.superseded`, for the caller to delete once the state refers to the
-new ones.
+(`ExplanatoryNoteForm.PDF_RAW`), which records that the file exists. The stored document is updated
+to say so. `parse_explanatory_notes_item` never deletes. The models of an earlier parse are listed
+in `ExplanatoryNotesParseResult.superseded`, and the caller deletes them once the state refers to
+the new ones.
 """
 
 from __future__ import annotations

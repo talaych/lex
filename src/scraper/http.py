@@ -225,7 +225,7 @@ def get_pdf(fetcher: Fetcher, document: AssociatedDocument) -> bytes | None:
 
 
 def _join(base: str, url: str) -> str:
-    """Resolves a URL against a base, as `urljoin`; a URL that cannot be parsed is a `FetchError`."""
+    """Resolves a URL against a base, as `urljoin`; a bad URL is a `FetchError`."""
     try:
         return urljoin(base, url)
     except ValueError as e:
@@ -239,7 +239,8 @@ def _parse_retry_after(value: str | None) -> float | None:
         value: The header value, if there is one.
 
     Returns:
-        The delay in seconds, clamped to the range 0 to `_MAX_RETRY_AFTER`, or None if absent or unreadable.
+        The delay in seconds, clamped to the range 0 to `_MAX_RETRY_AFTER`, or None if the header is
+        absent or unreadable.
     """
     if value is None:
         return None

@@ -95,9 +95,9 @@ class LegislationStages(Runner):
     ) -> RunReport:
         """Decides how each item's PDF is read, and has a vision model transcribe those it reads.
 
-        An item is pending if its PDF, or the policy (`Settings.transcription_policy`), is not what the stage
-        last decided on. A failed transcription leaves the item pending; the pages that were done
-        are kept by the model's page cache, so the next attempt pays only for the rest.
+        An item is pending if its PDF, or the policy (`Settings.transcription_policy`), is not what
+        the stage last decided on. A failed transcription leaves the item pending; the pages that
+        were done are kept by the model's page cache, so the next attempt pays only for the rest.
 
         Args:
             scope: Only items in scope.

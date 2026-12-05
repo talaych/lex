@@ -1,36 +1,37 @@
 """The explanatory notes fetch stage: one item's explanatory notes to raw files.
 
-The explanatory notes are the notes of an Act, the memoranda of an instrument and the policy and
-executive notes of a Scottish instrument. Which documents are an item's explanatory notes is a
-function of its stored CLML metadata (`model.explanatory_notes.select.choose_explanatory_notes`), so
-the stage reads the metadata from the raw store and the only requests are for the notes themselves.
-For each chosen document the routes of `model.explanatory_notes.select.routes` are tried in order,
-and a route that finds nothing is not an error:
+An item is one piece of legislation, such as `ukpga/2018/12`. Its explanatory notes are the notes of
+an Act, the memoranda of an instrument and the policy and executive notes of a Scottish instrument.
+The item's stored CLML metadata lists them
+(`model.explanatory_notes.select.choose_explanatory_notes`), so the only requests are for the notes
+themselves. For each chosen document the routes of `model.explanatory_notes.select.routes` are tried
+in order, and a route that finds nothing is not an error:
 
 * XML: `{path}/notes/data.xml`. A 404, and the metadata-only stub that the site answers for an item
-  with no XML notes, are misses (`model.explanatory_notes.xml.has_body`). The Welsh variant lives
-  at another address, `notes/welsh`, which is never requested.
-* HTML: `{path}/notes/division/1/index.htm`. A 404 is a miss. A page is the first division, whose
+  with no XML notes, are misses (`model.explanatory_notes.xml.has_body`). The Welsh variant is at
+  another address, `notes/welsh`, which is never requested.
+* HTML: `{path}/notes/division/1/index.htm`. A 404 is a miss. The page is the first division. Its
   table of contents names the others (`model.explanatory_notes.html.division_urls`), and every
   division is then fetched, one request each, in order.
-* PDF: the file that the metadata names, which for a statutory instrument or a Scottish notice is
+* PDF: the file that the metadata names. For a statutory instrument or a Scottish notice this is
   the note itself. The PDF of an Act's notes is a fallback, fetched only when the notes resource
   gave nothing (`model.explanatory_notes.select.is_fallback`). A PDF that the site lists but does
   not serve is left out with a warning.
 
-An item whose documents all miss has no explanatory notes, which is a result and not a failure. A
-failure is a request that still fails after its retries, or a response that cannot be used; it
-leaves the item as it was, with its notes failure count raised by the caller.
+If every document misses, the item has no explanatory notes. That is a normal result, not a
+failure. A failure is a request that still fails after its retries, or a response that cannot be
+used. It leaves the item as it was, and the caller raises its notes failure count.
 
-Each explanatory note document has a hash of its content that decides whether it changed, never the
-headers of a response: the hash of the bytes of an XML note or a PDF, and for HTML notes of the
-text of the `article` of every page, so that a change to the furniture of the site does not count.
-A document whose hash is unchanged keeps its stored files and its parsed model, and a PDF whose
-marker (address, date and size in the metadata) is unchanged is not downloaded again, unless the
-fetch is forced (the publication log named the note, or a sweep revisits it), when every file is
-requested. The raw files are stored only once every request of the item has succeeded, so a failed
-fetch leaves no orphan files. The stage never deletes: the files that the result replaces are in
-`ExplanatoryNotesFetchResult.superseded`, for the caller to delete once the state refers to the
+A note has changed when the hash of its content changes. Response headers are not used. The hash is
+of the bytes of an XML note or a PDF, and of the text of the `article` of every page of HTML notes,
+so a change to the site's page layout does not count. A document with an unchanged hash keeps its
+stored files and its parsed model. A PDF whose marker (address, date and size in the metadata) is
+unchanged is not downloaded again, unless the fetch is forced. It is forced when the publication
+log names the note or a sweep revisits it, and then every file is requested.
+
+The raw files are stored only after every request for the item has succeeded, so a failed fetch
+leaves no orphan files. The stage never deletes. The files that the result replaces are listed in
+`ExplanatoryNotesFetchResult.superseded`, and the caller deletes them once the state refers to the
 new ones.
 """
 
@@ -61,6 +62,7 @@ from utils.hashing import content_hash
 
 log = logging.getLogger(__name__)
 
+# The content types that a response with an XML note can have.
 _XML_TYPES = {"application/xml", "text/xml"}
 
 
@@ -96,7 +98,7 @@ class _Found:
     urls: list[str]
     bodies: list[bytes]
     hash: str
-    kept: ExplanatoryNoteRecord | None = None  # a stored PDF that stands, so `bodies` is empty
+    kept: ExplanatoryNoteRecord | None = None  # a stored PDF that is kept, so `bodies` is empty
 
 
 def fetch_explanatory_notes_item(
@@ -115,11 +117,11 @@ def fetch_explanatory_notes_item(
         store: Where to put the files, and where the item's CLML is.
         record: The item's record, whose `xml_hash` names the CLML that lists the notes.
         stored: The note documents that an earlier fetch found, which a document is compared with.
-        dry_run: Whether to decide and count only: nothing is requested or stored, and the result
-            counts the documents that the metadata lists.
+        dry_run: Whether to count only: nothing is requested or stored, and the result counts the
+            documents that the metadata lists.
         force: Whether to request every file, including a PDF whose marker is unchanged. The
-            content hash then decides whether the note changed, and an unchanged one is not stored
-            again.
+            content hash is then compared to see whether the note changed, and an unchanged note
+            is not stored again.
 
     Returns:
         The result. A failure to fetch is a result with `error` set, not an exception.
