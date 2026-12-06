@@ -3176,14 +3176,15 @@ The conversion of a PDF into the body of an item (`src/model/legislation/pdf`), 
 
 - **Where**: `extract:read_pages`, `extract:_rows`, `extract:_segments`, `extract:_right_edge`.
 - **Purpose**: Lines with positions, in which margin notes, columns and table cells stay apart from running text.
-- **The rule**: pdfminer's layout analysis is not used. Characters whose centres are within 0.4 em of a baseline form a row, kept in the PDF's drawing order. A row is cut into segments at a gap of 1.25 em or more, at a step back of more than 1 em, and at the right edge of a justified page (the commonest right edge of rows of 30 or more characters, if at least 4 rows and 20% of them end there). A gap above 0.15 em is a space.
+- **The rule**: pdfminer's layout analysis is not used. Characters whose centres are within 0.4 em of a baseline form a row, kept in the PDF's drawing order. A row is cut into segments at a gap of 1.25 em or more, at a step back of more than 1 em, and at the right edge of a justified page (the commonest right edge of rows of 30 or more characters, if at least 4 rows and 20% of them end there). A gap above 0.15 em is a space. The segments of a line are then sorted by their left edge.
 - **Basis**: D.
 - **Premises**:
-  1. Drawing order is reading order in a recognition layer (Observed: sorting a row by x moved a hanging label `(4)` into the middle of its line in `nisi/1987/2203`).
-  2. Gaps inside a line are below 0.75 em and gaps between columns above 1.5 em (Observed in eight PDFs from 1929 to 2021, except that tabular pages have many wide gaps).
-- **Evidence**: In a 1931 Act a margin note starts 0.6 em from the body's right edge, so only the right-edge cut separates it. pdfminer's own analysis split the words of a 1989 EU instrument into separate lines.
+  1. Drawing order is reading order within a segment of a recognition layer (Observed: sorting a row by x moved a hanging label `(4)` into the middle of its line in `nisi/1987/2203`).
+  2. Between the segments of a line, left to right is reading order (Observed in the Official Journal and table scans of a 231-item sample, where a label or running header is drawn after the text it precedes; contradicted on old Act scans, see Status).
+  3. Gaps inside a line are below 0.75 em and gaps between columns above 1.5 em (Observed in eight PDFs from 1929 to 2021, except that tabular pages have many wide gaps).
+- **Evidence**: In a 1931 Act a margin note starts 0.6 em from the body's right edge, so only the right-edge cut separates it. pdfminer's own analysis split the words of a 1989 EU instrument into separate lines. Its layout analysis, which runs unless the page aggregator is used directly, breaks ties between text boxes by memory address, so the same PDF read twice could give different text (2% of the sampled items).
 - **Rating**: Conditional.
-- **Status**: **Open.** The constants are tuned on a small sample. Two-column pages (EU Official Journal before 1990) come out interleaved.
+- **Status**: **Open.** The constants are tuned on a small sample. Two-column pages (EU Official Journal before 1990) come out interleaved line by line, and a right-column `Article N` is found only if it is the first segment of its row. On old Act scans a row can hold the end of one printed line and the start of the next; sorting by left edge then swaps words (about 2.7% of lines in the sampled older UK items, for example `ukpga/Geo3/42/48`). A reader that works column by column would remove both.
 
 #### F-05 Page furniture and footnotes
 
