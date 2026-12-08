@@ -2,16 +2,22 @@
 
 The explanatory notes of an item (explanatory notes, memoranda and policy notes) have their own
 columns, failure count and lease. So a notes stage does not block the item's other stages and is
-not blocked by them, and a failing notes fetch never demotes the item's legislation. An item is
-pending for a notes stage when:
+not blocked by them, and a failing notes fetch never demotes the item's legislation.
+
+The notes of an item are the documents that its metadata lists, which are fetched, and the notes
+that the item prints after its own text, which are read from its parsed model when they are
+indexed. So the parse and index stages concern every item that has a parsed model, whether or not
+it has fetched notes. An item is pending for a notes stage when:
 
     fetch   `notes_stale` is set, or the marker of the notes that the metadata lists
             (`notes_marker`) is not the one at the last fetch (`notes_fetched_marker`)
-    parse   the item has notes and a parsed model, and `notes_parsed_key` is not made of the
-            current `notes_hash`, `model_hash` and notes parse version
-    index   for a target (the notes collection), the item's notes are parsed as they are now and
-            the target does not hold the item's `notes_parsed_key` for the current embedding
-            spec; or the item has no notes any more and the target holds some
+    parse   the item has a parsed model, and `notes_parsed_key` is not made of the current
+            `notes_hash` (empty if the item has no fetched notes), `model_hash` and notes parse
+            version
+    index   for a target (the notes collection), the item has a parsed model, its notes are parsed
+            as they are now, and the target does not hold the item's `notes_parsed_key` for the
+            current embedding spec. An item with no notes of either kind is indexed to no
+            records, which deletes any that the target held.
 
 One row of `note` for each document records what was fetched and where it is stored. What a notes
 target holds of an item is one row of `notes_indexed` (`ExplanatoryNotesIndexedRecord`). The key of
@@ -35,19 +41,17 @@ from scraper.store.records import (
     ItemRecord,
 )
 
-# The condition that makes an item's notes pending for the notes index stage. Either they are
-# parsed as they are now (the key of the parse is made of the current notes, model and parse
-# version, and no document lacks a model) and the target does not hold that key for the spec. Or the
-# item has no notes and the target holds some, which are to be deleted. Its placeholders are the
-# parse version, the target, the spec and the target.
+# The condition that makes an item's notes pending for the notes index stage: the notes are parsed
+# as they are now (the key of the parse is made of the current notes, model and parse version, and
+# no document lacks a model) and the target does not hold that key for the spec. An item with no
+# notes at all is pending too, until the target holds the key, and its records are then none. Its
+# placeholders are the parse version, the target and the spec.
 _EXPLANATORY_NOTES_INDEX_PENDING = (
-    "((notes_hash IS NOT NULL AND model_hash IS NOT NULL"
-    " AND notes_parsed_key = notes_hash || '+' || model_hash || '+' || %s"
+    "(model_hash IS NOT NULL"
+    " AND notes_parsed_key = coalesce(notes_hash, '') || '+' || model_hash || '+' || %s"
     " AND NOT EXISTS (SELECT 1 FROM note WHERE note.path = item.path AND note.model_hash IS NULL)"
     " AND NOT EXISTS (SELECT 1 FROM notes_indexed x WHERE x.path = item.path AND x.target = %s"
     " AND x.spec = %s AND x.digest = item.notes_parsed_key))"
-    " OR (notes_hash IS NULL AND EXISTS (SELECT 1 FROM notes_indexed x"
-    " WHERE x.path = item.path AND x.target = %s)))"
 )
 
 # The condition that makes an item's notes pending a fetch. It holds if its metadata lists notes
@@ -138,10 +142,10 @@ class ExplanatoryNoteState(StateBase):
     def claim_explanatory_notes_parse(
         self, scope: Scope, parse_version: str, limit: int
     ) -> list[ItemRecord]:
-        """Claims items whose fetched notes are pending a parse.
+        """Claims items whose notes are pending a parse.
 
-        An item is pending if it has notes and a parsed model and its `notes_parsed_key` is not
-        the one that the notes, the model and `parse_version` now make
+        An item is pending if it has a parsed model and its `notes_parsed_key` is not the one
+        that its fetched notes (none, if it has none), the model and `parse_version` now make
         (`explanatory_notes_parse_key`), or a note document has no parsed model. The items are
         leased, with the lease of the notes stages, until `release` or until the lease runs out.
 
@@ -155,8 +159,9 @@ class ExplanatoryNoteState(StateBase):
             were fetched longest ago.
         """
         return self._claim(
-            "notes_hash IS NOT NULL AND model_hash IS NOT NULL AND ("
-            " notes_parsed_key IS DISTINCT FROM notes_hash || '+' || model_hash || '+' || %s"
+            "model_hash IS NOT NULL AND ("
+            " notes_parsed_key IS DISTINCT FROM coalesce(notes_hash, '') || '+' || model_hash"
+            " || '+' || %s"
             " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path"
             " AND note.model_hash IS NULL))",
             [parse_version],
@@ -248,9 +253,10 @@ class ExplanatoryNoteState(StateBase):
         """Claims items whose notes a notes target does not yet hold as they are now.
 
         An item is pending if its notes are parsed as they are now and the target has no record of
-        them for this `notes_parsed_key` and spec, or if it has no notes and the target holds some.
-        An item whose notes are waiting for a parse is not claimed. The items are leased, with the
-        lease of the notes stages, until `release` or until the lease runs out.
+        them for this `notes_parsed_key` and spec. This holds for an item that has no notes too:
+        indexing it deletes whatever records the target holds. An item whose notes are waiting for
+        a parse is not claimed. The items are leased, with the lease of the notes stages, until
+        `release` or until the lease runs out.
 
         Args:
             target: The notes collection.
@@ -265,7 +271,7 @@ class ExplanatoryNoteState(StateBase):
         """
         return self._claim(
             _EXPLANATORY_NOTES_INDEX_PENDING,
-            [parse_version, target, spec, target],
+            [parse_version, target, spec],
             "notes_parsed_at NULLS FIRST",
             scope,
             limit,
@@ -288,7 +294,7 @@ class ExplanatoryNoteState(StateBase):
             row = conn.execute(
                 "SELECT count(*) AS n FROM item"
                 f" WHERE {_EXPLANATORY_NOTES_INDEX_PENDING} AND {in_scope}",
-                [parse_version, target, spec, target, *scope_params],
+                [parse_version, target, spec, *scope_params],
             ).fetchone()
         return row["n"]
 
@@ -311,24 +317,6 @@ class ExplanatoryNoteState(StateBase):
             conn.execute(
                 "UPDATE item SET notes_failures = 0, notes_error = NULL WHERE path = %s",
                 (indexed.id.path,),
-            )
-
-    def forget_explanatory_notes_indexed(self, id: LegislationId, target: str) -> None:
-        """Stores that a target holds no notes of an item, after they have been deleted from it.
-
-        The item's notes failure count is cleared.
-
-        Args:
-            id: The item.
-            target: The notes collection.
-        """
-        with self._pool.connection() as conn:
-            conn.execute(
-                "DELETE FROM notes_indexed WHERE path = %s AND target = %s", (id.path, target)
-            )
-            conn.execute(
-                "UPDATE item SET notes_failures = 0, notes_error = NULL WHERE path = %s",
-                (id.path,),
             )
 
     def record_explanatory_notes_failure(self, id: LegislationId, error: str) -> None:

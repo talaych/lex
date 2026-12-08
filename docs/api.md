@@ -23,7 +23,7 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `GET /legislation/provisions?uri=&format=` or `?item=&number=&format=` | provisions by URI or number, with their text (in the format asked for), the headings above them and their children |
 | `GET /legislation/definitions?item=` | the terms that the item's markup defines |
 | `GET /legislation/original?item=` | the file the item was made from: its CLML, or the PDF of an item that has no CLML text |
-| `POST /notes/search` | passages of explanatory notes, memoranda and policy notes (and notes by their title), with filters on the item and on the note (kind, form, whether it has text) |
+| `POST /notes/search` | passages of explanatory notes, memoranda and policy notes, and of the notes an instrument prints (and notes by their title), with filters on the item and on the note (kind, form, whether it has text) |
 | `GET /legislation/notes?item=` | the item's notes: kind, form, title, date, counts of passages, addresses, and where to read each |
 | `GET /legislation/notes/passages?uri=&mentions=&format=` or `?item=&number=` | the passages of the notes that explain a provision, grouped by note, each tagged with how it matches |
 | `GET /legislation/notes/passage?note=&key=&format=` | one passage of a note, whole |
@@ -51,7 +51,7 @@ In a check on a small index (283 items, 8 queries that name an item or ask about
 
 The structure leaves out the title page and the signature. A heading group (`P1group`) is not a node of its own: its title, and its status, dates and territorial application, are given to the provisions under it, as the site writes them on the group. Provisions are listed by their URI, which `GET /legislation/provisions` takes back.
 
-A number such as `3` finds provisions of level 1 and the containers numbered `3`, so that it finds section 3 and paragraph 3 of a schedule, and not sub-section (3) of every section; `level` asks for another level. Each match has the headings of the containers above it.
+A number such as `3` finds provisions of level 1 and the containers numbered `3`, so that it finds section 3 and paragraph 3 of a schedule, and not sub-section (3) of every section; `level` asks for another level. Each match has the headings of the containers above it. A number does not match the numbered paragraphs of the notes that an instrument prints after its text (its explanatory note, and a note as to earlier commencement orders): they are not provisions, and are read as notes. A URI still finds a node of those notes that has one, and the notes are in the structure and in the text of the item.
 
 ### Where the text came from
 
@@ -75,9 +75,14 @@ The list is only what the source's markup marks as a defined term (a `Term` elem
 
 ### Explanatory notes
 
-An explanatory note is the document that accompanies an item and explains it: the explanatory notes of an Act or Measure, the explanatory memorandum of a statutory instrument or Order, the policy note or executive note of a Scottish instrument. They are in their own collection (`lex_auxiliary`) and are not part of the item's text. An item has none, one or several (a memorandum can be revised and published again). `note` in the notes endpoints is the identity of a note, as `GET /legislation/notes` gives it (the address of the note on the site, or of its PDF), and `key` is the key of one of its passages.
+"Explanatory note" covers two things, and both are notes of the item: they are held in their own collection (`lex_auxiliary`), served by the notes endpoints and found by `/notes/search`.
 
-A note is read from one of three forms, and `form` says which:
+- Notes published apart from the item, which explain it: the explanatory notes of an Act or Measure, the explanatory memorandum of a statutory instrument or Order, the policy note or executive note of a Scottish instrument. They are not part of the item's text.
+- Notes that an instrument prints itself, after its text (form `instrument`): the "Explanatory Note (This note is not part of the Regulations)" that most statutory instruments end with (kind `explanatory_note`), and the "Note as to Earlier Commencement Orders" that a commencement order can print (kind `earlier_orders_note`). They are read from the item's own source and are in the item's text and its structure, as the site shows them on the whole-instrument page. They are not law, so they are not in provision search, which has no record for them, and a number lookup does not find their paragraphs (`GET /legislation/provisions` by URI still reads a node that has one). Their `GET /legislation/notes/original` is the item's own file, as `GET /legislation/original` gives it.
+
+An item has none, one or several notes (a memorandum can be revised and published again, and an instrument can print one note and also have a memorandum). `note` in the notes endpoints is the identity of a note, as `GET /legislation/notes` gives it (the address of the note on the site, or of its PDF), and `key` is the key of one of its passages.
+
+A note is read from one of these forms, and `form` says which:
 
 - `en_xml`: the XML of the notes (Acts to about 2015, the Acts of the devolved legislatures and of Northern Ireland, and some Orders).
 - `en_html`: the pages of the notes (Acts from about 2016), one for each division.
@@ -101,3 +106,4 @@ A note search ranks passages by their text, and notes by their title, with the s
 ### Not yet
 
 Effects (what an item amended and what amended it).
+- `instrument`: the note an instrument prints after its text, from the item's own CLML or PDF. Its `note` is the URI of the note in the item (such as `.../id/uksi/2020/350/note`), and its one file is the item's own.

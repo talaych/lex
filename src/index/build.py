@@ -6,15 +6,17 @@ cross-heading, heading group, schedule, appendix) and has no record of its own: 
 into the breadcrumb of the records below it, and its URI into their `ancestors`. These are units
 too, each with its descendants:
 
-* the preamble (enacting words, introductory text, recitals) and an explanatory note, an earlier
-  orders section, an included fragment and any other structure the model does not name;
+* the preamble (enacting words, introductory text, recitals), an included fragment and any other
+  structure the model does not name;
 * a container that has no container or numbered provision below it, such as a schedule that
   holds only paragraphs and tables;
 * the text that a container holds directly (its own blocks and unnumbered paragraphs), as one
   record rooted at the container, when it also has units below it.
 
 A signature block and the title page have no record. The title page repeats the metadata, which
-the document record holds.
+the document record holds. The explanatory note that an instrument prints after its text, and its
+note as to earlier commencement orders, have none either: they are not law, and the explanatory
+notes index holds them as notes of the item (`index.build_explanatory_notes`).
 
 Where a provision has concurrent variants for other extents, each variant is a record of its own,
 and a variant nested below a unit is part of that unit's text. A record whose text is over the
@@ -68,13 +70,18 @@ UNITS = frozenset(
     {
         ProvisionKind.PROVISION,
         ProvisionKind.PREAMBLE,
-        ProvisionKind.EXPLANATORY_NOTE,
-        ProvisionKind.EARLIER_ORDERS,
         ProvisionKind.INCLUDE,
         ProvisionKind.OTHER,
     }
 )
-SKIPPED = frozenset({ProvisionKind.PRELIMS, ProvisionKind.SIGNATURE})
+SKIPPED = frozenset(
+    {
+        ProvisionKind.PRELIMS,
+        ProvisionKind.SIGNATURE,
+        ProvisionKind.EXPLANATORY_NOTE,
+        ProvisionKind.EARLIER_ORDERS,
+    }
+)
 
 # Which part of the document a top-level provision starts: the value of the `part` payload field.
 _PARTS = {
@@ -82,8 +89,6 @@ _PARTS = {
     ProvisionKind.PREAMBLE: "preamble",
     ProvisionKind.SCHEDULE: "schedule",
     ProvisionKind.APPENDIX: "appendix",
-    ProvisionKind.EXPLANATORY_NOTE: "explanatory_note",
-    ProvisionKind.EARLIER_ORDERS: "earlier_orders",
 }
 
 # The order of the regions in the `extent` payload field.

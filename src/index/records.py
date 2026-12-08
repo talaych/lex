@@ -140,8 +140,7 @@ RECORD_FIELDS: tuple[Field, ...] = (
     Field("uri", Indexed.KEYWORD),  # the provision's `/id/` URI
     Field("ancestors", Indexed.KEYWORD),  # URIs of the parts, chapters and schedules above it
     Field("breadcrumb", None),  # the headings above it
-    # Where the provision is: `body`, `preamble`, `schedule`, `appendix`, `explanatory_note`,
-    # `earlier_orders` or `other`.
+    # Where the provision is: `body`, `preamble`, `schedule`, `appendix` or `other`.
     Field("part", Indexed.KEYWORD),
     Field("unit", Indexed.KEYWORD),  # the kind of the provision the record is rooted at
     Field("tag", None),  # its CLML element name

@@ -79,7 +79,8 @@ class ItemRecord(BaseModel):
     notes_fetched_at: dt.datetime | None = None
     notes_hash: str | None = None  # of the content of every note document; None if there are none
     # What the last notes parse was of: `explanatory_notes_parse_key` of the notes, the parsed model
-    # and the notes parse version.
+    # and the notes parse version. It is set for an item that has no fetched notes too, as the
+    # notes that the item prints are read from its parsed model.
     notes_parsed_key: str | None = None
     notes_failures: int = 0  # kept apart from `failures`, which demotes the legislation stages
     notes_error: str | None = None
@@ -144,21 +145,22 @@ _COPIED_FIELDS = tuple(
 EXPLANATORY_NOTE_FIELDS = tuple(name for name in ExplanatoryNoteRecord.model_fields if name != "id")
 
 
-def explanatory_notes_parse_key(notes_hash: str, model_hash: str, parse_version: str) -> str:
+def explanatory_notes_parse_key(notes_hash: str | None, model_hash: str, parse_version: str) -> str:
     """Returns what a notes parse is of: the notes, the item's parsed model and the version.
 
     `State.claim_explanatory_notes_parse` forms the same string in SQL, so the two must agree.
 
     Args:
-        notes_hash: `ItemRecord.notes_hash`.
+        notes_hash: `ItemRecord.notes_hash`, or None if the item has no fetched notes, which is
+            the empty string in the key.
         model_hash: `ItemRecord.model_hash`, the item's parsed model that the links are resolved
-            against.
+            against, and that the notes it prints are read from.
         parse_version: `scraper.explanatory_notes.parse.EXPLANATORY_NOTES_PARSE_VERSION`.
 
     Returns:
         The three joined by `+`.
     """
-    return f"{notes_hash}+{model_hash}+{parse_version}"
+    return f"{notes_hash or ''}+{model_hash}+{parse_version}"
 
 
 def _record(row: dict[str, Any]) -> ItemRecord:

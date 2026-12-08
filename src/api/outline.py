@@ -44,6 +44,9 @@ _CONTAINERS = frozenset(
     }
 )
 _SKIPPED = frozenset({ProvisionKind.PRELIMS, ProvisionKind.SIGNATURE})
+# The notes that an instrument prints after its text. They are in its structure and its text, but
+# they are not law, so a number lookup does not find the paragraphs inside them.
+_PRINTED_NOTES = frozenset({ProvisionKind.EXPLANATORY_NOTE, ProvisionKind.EARLIER_ORDERS})
 
 
 def canonical_uri(value: str) -> str:
@@ -125,20 +128,23 @@ class Located:
 
     provision: Provision
     breadcrumb: tuple[str, ...]
+    # Whether it is a note that the instrument prints, or is inside one.
+    printed_note: bool = False
 
 
 def locate(legislation: Legislation) -> Iterator[Located]:
     """Yields every provision of a document with the headings of the containers above it."""
-    stack = [(p, ()) for p in reversed(legislation.body)]
+    stack = [(p, (), False) for p in reversed(legislation.body)]
     while stack:
-        provision, crumbs = stack.pop()
-        yield Located(provision, crumbs)
+        provision, crumbs, printed = stack.pop()
+        printed = printed or provision.kind in _PRINTED_NOTES
+        yield Located(provision, crumbs, printed)
         below = crumbs
         if provision.kind in _CONTAINERS and (title := heading(provision)):
             below = (*crumbs, title)
         for variant in reversed(provision.concurrent):
-            stack.append((variant, below))
-        stack.extend((child, below) for child in reversed(provision.children))
+            stack.append((variant, below, printed))
+        stack.extend((child, below, printed) for child in reversed(provision.children))
 
 
 def find(
@@ -153,7 +159,9 @@ def find(
     Args:
         legislation: The document.
         uri: A provision's `/id/` URI. Where concurrent variants share one, all are returned.
-        number: A number, as `3A` or `(2)`, compared without punctuation or case.
+        number: A number, as `3A` or `(2)`, compared without punctuation or case. The
+            paragraphs of a note that the instrument prints (its explanatory note, or its note as
+            to earlier commencement orders) are not found: they are not provisions.
         level: With a number, only provisions of this level. By default, provisions that are not
             numbered levels (a schedule or a part) and those of level 1, so that `3` finds
             section 3 and not sub-section (3) of every section.
@@ -164,7 +172,12 @@ def find(
         provision = located.provision
         if uri is not None and provision.uri == uri:
             found.append(located)
-        elif wanted and provision.number and _bare(provision.number) == wanted:
+        elif (
+            wanted
+            and not located.printed_note
+            and provision.number
+            and _bare(provision.number) == wanted
+        ):
             if provision.level in (level, None) or (level is None and provision.level == 1):
                 found.append(located)
     return found

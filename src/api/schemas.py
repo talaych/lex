@@ -230,15 +230,18 @@ class ExplanatoryNoteFilters(Filters):
     note_kinds: list[str] | None = Field(
         None,
         description=(
-            "`explanatory_note` (Acts and Measures), `explanatory_memorandum` (statutory"
-            " instruments and Orders), `policy_note` or `executive_note` (Scottish instruments)."
+            "`explanatory_note` (of Acts and Measures, and the note printed in an instrument),"
+            " `explanatory_memorandum` (statutory instruments and Orders), `policy_note` or"
+            " `executive_note` (Scottish instruments), `earlier_orders_note` (printed in a"
+            " commencement order)."
         ),
     )
     forms: list[str] | None = Field(
         None,
         description=(
-            "What the note was read from: `en_xml`, `en_html`, `pdf_text`, or `pdf_raw` (a PDF"
-            " with no usable text layer, found by its title only)."
+            "What the note was read from: `en_xml`, `en_html`, `pdf_text`, `pdf_raw` (a PDF"
+            " with no usable text layer, found by its title only), or `instrument` (printed in"
+            " the instrument itself)."
         ),
     )
     has_text: bool | None = Field(
@@ -261,7 +264,9 @@ class ExplanatoryNoteRef(BaseModel):
 
     note: str = Field(description="The identity of the note, which the other endpoints take.")
     kind: str | None = Field(None, description="`explanatory_note`, `explanatory_memorandum`...")
-    form: str | None = Field(None, description="`en_xml`, `en_html`, `pdf_text` or `pdf_raw`.")
+    form: str | None = Field(
+        None, description="`en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument`."
+    )
     title: str | None = None
 
 

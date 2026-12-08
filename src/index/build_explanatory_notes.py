@@ -5,11 +5,17 @@ the item's parsed `Legislation`, which the links of their passages are resolved 
 record has the item's document fields and its path as `item`, so that the records of an item are
 written and replaced together.
 
+The notes of an item are the stored ones, and those that the item prints after its own text
+(`model.explanatory_notes.instrument`), which are derived from the parsed `Legislation` and have
+no stored note or file. An item that has no notes of either kind has no records.
+
 * A note record (`kind` is `note`) has the title, kind and form of the note, and the hashes for
   fetching the stored note and its files. A PDF with no usable text layer has this record only.
 * A passage record (`kind` is `passage`) is made for each passage of the note
   (`model.explanatory_notes.passages`), or for each chunk (`chunking`) of a long one. Its text is
   the breadcrumb (item title, kind of note, headings above), the passage's heading and its text.
+  The records of a note that the item prints have no `model` and no `raw`, as there is neither a
+  stored note nor a file of the note's own to fetch: the note is derived from the item.
 
 The links from a passage to the item's provisions are payload keys, made from the note's
 `ProvisionRef`s and the item's `Rooting`. They name the roots of provision records:
@@ -36,12 +42,14 @@ from index.rooting import Rooting, Target
 from index.tokens import Tokeniser
 from model.explanatory_notes.explanatory_note import (
     ExplanatoryNote,
+    ExplanatoryNoteForm,
     ExplanatoryNoteKind,
     JoinKind,
     ProvisionRef,
     RefRole,
 )
 from model.explanatory_notes.passages import Passage, passages, refs_of
+from model.explanatory_notes.instrument import instrument_notes
 from model.fingerprint import fingerprint
 from model.legislation import Legislation
 from model.render.text import heading as node_heading
@@ -55,9 +63,10 @@ EXPLANATORY_NOTE_RECORD_FIELDS: tuple[Field, ...] = (
     Field("kind", Indexed.KEYWORD),  # `note` or `passage`
     Field("note", Indexed.KEYWORD),  # the identity of the note: its address on the site
     Field("note_kind", Indexed.KEYWORD),  # `explanatory_note`, `explanatory_memorandum`, ...
-    Field("form", Indexed.KEYWORD),  # `en_xml`, `en_html`, `pdf_text` or `pdf_raw`
+    Field("form", Indexed.KEYWORD),  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument`
     Field("has_text", Indexed.BOOL),  # note record: false for a file that has no usable text
-    # Note record: the hash of the stored parsed note, and of the raw files it was made from.
+    # Note record: the hash of the stored parsed note, and of the raw files it was made from. A
+    # note of form `instrument` has neither.
     Field("model", None),
     Field("raw", None),
     Field("urls", None),  # note record: the addresses of those files
@@ -84,7 +93,19 @@ _LABELS = {
     ExplanatoryNoteKind.EXPLANATORY_MEMORANDUM: "Explanatory Memorandum",
     ExplanatoryNoteKind.POLICY_NOTE: "Policy Note",
     ExplanatoryNoteKind.EXECUTIVE_NOTE: "Executive Note",
+    ExplanatoryNoteKind.EARLIER_ORDERS_NOTE: "Note as to Earlier Commencement Orders",
 }
+
+
+def _label(explanatory_note: ExplanatoryNote) -> str:
+    """Returns the name of a note's kind for its breadcrumb: `Explanatory Note` if it is printed."""
+    if (
+        explanatory_note.source.form is ExplanatoryNoteForm.INSTRUMENT
+        and explanatory_note.kind is ExplanatoryNoteKind.EXPLANATORY_NOTE
+    ):
+        return "Explanatory Note"
+    return _LABELS[explanatory_note.kind]
+
 
 # How firmly a link ties a passage to the item's provisions: a higher number is a stronger link.
 _STRENGTH = {JoinKind.ITEM: 0, JoinKind.HEADING: 1, JoinKind.EXPLICIT: 2}
@@ -95,8 +116,8 @@ class ExplanatoryNoteFiles:
     """A parsed explanatory note and where its stored files are."""
 
     explanatory_note: ExplanatoryNote
-    model: str  # the hash of the stored parsed note
-    raw: tuple[str, ...]  # the hashes of the raw files it was made from
+    model: str | None  # the hash of the stored parsed note; None for a note the item prints
+    raw: tuple[str, ...]  # the hashes of the raw files it was made from; none for such a note
 
 
 @dataclass(frozen=True)
@@ -128,12 +149,14 @@ def build_explanatory_note_records(
 
     Returns:
         The document fields of the item, and the records: for each note in order of its address,
-        its note record and then its passage records in document order.
+        its note record and then its passage records in document order. The notes are the stored
+        ones and those that the item prints (`instrument_notes`).
     """
     legislation = source.legislation
     rooting = Rooting.of(legislation)
     records: list[Record] = []
-    for files in sorted(source.explanatory_notes, key=lambda f: f.explanatory_note.id):
+    printed = tuple(ExplanatoryNoteFiles(n, None, ()) for n in instrument_notes(legislation))
+    for files in sorted((*source.explanatory_notes, *printed), key=lambda f: f.explanatory_note.id):
         builder = _Builder(legislation, files, rooting, tokeniser, max_tokens)
         records.append(builder.note_record())
         records.extend(builder.passage_records())
@@ -158,7 +181,7 @@ class _Builder:
         self.max_tokens = max_tokens
         self.item = legislation.id.path
         self.title = title_without_status(legislation.title)
-        self.label = _LABELS[self.explanatory_note.kind]
+        self.label = _label(self.explanatory_note)
 
     def note_record(self) -> Record:
         """Makes the note record. Its text is the title of the item and the title of the note."""
@@ -172,10 +195,11 @@ class _Builder:
             "form": explanatory_note.source.form.value,
             "has_text": explanatory_note.has_text,
             "heading": name,
-            "model": self.files.model,
-            "raw": list(self.files.raw),
             "urls": explanatory_note.source.urls,
         }
+        if self.files.model is not None:
+            payload["model"] = self.files.model
+            payload["raw"] = list(self.files.raw)
         if explanatory_note.date:
             payload["note_date"] = explanatory_note.date.isoformat()
         if explanatory_note.source.ocr_layer is not None:

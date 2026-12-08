@@ -11,6 +11,11 @@ model changes. A parse has a key (`explanatory_notes_parse_key`): the hash of th
 notes, the hash of the item's model and `EXPLANATORY_NOTES_PARSE_VERSION`. A parse is pending when
 any of the three changes, and only then.
 
+Every item with a parsed model is parsed, including one that has no fetched notes: the notes that
+an item prints after its own text (`model.explanatory_notes.instrument`) are not parsed here, since
+the index stage and the API derive them from the item's model. Such an item has no document to
+convert, so its parse only records its key, and its model is not loaded.
+
 A PDF that has no usable text layer is an `ExplanatoryNote` with no text
 (`ExplanatoryNoteForm.PDF_RAW`), which records that the file exists. The stored document is updated
 to say so. `parse_explanatory_notes_item` never deletes. The models of an earlier parse are listed
@@ -33,8 +38,8 @@ from utils.blobs import RawStore
 
 # Identifies the conversion of an item's explanatory notes. An item whose notes were parsed with
 # another value is pending an explanatory notes parse. It is raised whenever a change to the
-# explanatory notes model or to one of its converters can alter the output.
-EXPLANATORY_NOTES_PARSE_VERSION = "1"
+# explanatory notes model, to one of its converters or to `instrument_notes` can alter the output.
+EXPLANATORY_NOTES_PARSE_VERSION = "3"
 
 
 class ExplanatoryNotesParseResult(BaseModel):
@@ -59,21 +64,23 @@ def parse_explanatory_notes_item(
     Args:
         store: The raw store, which holds the files and receives the models.
         record: The item's record, whose `model_hash` names the item's parsed model and whose
-            `notes_hash` says what the notes are.
-        stored: The item's note documents, as the notes fetch left them.
+            `notes_hash` says what the notes are, if it has any.
+        stored: The item's note documents, as the notes fetch left them; none if it has none.
 
     Returns:
         The result. A document that is a PDF with no usable text is not a failure.
 
     Raises:
-        ValueError: If the item has no notes or no parsed model, or a document cannot be
-            converted (the converters' errors are `ValueError`s).
+        ValueError: If the item has no parsed model, or a document cannot be converted (the
+            converters' errors are `ValueError`s).
         KeyError: If a file is not in the store.
     """
-    if record.notes_hash is None or record.model_hash is None:
-        raise ValueError("the item has no fetched notes or no parsed model")
-    legislation = load_model(store, record)
-    known = {p.uri for p in legislation.walk(variants=False) if p.uri}
+    if record.model_hash is None:
+        raise ValueError("the item has no parsed model")
+    known: set[str] = set()
+    if stored:
+        legislation = load_model(store, record)
+        known = {p.uri for p in legislation.walk(variants=False) if p.uri}
     explanatory_notes: list[ExplanatoryNoteRecord] = []
     for document in stored:
         explanatory_note = _convert(store, record, document, known)

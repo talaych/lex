@@ -43,6 +43,8 @@ class ExplanatoryNoteKind(StrEnum):
     EXPLANATORY_MEMORANDUM = "explanatory_memorandum"  # of a statutory instrument or an Order
     POLICY_NOTE = "policy_note"  # of a Scottish statutory instrument, from 2013
     EXECUTIVE_NOTE = "executive_note"  # of a Scottish statutory instrument, to 2011
+    # The note as to earlier commencement orders that a commencement order prints after its text.
+    EARLIER_ORDERS_NOTE = "earlier_orders_note"
 
 
 class ExplanatoryNoteForm(StrEnum):
@@ -52,6 +54,9 @@ class ExplanatoryNoteForm(StrEnum):
     EN_HTML = "en_html"  # the static pages of the notes, one for each division
     PDF_TEXT = "pdf_text"  # a PDF, from its text layer
     PDF_RAW = "pdf_raw"  # a PDF that has no usable text layer, kept as a file with no text
+    # Printed in the instrument itself, after its text, and read with it from the item's own
+    # source (its CLML or its PDF): see `model.explanatory_notes.instrument`.
+    INSTRUMENT = "instrument"
 
 
 class ExplanatoryNoteSource(BaseModel):

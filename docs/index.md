@@ -11,7 +11,7 @@ A Qdrant instance that is shared with other work holds collections with a `lex_`
 | Collection | Holds | Status |
 |---|---|---|
 | `lex_provisions` | a document record and provision records for each item (`kind` = `document` or `provision`) | built |
-| `lex_auxiliary` | the explanatory notes, memoranda and policy notes of an item (`kind` = `note` or `passage`), joined to the provision records by URI | built |
+| `lex_auxiliary` | the explanatory notes, memoranda and policy notes of an item, and the notes that an instrument prints after its text (`kind` = `note` or `passage`), joined to the provision records by URI | built |
 
 The name is an alias. The collection behind it is named for its embedding spec, such as `lex_provisions__<spec id>`. A new spec is filled in as a new collection, and the alias moves to it when it is complete, so the API never reads a half-built one. The spec is stored in the collection's metadata, and the reader embeds a query as the records were embedded.
 
@@ -21,11 +21,11 @@ A **document record** has the title, the long title and the subjects. The title 
 
 A **provision record** is rooted at the first numbered provision (`P1` to `P7`) reached going down the tree, and holds the text of the provision and of everything below it. These are records too:
 
-- the preamble (enacting words, introductory text, recitals), an explanatory note, an earlier-orders section, an included fragment and any other structure the model does not name;
+- the preamble (enacting words, introductory text, recitals), an included fragment and any other structure the model does not name;
 - a container with no container or numbered provision below it, such as a schedule that holds only paragraphs and tables;
 - the text that a container holds directly, as a record rooted at the container, when it also has provisions below it.
 
-Parts, chapters, cross-headings and heading groups have no record of their own. Their headings are in the breadcrumb of the records below them. A signature block has no record. A provision with no text (a repealed provision is only an elision) has none either, and stays in the document store.
+Parts, chapters, cross-headings and heading groups have no record of their own. Their headings are in the breadcrumb of the records below them. A signature block has no record. The explanatory note that an instrument prints after its text, and its note as to earlier commencement orders, have none: they are not law, so a provision search and a number lookup do not reach them. They stay in the item's tree and its text, and `lex_auxiliary` holds them as notes of the item (form `instrument`). A provision with no text (a repealed provision is only an elision) has none either, and stays in the document store.
 
 A provision with concurrent variants for other extents has a record for each variant. A variant nested inside a record is part of that record's text.
 
@@ -93,21 +93,23 @@ Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and op
 
 `python -m scraper index [--types ...] [--years ...] [--no-dense] [--dry-run]` indexes the items that are parsed and not yet in the collection, and `python -m scraper publish` moves the alias to the collection when nothing is pending. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_INDEX_NAME` and `LEX_EMBEDDING_CACHE` are the settings. `--dry-run` reports the records and tokens that would be embedded and writes nothing.
 
-`index-explanatory-notes` and `publish --explanatory-notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the explanatory notes stage. An item's explanatory notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec, or when the item has no notes and the collection holds some, whose records are then deleted. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
+`index-explanatory-notes` and `publish --explanatory-notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the explanatory notes stage. An item's explanatory notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec. An item with no fetched notes is pending as well, because the notes it prints are read from its parsed model: it is indexed to no records if it has none of either kind, which deletes any that the collection held. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
 
 Embedding is limited by the deployment's quota, not by the batching: the deployment in use allows 250,000 tokens a minute (and sends it back in `x-ratelimit-limit-tokens`), so a bulk build runs at about 200,000 tokens a minute whatever the concurrency. `AZURE_OPENAI_EMBEDDING_TPM` tells the embedder the quota, and it spaces its requests to stay under it. The quota is shared with whatever else uses the deployment.
 
 ## Explanatory notes: `lex_auxiliary`
 
-The explanatory notes of an item (`model.explanatory_notes`: explanatory notes of Acts and Measures, explanatory memoranda of statutory instruments, policy and executive notes of Scottish instruments) are indexed apart from the provisions, in their own collection with the same writer, spec and cache. `build_explanatory_notes.py` makes the records of an item's notes together, from the notes and the item's parsed `Legislation`, which the joins are made against. Its text builder has its own version, `AUX_TEXT_VERSION` in `spec.py`, so a change to the text of notes never changes the spec of the provisions collection.
+The explanatory notes of an item (`model.explanatory_notes`: explanatory notes of Acts and Measures, explanatory memoranda of statutory instruments, policy and executive notes of Scottish instruments, and the notes that an instrument prints after its own text) are indexed apart from the provisions, in their own collection with the same writer, spec and cache. `build_explanatory_notes.py` makes the records of an item's notes together, from the notes and the item's parsed `Legislation`, which the joins are made against. Its text builder has its own version, `AUX_TEXT_VERSION` in `spec.py`, so a change to the text of notes never changes the spec of the provisions collection.
 
 ### Records
 
 A **note record** (`kind` = `note`) for each note holds the title of the note and the hashes that a reader needs: `model`, the hash of the stored parsed note in the blob store, and `raw`, the hashes of the files it was made from (the XML, the pages of an HTML note, the PDF), with their `urls`, so that the API can serve the note and its original file. A note with no usable text (a PDF with no text layer, `has_text` false) has this record only.
 
+The notes that an instrument prints after its text are made from the item's parsed `Legislation` (`model.explanatory_notes.instrument`), not from a stored note: the "Explanatory Note" of an instrument (`note_kind` `explanatory_note`) and its "Note as to Earlier Commencement Orders" (`earlier_orders_note`), both with `form` `instrument`. Their note address is the URI of the node in the item (`.../note`, `.../earlier-orders`), and their `urls` is the item's page. They have no `model` and no `raw`, because there is no stored note and no file of their own; a reader derives the note again from the item's model, which gives the same passages and keys. The whole printed note is one passage (split into chunks if it is long), whose numbered paragraphs, where the instrument numbers them, are in `paragraphs`. The note holds the links that its text makes to the item's own provisions, and the passage is otherwise joined to the item. These nodes are not provision records, as the section above says.
+
 A **passage record** (`kind` = `passage`) for each passage of the note: the notes on one provision (XML), the text under one heading (HTML, and the sections of a PDF), or the text of a division that has no heading below it. Numbered paragraphs stay in the passage that holds them, and their numbers are in `paragraphs`. A passage over the limit of the embedding model is split into chunks as a provision record is (`chunking.py`).
 
-All records carry the document fields of the item (the `DOCUMENT_FIELDS` of the provisions, so a search of notes filters by type, year, category, legislature and the rest in the same way) and `item`, its path. All the records of an item are written together and replaced together, and the records of an item whose notes are all gone are deleted by `item`. The id of a point is made from the item, the note, the passage key and the chunk.
+All records carry the document fields of the item (the `DOCUMENT_FIELDS` of the provisions, so a search of notes filters by type, year, category, legislature and the rest in the same way) and `item`, its path. All the records of an item are written together and replaced together: an item with no notes of either kind is written as no records, which deletes any that it had, so that the records of an item whose notes are all gone are deleted by `item`. The id of a point is made from the item, the note, the passage key and the chunk.
 
 ### The text that is embedded
 
@@ -127,10 +129,10 @@ The record fields of the collection are the tuple `EXPLANATORY_NOTE_RECORD_FIELD
 |---|---|---|---|
 | `kind` | keyword | both | `note` or `passage` |
 | `note` | keyword | both | the identity of the note: its address on the site, or of its PDF |
-| `note_kind` | keyword | both | `explanatory_note`, `explanatory_memorandum`, `policy_note` or `executive_note` |
-| `form` | keyword | both | `en_xml`, `en_html`, `pdf_text` or `pdf_raw` |
+| `note_kind` | keyword | both | `explanatory_note`, `explanatory_memorandum`, `policy_note`, `executive_note` or `earlier_orders_note` |
+| `form` | keyword | both | `en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument` (printed in the item) |
 | `has_text` | bool | note | false for a file with no usable text |
-| `model`, `raw`, `urls` | | note | the hash of the stored parsed note, the hashes of its raw files, their addresses |
+| `model`, `raw`, `urls` | | note | the hash of the stored parsed note, the hashes of its raw files, their addresses; a note of form `instrument` has no `model` and no `raw` |
 | `note_date`, `note_ocr_layer` | | note | the date of the note as the source gives it; whether a PDF's text is a recognition layer |
 | `heading` | | both | the printed heading of the passage, or the title of the note |
 | `breadcrumb` | | passage | the headings above the passage |
@@ -167,6 +169,7 @@ The join is best effort and follows what each form of note says:
 - **HTML notes** (Acts from about 2016) are joined by their headings: `Section N`, `Sections N-M`, `Paragraph N` with the schedule that holds it, `Part N`, `Chapter N`, `Schedule N`. A heading that is a topic with no number is joined to nothing, except where the note puts it under a Schedule or Part that names it.
 - **PDF memoranda and policy notes** of statutory instruments are joined to the item as a whole, passage by passage in order, and to no provision.
 - **PDF notes of Acts**, which are used only when the Act has no XML or HTML note, are joined by their `Section N: Title` headings.
+- **Notes that an instrument prints** are joined by the citations in their text whose URI is a provision of the item, and otherwise to the item as a whole. They cite the item's own provisions as plain words (`regulation 5`), which are not read, so in practice they are joined to the item.
 
 What is not joined: notes describe an Act as enacted, so a provision inserted later is not in them, and a note of an amending Act does not link to the provisions it amends in other Acts (a heading such as `790A` that names a provision inserted into another Act has no match). A reference that does not resolve is kept in `ref_unresolved` and the passage stays attached to its item.
 

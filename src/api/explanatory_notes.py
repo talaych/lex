@@ -4,6 +4,10 @@ The explanatory notes collection has a record for each note and for each passage
 (`index.build_explanatory_notes`). A note record holds the hashes of the stored parsed note and of
 the files it was read from. Both are in the same blob store as the parsed items.
 
+A note of the form `instrument` is one that the item prints itself, after its text. Its record has
+no stored note and no file of its own: the note is derived from the item's parsed model
+(`model.explanatory_notes.instrument`), and the file it was read from is the item's own.
+
 The list of an item's notes, and the search, are answered from the records alone. The passages
 that explain a provision are found with the keys that the passage records hold for the provisions
 they link to (`Keys`). The plain text of a passage is in its records. Markdown and HTML are
@@ -27,11 +31,16 @@ from qdrant_client import AsyncQdrantClient, models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 from api import schemas
-from api.documents import ModelCache, Original
+from api.documents import Documents, ModelCache, Original
 from api.outline import Format, site_url
 from index.reader import Filters, Hit, Searcher
 from index.rooting import Rooting
-from model.explanatory_notes.explanatory_note import ExplanatoryNote, JoinKind
+from model.explanatory_notes.explanatory_note import (
+    ExplanatoryNote,
+    ExplanatoryNoteForm,
+    JoinKind,
+)
+from model.explanatory_notes.instrument import instrument_notes
 from model.explanatory_notes.passages import Passage, passages
 from model.legislation import Legislation
 from model.render.html import to_html
@@ -183,7 +192,8 @@ class ExplanatoryNotes:
     """Reads explanatory notes: their records from the index, and their stored models and files.
 
     Every method that reads the collection raises `ExplanatoryNotesUnavailable` if it does not
-    exist. Parsed notes are loaded from the blob store through a `ModelCache`.
+    exist. Parsed notes are loaded from the blob store through a `ModelCache`, and the notes that
+    an item prints itself are derived from its parsed model, which `Documents` loads.
     """
 
     def __init__(
@@ -192,12 +202,14 @@ class ExplanatoryNotes:
         client: AsyncQdrantClient,
         name: str,
         store: RawStore,
+        documents: Documents,
         cache_size: int = 16,
     ) -> None:
         self._searcher = searcher
         self._client = client
         self._name = name
         self._store = store
+        self._documents = documents
         self._models = ModelCache(store, ExplanatoryNote, cache_size)
 
     async def available(self) -> bool:
@@ -263,14 +275,14 @@ class ExplanatoryNotes:
                 self._client.count(self._name, count_filter=models.Filter(must=[*first, joined])),
             )
         has_text = bool(payload.get("has_text"))
-        raw = payload.get("raw", [])
+        files = 1 if _printed(payload) else len(payload.get("raw", []))
         return schemas.ExplanatoryNoteInfo(
             **ref(payload).model_dump(),
             date=_date(payload.get("note_date")),
             has_text=has_text,
             ocr_layer=payload.get("note_ocr_layer"),
             urls=payload.get("urls", []),
-            files=len(raw),
+            files=files,
             passages=total.count,
             joined=with_joins.count,
             text_url=link("/legislation/notes/text", note=note) if has_text else None,
@@ -278,15 +290,32 @@ class ExplanatoryNotes:
         )
 
     async def model(self, record: Hit) -> ExplanatoryNote:
-        """Returns the stored parsed note that a note record points to.
+        """Returns the parsed note that a note record is of.
+
+        A note that the item prints is derived from the item's parsed model. Any other is the
+        stored parsed note that the record points to.
 
         Raises:
-            LookupError: If the record has no model, or the store does not hold it.
+            LookupError: If the record has no model, or the store does not hold it, or for a
+                printed note the item is not indexed or no longer has the note.
         """
+        if _printed(record.payload):
+            return await self._printed(record)
         digest = record.payload.get("model")
         if not digest:
             raise LookupError(f"{record.payload['note']} has no stored model")
         return await self._models.get(digest)
+
+    async def _printed(self, record: Hit) -> ExplanatoryNote:
+        """Derives a note that the item prints from the item's parsed model."""
+        item, note = record.payload["item"], record.payload["note"]
+        legislation = await self._documents.get(item)
+        if legislation is None:
+            raise LookupError(f"{item} is not in the index")
+        for found in await asyncio.to_thread(instrument_notes, legislation):
+            if found.id == note:
+                return found
+        raise LookupError(f"{item} no longer has the note {note}")
 
     async def texts(self, record: Hit, found: list[Found], form: Format) -> list[str]:
         """Returns the text of passages of one note in a format.
@@ -323,11 +352,18 @@ class ExplanatoryNotes:
         """Returns the file that a note was read from, or None if there is no one file to serve.
 
         An HTML note is several pages, which are not served. Other notes are one XML or PDF file.
+        A note that the item prints was read from the item's own file, which is the one served.
 
         Raises:
-            LookupError: If the store does not hold the file.
+            LookupError: If the store does not hold the file, or for a printed note the item is
+                not indexed.
         """
         payload = record.payload
+        if _printed(payload):
+            found = await self._documents.original(payload["item"])
+            if found is None:
+                raise LookupError(f"{payload['item']} is not in the index")
+            return found
         raw = payload.get("raw", [])
         form = payload.get("form")
         if form == "en_html" or len(raw) != 1:
@@ -344,6 +380,11 @@ class ExplanatoryNotes:
             f"{name}-{_FILENAME.sub('', raw[0])[:8]}.{'xml' if xml else 'pdf'}",
             raw[0],
         )
+
+
+def _printed(payload: dict) -> bool:
+    """Returns whether a note record is of a note that the item prints itself."""
+    return payload.get("form") == ExplanatoryNoteForm.INSTRUMENT.value
 
 
 def _render_passage(passage: Passage, explanatory_note: ExplanatoryNote, form: Format) -> str:

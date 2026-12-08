@@ -2,8 +2,8 @@
 
 `fetch_explanatory_notes` downloads the explanatory notes, memoranda and policy notes that an
 item's metadata lists. `parse_explanatory_notes` converts them into `ExplanatoryNote` models.
-`index_explanatory_notes` writes them to the notes collection. The update discovery of notes reads
-the log of associated documents.
+`index_explanatory_notes` writes them, and the notes that the items print after their own text, to
+the notes collection. The update discovery of notes reads the log of associated documents.
 
 The work on one item's notes is in `scraper.explanatory_notes.fetch` and `parse`. The methods here
 claim the pending items, run that work in the pool, and record the result in the notes columns of
@@ -134,7 +134,9 @@ class ExplanatoryNoteStages(Runner):
         """Parses the explanatory notes of the items whose notes, model or parse version changed.
 
         The links of an explanatory note to provisions are resolved against the item's parsed model,
-        so an item's notes are parsed again when the item is parsed again.
+        so an item's notes are parsed again when the item is parsed again. An item with no fetched
+        notes is pending too, and its parse records the key only, since the notes that it prints
+        are read from its model when they are indexed.
 
         Args:
             scope: Only items in scope.
@@ -176,9 +178,12 @@ class ExplanatoryNoteStages(Runner):
     ) -> RunReport:
         """Brings the explanatory notes collection up to date with the parsed notes.
 
-        An item is pending if its notes are parsed as they are now and the collection has no
-        record of them for the current `notes_parsed_key` and spec. It is also pending if it no
-        longer has notes and the collection holds some.
+        The notes of an item are the parsed notes that its metadata lists and the notes that it
+        prints after its own text, which are read from its parsed model. An item is pending if its
+        notes are parsed as they are now and the collection has no record of them for the current
+        `notes_parsed_key` and spec. An item that has no notes of either kind is pending too, and
+        is written as no records, which deletes any that the collection held, so that it is not
+        pending again.
 
         The key is made of the item's parsed model as well as its notes, so a new parse of the
         item is pending here. Writing it changes the links of the passages to the item's
@@ -186,10 +191,9 @@ class ExplanatoryNoteStages(Runner):
 
         Each item's notes are read from the raw store together with its parsed model, and compared
         with what the collection holds. The texts that need embedding are embedded together
-        across the batch. The records of an item are written and replaced together, and an item
-        with no notes left has its records deleted. Each item that is written is recorded in the
-        state. One that fails is recorded as failed, with the notes failure count, and left
-        pending.
+        across the batch. The records of an item are written and replaced together. Each item that
+        is written is recorded in the state. One that fails is recorded as failed, with the notes
+        failure count, and left pending.
 
         Args:
             scope: Only items in scope.
@@ -230,21 +234,9 @@ class ExplanatoryNoteStages(Runner):
                     self._fail(run, record, "index notes", error, explanatory_notes=True)
                     return None
 
-            def remove(record: ItemRecord) -> bool:
-                try:
-                    index.delete_item(record.id.path)
-                    self._state.forget_explanatory_notes_indexed(record.id, target)
-                    run.record_explanatory_notes_indexed(items=1, records=0, tokens=0)
-                    return True
-                except Exception as error:
-                    self._fail(run, record, "index notes", error, explanatory_notes=True)
-                    return False
-
             def handle(batch: list[ItemRecord], pool: ThreadPoolExecutor) -> list[bool]:
-                gone = [r for r in batch if r.notes_hash is None]
-                live = [r for r in batch if r.notes_hash is not None]
-                plans = list(pool.map(prepare, live))
-                ready = [(r, p) for r, p in zip(live, plans, strict=True) if p is not None]
+                plans = list(pool.map(prepare, batch))
+                ready = [(r, p) for r, p in zip(batch, plans, strict=True) if p is not None]
                 if dry_run:
                     for _, plan in ready:
                         run.record_explanatory_notes_indexed(
@@ -270,8 +262,6 @@ class ExplanatoryNoteStages(Runner):
                         items=1, records=result.embedded, tokens=result.tokens
                     )
                     flags[record.id] = True
-                for record in gone:
-                    flags[record.id] = remove(record)
                 return [flags[r.id] for r in batch]
 
             self._loop(

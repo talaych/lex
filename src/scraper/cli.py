@@ -28,12 +28,13 @@ Options of the stages:
   documents that the pending items list. `--older-than DAYS` also takes the items whose notes were
   last fetched longer ago than that. This is a sweep that finds changes by the content hash.
 * `parse-explanatory-notes` converts the fetched notes, resolving their links against the item's
-  parsed model, and takes `--dry-run`.
+  parsed model, and takes `--dry-run`. It covers every item that has a parsed model.
 * `index` takes `--no-dense` (sparse vectors only) and `--dry-run` (count the records and tokens
   that would be embedded).
 * `index-explanatory-notes` takes the same options for the explanatory notes collection
   (`LEX_AUXILIARY_INDEX_NAME`, by default `lex_auxiliary`). It indexes the notes that are parsed
-  against the item's parsed model, and deletes the records of an item that has no notes any more.
+  against the item's parsed model and the notes that the item prints after its own text, and an
+  item that has no notes of either kind is left with no records.
 * `run` fetches and parses the explanatory notes after the items. With `--index` it also runs the
   index stages, the provisions first and then the explanatory notes. It takes `--no-dense` too.
 

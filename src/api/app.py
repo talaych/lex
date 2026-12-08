@@ -87,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             client,
             settings.auxiliary_index_name,
             store,
+            app.state.documents,
             settings.document_cache_size,
         )
         yield
@@ -207,7 +208,8 @@ def _routes(app: FastAPI) -> None:
     ) -> list[schemas.ExplanatoryNoteHit]:
         """Finds the passages of explanatory notes, memoranda and policy notes.
 
-        Use this to find what a note says about something, in the notes' own words. A result is
+        That includes the notes that a statutory instrument prints after its own text (form
+        `instrument`). Use this to find what a note says about something, in the notes' own words. A result is
         either a passage (the text under one heading) or a note found by its title, such as a PDF
         that has no text. A passage comes with its note, its item and the provisions that its
         heading names. It searches the notes only: for the provisions themselves use
@@ -295,7 +297,9 @@ def _routes(app: FastAPI) -> None:
         """Returns provisions of an item by URI, or by number.
 
         A number can match more than one provision (section 3, and paragraph 3 of a schedule), so
-        a list is returned, in document order, each with the headings above it.
+        a list is returned, in document order, each with the headings above it. A number does not
+        match the paragraphs of a note that the instrument prints (its explanatory note, or its
+        note as to earlier commencement orders), which are notes and not provisions; a URI does.
         """
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")
@@ -323,7 +327,9 @@ def _routes(app: FastAPI) -> None:
     ) -> schemas.ExplanatoryNotes:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
-        An item has none, one or several. Each says what it was read from, whether it has text,
+        They are the notes published apart from the item, and the notes that an instrument prints
+        after its own text (form `instrument`: its explanatory note, and a note as to earlier
+        commencement orders). An item has none, one or several. Each says what it was read from, whether it has text,
         how many of its passages are linked to a provision of the item, and where to read it.
         """
         path = _path(item)
@@ -469,8 +475,9 @@ def _routes(app: FastAPI) -> None:
     ) -> Response:
         """Returns the file that a note was read from, as it was downloaded.
 
-        That is the XML (`application/xml`) or the PDF (`application/pdf`). An HTML note is
-        several pages, which are not served: the response is JSON that lists their addresses on
+        That is the XML (`application/xml`) or the PDF (`application/pdf`). A note that the
+        instrument prints was read from the item's own file, which is returned, as for
+        `/legislation/original`. An HTML note is several pages, which are not served: the response is JSON that lists their addresses on
         legislation.gov.uk. The PDF is untrusted data, served so that it is never run or sniffed.
         """
         record = await explanatory_notes.record(note)
