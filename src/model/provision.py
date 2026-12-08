@@ -181,17 +181,19 @@ class Provision(BaseModel):
     extent: Extent | None = None
     # Computed: whether `RestrictExtent` was present (and not blank) on this element.
     extent_explicit: bool = False
-    # Attribute `TerritorialApplication`.
+    # Attribute `TerritorialApplication`, else that of the group (`P1group`, `P2group`, `P3group`)
+    # that holds the provision. Not inherited from other ancestors.
     territorial_application: Extent | None = None
-    # Attributes `RestrictStartDate` and `RestrictEndDate`, as written (not inherited).
+    # Attributes `RestrictStartDate` and `RestrictEndDate`, else those of the group that holds the
+    # provision. Not inherited from other ancestors.
     start: date | None = None
     end: date | None = None
     # Attributes `AltDates` (the dates at which amendments were applied) and `ValidDates` (the
     # dates at which the provision is in force). Each token is a date or the word `prospective`,
-    # as written. None means the attribute is absent and [] that it is empty.
+    # as written, else the group's. None means the attribute is absent and [] that it is empty.
     alt_dates: list[str] | None = None
     valid_dates: list[str] | None = None
-    # Attribute `Status`, split on whitespace; written to JSON in sorted order.
+    # Attribute `Status`, else the group's, split on whitespace; written to JSON in sorted order.
     status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = frozenset()
     # Attributes `ConfersPower` and `BlanketAmendment`; absent means false.
     confers_power: bool = False

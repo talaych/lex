@@ -49,7 +49,7 @@ In a check on a small index (283 items, 8 queries that name an item or ask about
 
 ### Reading a document
 
-The structure leaves out the title page and the signature. A heading group (`P1group`) is not a node of its own: its title is given to the provisions under it. Provisions are listed by their URI, which `GET /legislation/provisions` takes back.
+The structure leaves out the title page and the signature. A heading group (`P1group`) is not a node of its own: its title, and its status, dates and territorial application, are given to the provisions under it, as the site writes them on the group. Provisions are listed by their URI, which `GET /legislation/provisions` takes back.
 
 A number such as `3` finds provisions of level 1 and the containers numbered `3`, so that it finds section 3 and paragraph 3 of a schedule, and not sub-section (3) of every section; `level` asks for another level. Each match has the headings of the containers above it.
 

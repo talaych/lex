@@ -80,6 +80,7 @@ Each element at P1 level and above can carry:
 * `RestrictEndDate`: the date it is replaced by a newer version. Absent on the current version.
 * `Status`: one or more of `Prospective`, `Repealed`, `Dead`, `Discarded`, for provisions not in force.
 * `AltDates` and `ValidDates`: lists of dates (or the word `prospective`) at which amendments were applied and at which the provision is in force. They are kept as written, as lists of tokens.
+* A `P1`, `P2` or `P3` inside a `P1group`, `P2group` or `P3group` that does not have `TerritorialApplication`, `RestrictStartDate`, `RestrictEndDate`, `Status`, `AltDates` or `ValidDates` of its own takes the group's, because the site writes the restrictions of a headed section on the group. Nothing is inherited from other ancestors.
 * `ConfersPower`: the provision gives power to make secondary legislation.
 * `BlanketAmendment`: it amends an open-ended set of other provisions.
 * `Concurrent` and `AltVersionRefs`: two or more versions of the same provision at the same time, for different extents (see Extent).
@@ -96,7 +97,7 @@ What a dated version document records about time:
 How the model labels a version and its interval:
 * `version.valid_from` is `dct:valid`, else the root `RestrictStartDate`. `dct:valid` comes first because the root start can be the date of the first version.
 * `version.valid_to` is the root `RestrictEndDate`, else the date in the title of the `isReplacedBy` link when that date is after `valid_from`. The latest version can carry a stale `isReplacedBy` that names an earlier date; it is not used. So `valid_to` of `None` does not mean the latest version.
-* `version.replaces` and `version.replaced_by` are the labels of the neighbouring versions, from the same two links.
+* `version.replaces` and `version.replaced_by` are the labels of the neighbouring versions, from the same two links. A label that is a date is dropped when it is on the wrong side of `valid_from` (a stale link on the latest version names an earlier date); a label that is not a date (`prospective`) is kept.
 * The original version, which is the one with `DocumentStatus` `final`, is labelled by the CLML category: `enacted` for primary, `made` for secondary and `adopted` for retained EU legislation. The label is the same whichever URL the document was fetched from, so an as-made statutory instrument fetched at `/enacted` is still `made`. If the status is unreadable, a `DocumentURI` that ends in `enacted`, `made`, `created` or `adopted` says that the version is original, and if the category is unreadable that word gives the label (`created`, the site's word for ministerial orders and church instruments, gives `made`). If neither is readable the label is not guessed and it is reported.
 * Any other version is labelled with the date it starts, and `latest` when it has none (draft instruments have no date). The date in the `DocumentURI` is the date that was requested, which can fall inside a longer version, so it is not used.
 

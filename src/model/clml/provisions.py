@@ -164,6 +164,12 @@ _PROVISION_ATTRIBUTES = _UNKEPT_ATTRIBUTES | frozenset(
     }
 )
 
+# The elements that share a heading and restrictions between the provisions they hold. A provision
+# inside one takes the group's `TerritorialApplication`, `RestrictStartDate`, `RestrictEndDate`,
+# `Status`, `AltDates` and `ValidDates` when it has no value of its own. The extent is passed
+# down separately, by `parse_provision`.
+_HEADING_GROUPS = frozenset({"P1group", "P2group", "P3group"})
+
 # Attributes that the schema defines for one kind of structural element only, by element name. They
 # are accepted on that element, and read into fields of the `Provision`.
 _ELEMENT_ATTRIBUTES: Mapping[str, frozenset[str]] = {
@@ -372,6 +378,15 @@ class ProvisionParser:
         inline = self.reader.inline
         specific = _ELEMENT_ATTRIBUTES.get(name, frozenset())
         check_attributes(element, _PROVISION_ATTRIBUTES | specific, self.drift)
+        group = element.getparent()
+        if group is None or local(group) not in _HEADING_GROUPS:
+            group = None
+
+        def restriction(attribute: str) -> str | None:
+            """Returns the element's attribute, else the one of the group that holds it."""
+            value = element.get(attribute)
+            return value if value is not None or group is None else group.get(attribute)
+
         extra = {n: v for n, v in attributes(element).items() if n in ("lang", "space", "base")}
         own = self._read_extent(element.get("RestrictExtent"), name, "RestrictExtent")
         extent = own if own is not None else parent_extent
@@ -447,15 +462,15 @@ class ProvisionParser:
             "extent": extent,
             "extent_explicit": own is not None,
             "territorial_application": self._read_extent(
-                element.get("TerritorialApplication"), name, "TerritorialApplication"
+                restriction("TerritorialApplication"), name, "TerritorialApplication"
             ),
             "start": parse_date(
-                element.get("RestrictStartDate"), name, "RestrictStartDate", self.drift
+                restriction("RestrictStartDate"), name, "RestrictStartDate", self.drift
             ),
-            "end": parse_date(element.get("RestrictEndDate"), name, "RestrictEndDate", self.drift),
-            "alt_dates": _tokens(element.get("AltDates")),
-            "valid_dates": _tokens(element.get("ValidDates")),
-            "status": self._read_status(element.get("Status"), name),
+            "end": parse_date(restriction("RestrictEndDate"), name, "RestrictEndDate", self.drift),
+            "alt_dates": _tokens(restriction("AltDates")),
+            "valid_dates": _tokens(restriction("ValidDates")),
+            "status": self._read_status(restriction("Status"), name),
             "confers_power": flag(element.get("ConfersPower"), name, "ConfersPower", self.drift),
             "blanket_amendment": flag(
                 element.get("BlanketAmendment"), name, "BlanketAmendment", self.drift

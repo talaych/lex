@@ -120,8 +120,8 @@ The table lists every entry, by area and then ID. The basis letters are explaine
 | P-11 | Provisions | Eight further attributes are accepted and not kept. | C | Weak | Open: keep or report `Concurrent`. Correct the `Provision` docstring. |
 | P-12 | Provisions | One union allow-list of attributes applies to every structural element, with `Layout`, `Type` and `FragmentRef` added for their elements. | C | Weak | Part open: a per-element table is not made |
 | P-13 | Provisions | An unreadable extent is kept as an empty `Extent` with its raw text, marked explicit. Children skip it. | C | Conditional | Closed |
-| P-14 | Provisions | `TerritorialApplication` is the element's own value and is not inherited. | C | Conditional | Open: document non-inheritance. Semantics unconfirmed. |
-| P-15 | Provisions | `RestrictStartDate` and `RestrictEndDate` are read as written and not inherited. | C | Sound | Closed |
+| P-14 | Provisions | `TerritorialApplication` is the element's own value, else its group's, and is not inherited from other ancestors. | C | Conditional | Open: document non-inheritance. Semantics unconfirmed. |
+| P-15 | Provisions | `RestrictStartDate`, `RestrictEndDate`, `Status`, `AltDates` and `ValidDates` are the element's own value, else its group's, and are not inherited from other ancestors. | C | Sound | Closed |
 | P-17 | Provisions | `Status` tokens are split, unknown ones reported and dropped, and the rest kept as a set. | C | Sound | Closed |
 | P-19 | Provisions | The URI is `IdURI`, else derived from an id with a structural prefix, never inside a quotation. | B, D | Conditional | Open: check premise 3 when such an element appears. |
 | P-20 | Provisions | The heading is the first `Title`, or the first `Title` of the first `TitleBlock`. The rest of the block leads the content. | C | Weak | Open: decide whether `title` joins several titles. |
@@ -363,7 +363,7 @@ There are 52 entries. Each is sound only if an Unverified or Contradicted premis
 - **M-46** (A-074, A-075, A-150) Dublin Core elements that no field reads are kept by local name. Part open: Blank, Welsh-tagged elements and `scheme` undecided.
 - **P-01** (A-081, A-082) The kind table collapses CLML elements into 18 kinds. Part open: Say that depth is in `tag` and `level`. Separate `Group` kind undecided.
 - **P-09** (A-089) `Match` is accepted and not kept. Open: Report `Match="false"` with neither `Status` nor an end date.
-- **P-14** (A-099) `TerritorialApplication` is not inherited. Open: Document non-inheritance. Semantics unconfirmed.
+- **P-14** (A-099) `TerritorialApplication` is not inherited from ancestors, except from the group that wraps the provision. Open: Document non-inheritance. Semantics unconfirmed.
 - **P-19** (A-101, A-102) A provision's URI is `IdURI`, else a URI derived from a structural `id`. Open: Check premise 3 when such an element appears.
 - **P-21** (A-106) A `Pn` in a `Pngroup` takes the group's `Title` when it has none. Part open: Copy vs accessor undecided.
 - **P-22** (A-107) Which note references are collected into `commentary_refs` and `footnote_refs`. Part open: Correct the `commentary_refs` comment.
@@ -1088,7 +1088,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 
 - **Where**: `metadata:_link_label`, `metadata:MetadataParser.parse_version`.
 - **Purpose**: Keep the label of the previous and next version.
-- **The rule**: Take the first `atom:link` whose `rel` is `http://purl.org/dc/terms/replaces` (or `isReplacedBy`). Its label is the `title` attribute, else the last segment of its `href`, else `None`.
+- **The rule**: Take the first `atom:link` whose `rel` is `http://purl.org/dc/terms/replaces` (or `isReplacedBy`). Its label is the `title` attribute, else the last segment of its `href`, else `None`. A label that reads as a date is dropped when it is on the wrong side of `valid_from`: `replaces` must be before it and `isReplacedBy` after it, as a stale link on the latest version is the other way round. A label that is not a date is kept.
 - **Basis**: A for the relations, D for the label extraction.
 - **Premises**:
   1. A document has at most one such link in its own language (Unverified).
@@ -1677,11 +1677,11 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Rating**: Conditional (premises 1 and 2).
 - **Status**: **Closed.** The `Provision.extent` comment and `docs/clml.md` document that an unreadable value is kept with no regions and its text in `raw`. Reporting a known source error on a provision is not wanted, because known source errors are silent by decision (see D-01). The rating is Conditional because premises 1 and 2 are Unverified: they concern how a consumer reads an empty extent and the choice of the inherited one.
 
-#### P-14 `TerritorialApplication` is not inherited
+#### P-14 `TerritorialApplication` is not inherited from ancestors
 
 - **Where**: `provisions:_read_fields`, `provisions:_read_extent`.
 - **Purpose**: Fidelity. The attribute is copied as written.
-- **The rule**: `territorial_application` is the element's own `TerritorialApplication`, or None. Nothing is inherited, in contrast with `extent`. An unreadable value is kept as for `RestrictExtent` (P-13).
+- **The rule**: `territorial_application` is the element's own `TerritorialApplication`, else that of the `P1group`, `P2group` or `P3group` it is a child of (the group's restrictions are its provisions' own, see P-15), else None. Nothing is inherited from other ancestors, in contrast with `extent`. An unreadable value is kept as for `RestrictExtent` (P-13).
 - **Basis**: C. The schema (`schemaLegislationCommonAttributes.xsd`) says the attribute is "available same as RestrictExtent" and that the expectation is that both are available down to sub-provision level. It gives no inheritance rule.
 - **Premises**:
   1. There is no inheritance rule for `TerritorialApplication` (Unverified. The guide is silent, and silence is not a rule of no inheritance).
@@ -1692,19 +1692,19 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Rating**: Conditional (premise 1).
 - **Status**: **Open.** The `Provision` field comment does not say that the value is not inherited, and `docs/clml.md` calls the attribute "of the same form" as `RestrictExtent` without saying so either. The semantics are unconfirmed.
 
-#### P-15 Provision `start` and `end` are read as written, not inherited
+#### P-15 Provision dates and status are read as written, with the group's as the fallback
 
 - **Where**: `provisions:_read_fields`.
 - **Purpose**: Fidelity.
-- **The rule**: `RestrictStartDate` and `RestrictEndDate` are the element's own values, or None. Nothing is inherited, in contrast with `extent`. An unreadable value is reported to drift and read as None.
+- **The rule**: `RestrictStartDate`, `RestrictEndDate`, `Status`, `AltDates` and `ValidDates` are the element's own values. An element with no value of its own that is a child of a `P1group`, `P2group` or `P3group` takes the group's value; otherwise the field is empty. Nothing is inherited from any other ancestor, in contrast with `extent`. An unreadable value is reported to drift and read as None.
 - **Basis**: C over Defined statements. The guide (Fragment dates) says dates cascade to all ancestors for recently revised legislation. For older legislation "the fragment start and end dates only change for the amended fragment, and not for any ancestor fragments".
 - **Premises**:
   1. The date on a fragment is the date of that fragment's own current version (Defined by the guide).
   2. A missing date on a child does not mean "same as parent" (Defined by the guide's two cases. In old data a child's date may be later than its parent's, and a child with no date has no stated date).
 - **Necessity**: **Yes.** Inheritance would be wrong for the older data, where the child's version is not the parent's, and the guide makes the two cases indistinguishable from the attributes alone. As-written is the only rule that is right for both.
-- **Sufficiency**: **Yes.** For any input the rule returns what the source says, so it cannot be wrong. A consumer who wants the effective start must compute it.
+- **Sufficiency**: **Yes.** For any input the rule returns what the source says about the provision. The site writes the restrictions of a section that has a heading on its `P1group` and leaves the `P1` without them (`uksi/2020/350` regulation 6 is `Status="Repealed"` with `RestrictStartDate="2020-07-04"` on its `P1group` only, and `ukpga/2010/15` section 13 has its start date there), so a group's attributes are the attributes of what it wraps and are not those of an ancestor with fragments of its own. A consumer who wants the effective start of a provision under a `Part` or `Pblock` must still compute it.
 - **Rating**: Sound.
-- **Status**: **Closed.** Keep as is. The `Provision` field comment says the dates are as written and not inherited.
+- **Status**: **Closed.** Keep as is. The `Provision` field comment says what is read.
 
 #### P-17 `Status` tokens that are not in the enum are dropped, the rest kept
 

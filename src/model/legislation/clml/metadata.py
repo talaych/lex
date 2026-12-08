@@ -552,12 +552,13 @@ class MetadataParser:
         valid = parse_date(child_text(metadata, DCT + "valid"), "valid", "text", self.drift)
         valid_from = valid or start
         replaced_by = _link_label(metadata, "isReplacedBy")
+        replaces = _link_label(metadata, "replaces")
         return VersionInfo(
             label=self._version_label(root, classification, valid_from),
             valid_from=valid_from,
             valid_to=end or _date_after(replaced_by, valid_from),
-            replaces=_link_label(metadata, "replaces"),
-            replaced_by=replaced_by,
+            replaces=None if _is_date_on(replaces, valid_from, later=True) else replaces,
+            replaced_by=None if _is_date_on(replaced_by, valid_from, later=False) else replaced_by,
         )
 
     def _version_label(
@@ -1232,6 +1233,21 @@ def english_text(parent: _Element, tag: str) -> str | None:
         if node.get(_XML_LANG) != _WELSH and (text := element_text(node)):
             return text
     return None
+
+
+def _is_date_on(label: str | None, start: dt.date | None, *, later: bool) -> bool:
+    """Reports whether `label` reads as a date on the wrong side of `start`.
+
+    With `later` true the date is wrong if it is not before `start`; with it false, if it is not
+    after. A label that is not a date, or no start, is never wrong.
+    """
+    if label is None or start is None:
+        return False
+    try:
+        date = dt.date.fromisoformat(label)
+    except ValueError:
+        return False
+    return date >= start if later else date <= start
 
 
 def _date_after(label: str | None, start: dt.date | None) -> dt.date | None:
