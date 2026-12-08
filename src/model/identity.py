@@ -19,9 +19,10 @@ _YEAR = re.compile(r"^\d{4}$")
 # The segments of an identity are tested by position. After the type comes either a calendar year
 # or a regnal reign, then (for a reign) a regnal-year range, then the number. A reign is any word
 # that starts with a letter, so it can carry a session (`Cha2Sess4`) or join two monarchs
-# (`Edw8and1Geo6`). A regnal-year range is a number or two joined by a hyphen (`22-23`).
+# (`Edw8and1Geo6`). A regnal-year range is one or more numbers joined by hyphens (`22-23`, and
+# `12-13-14` for a session that spanned three regnal years).
 _REIGN = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
-_REGNAL_YEARS = re.compile(r"^\d+(?:-\d+)?$")
+_REGNAL_YEARS = re.compile(r"^\d+(?:-\d+)*$")
 # A number is letters and digits (`12`, `xxvii`, `011079768X`). A name is a word that starts with a
 # letter and may be hyphenated (`teu`, `eea-agreement`).
 _NUMBER = re.compile(r"^[A-Za-z0-9]+$")
