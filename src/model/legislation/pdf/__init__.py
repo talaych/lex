@@ -13,6 +13,7 @@ two ways to read the PDF, and both end in the same rules for structure:
     chunks.py      the `Chunk`, the block of text that both readings produce
     labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
     structure.py   provisions inferred from chunks
+    notes.py       the explanatory note and earlier-orders note taken out of the chunks first
     ids.py         the CLML ids and URIs of the provisions, made from their numbers
     route.py       which of the two readings to use, by `TranscriptionPolicy`
     build.py       assembles a `Legislation` from metadata plus provisions
@@ -22,8 +23,10 @@ Reading the text layer into pages of lines, and recognising page furniture, are 
 `model.pdf`; the modules here start from its pages.
 
 The result is a limited copy. Provisions carry text, numbers, headings and the page they start
-on, but not extent, dates, status or annotations. `source.kind` records how the body was read, so
-consumers can tell, and `SourceKind.supersedes` says which of two bodies of one item is kept.
+on, but not extent, dates, status or annotations. An instrument's explanatory note and its note as
+to earlier commencement orders are top-level provisions of their own kind, as in CLML.
+`source.kind` records how the body was read, so consumers can tell, and `SourceKind.supersedes`
+says which of two bodies of one item is kept.
 
 Fetching the PDF, calling a vision model, storing the PDF and the transcript, and replacing a
 fallback when CLML text later appears are the scraper's concern (`scraper.legislation.transcribe`).

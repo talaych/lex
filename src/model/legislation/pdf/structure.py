@@ -16,6 +16,9 @@ rules reads either:
 * Chunks before the first provision are the prelims.
 * The contents list that follows an `ARRANGEMENT OF` heading is dropped.
 * A table is kept as one paragraph for each row.
+* In secondary legislation, an `EXPLANATORY NOTE` or `NOTE AS TO EARLIER COMMENCEMENT ORDERS` and
+  everything after it is taken out first (`model.legislation.pdf.notes`) and comes last, as
+  top-level provisions of kind `EXPLANATORY_NOTE` and `EARLIER_ORDERS`.
 
 Where a document has no labels, its chunks are a flat list of paragraphs. The `tag` of a
 provision is the CLML element it corresponds to; extent, dates, status and annotations are left
@@ -35,6 +38,7 @@ from model.legislation import Footnote
 from model.identity import LegislationId, provision_uri
 from model.legislation.pdf.chunks import Chunk
 from model.legislation.pdf.ids import provision_id, provision_word
+from model.legislation.pdf.notes import Note, note_provisions, split_notes
 from model.legislation.pdf.labels import (
     Label,
     leading_int,
@@ -181,8 +185,9 @@ def build_provisions(
         title: The title of the item, which says what its first-level provisions are called.
 
     Returns:
-        The top-level provisions in document order (prelims, body, schedules) and the footnotes,
-        numbered as the document numbers them and keyed by an id made from page and position.
+        The top-level provisions in document order (prelims, body, schedules, then the notes) and
+        the footnotes, numbered as the document numbers them and keyed by an id made from page and
+        position.
         Numbered provisions, parts, chapters and schedules have the id that CLML would give them
         (`model.legislation.pdf.ids`).
     """
@@ -193,10 +198,15 @@ def build_provisions(
     reader = _Reader(
         category, number, article_style=_is_article_style(chunks), unnumbered=unnumbered
     )
-    for chunk in _without_arrangement([c for c in chunks if c.kind != "footnote"]):
+    text = [c for c in chunks if c.kind != "footnote"]
+    notes: list[Note] = []
+    if category is Category.SECONDARY:
+        text, notes = split_notes(text, lambda t: container(t) is not None, number)
+    for chunk in _without_arrangement(text):
         reader.read(chunk)
     ids = _Ids(work, provision_word(category, title))
-    return Structure(provisions=reader.finish(ids), footnotes=footnotes)
+    provisions = [*reader.finish(ids), *note_provisions(notes, work)]
+    return Structure(provisions=provisions, footnotes=footnotes)
 
 
 def _is_article_style(chunks: list[Chunk]) -> bool:
