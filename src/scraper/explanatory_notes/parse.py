@@ -39,7 +39,7 @@ from utils.blobs import RawStore
 # Identifies the conversion of an item's explanatory notes. An item whose notes were parsed with
 # another value is pending an explanatory notes parse. It is raised whenever a change to the
 # explanatory notes model, to one of its converters or to `instrument_notes` can alter the output.
-EXPLANATORY_NOTES_PARSE_VERSION = "3"
+EXPLANATORY_NOTES_PARSE_VERSION = "4"
 
 
 class ExplanatoryNotesParseResult(BaseModel):

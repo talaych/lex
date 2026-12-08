@@ -67,11 +67,13 @@ def instrument_notes(legislation: Legislation) -> list[ExplanatoryNote]:
     (kind `ExplanatoryNoteKind.EXPLANATORY_NOTE`) or `EARLIER_ORDERS` (kind
     `ExplanatoryNoteKind.EARLIER_ORDERS_NOTE`), with form `ExplanatoryNoteForm.INSTRUMENT`. Its
     `id` is the provision's `uri`, or `<item /id/ uri>/note` or `/earlier-orders` if it has none
-    (`~2`, `~3` follow an id that would repeat). An item with neither has none.
+    (`~2`, `~3` follow an id that would repeat). An item with neither, or whose only ones have no
+    text, has none.
 
     The title is the printed heading, else the name of the kind of note, and the date is the date
-    that the item was made. `has_text` is whether the note holds any text besides its heading. The
-    footnotes and resources are those that the note's text refers to. A citation in the text of
+    that the item was made. A printed note that holds no text besides its heading (a revoked
+    instrument keeps its note with elisions only) is not a note, and gets no id, so the `~2` of a
+    later note does not depend on it. The footnotes and resources are those that the note's text refers to. A citation in the text of
     the note whose URI is a provision of the item (a range's first URI) is a link of the note's
     passage, with `RefRole.INLINE`. A passage that has none is linked to the item as a whole.
 
@@ -104,16 +106,18 @@ def instrument_notes(legislation: Legislation) -> list[ExplanatoryNote]:
     out: list[ExplanatoryNote] = []
     for node in printed:
         kind, segment, name = _PRINTED[node.kind]
-        note_id = _unique(node.uri or f"{item.id_uri}/{segment}", seen)
         body = node.model_copy(
             update={
                 "kind": ProvisionKind.PROVISION,
                 "level": None,
-                "uri": note_id,
                 "title": [],
                 "content": _numbered(node.content),
             }
         )
+        if not to_text(body, include_titles=False).strip():
+            continue
+        note_id = _unique(node.uri or f"{item.id_uri}/{segment}", seen)
+        body = body.model_copy(update={"uri": note_id})
         footnotes, resources = _referred(body, legislation)
         note = ExplanatoryNote(
             id=note_id,
@@ -122,7 +126,7 @@ def instrument_notes(legislation: Legislation) -> list[ExplanatoryNote]:
             title=inline_text(node.title).strip() or name,
             date=made.date if made else None,
             source=source,
-            has_text=bool(to_text(body, include_titles=False).strip()),
+            has_text=True,
             body=[body],
             footnotes=footnotes,
             resources=resources,
