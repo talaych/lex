@@ -14,7 +14,8 @@ the next page's text into the wrong provision. A `PageCache` keeps the pages tha
 that a second attempt pays only for the rest.
 
 A model's response can be cut short: by the deployment's content filter, which reads the text the
-model writes and not the page, or by the limit on its output. A page that way is sent again to a
+model writes and not the page, or by the limit on its output. It can also break off into characters
+of an East Asian script. A page that way is sent again to a
 second model (`VisionSettings.fallback_model`) on the same resource, through the Anthropic API,
 with the same prompt. Its pages are kept in the cache under the second model's own key, and a
 transcript says which pages it made (`VisionTranscriber.describe`).
@@ -28,6 +29,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import random
 import threading
 import time
@@ -56,6 +58,10 @@ _RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _MAX_RETRY_AFTER = 60.0  # seconds; a longer `Retry-After` is clamped to this
 _JITTER = 0.25  # the retry delay grows by up to this fraction, at random
 _POINTS_PER_INCH = 72
+# Characters of East Asian scripts, punctuation and full-width forms, which a UK page never prints,
+# but which the model can append to a page it loses track of (`】【。`). The ditto mark `〃` is
+# left out of the class, as tables print it.
+_GARBLED = re.compile(r"[\u3000-\u3002\u3004-\u303f\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]")
 
 
 class TranscriptionError(Exception):
@@ -70,7 +76,11 @@ class _Stopped(TranscriptionError):
 
 
 class _CutShort(TranscriptionError):
-    """A page whose response the model did not finish: the content filter or the output limit."""
+    """A page whose response the model did not finish.
+
+    The content filter or the output limit stopped it, or it holds characters of a script that the
+    page does not print (`_GARBLED`), which the model writes when it loses track of a page.
+    """
 
 
 class PageCache(Protocol):
@@ -439,7 +449,10 @@ class VisionTranscriber:
         if payload.get("status") == "incomplete":
             reason = (payload.get("incomplete_details") or {}).get("reason", "unknown")
             raise _CutShort(f"page {number}: the response was cut short ({reason})")
-        return _output_text(payload).strip()
+        text = _output_text(payload).strip()
+        if _GARBLED.search(text):
+            raise _CutShort(f"page {number}: the response holds characters of another script")
+        return text
 
     def _ask_fallback(self, png: bytes, number: int, run: _Run, cut: _CutShort) -> str:
         """Sends a page to the fallback model, after the first model's response was cut short."""

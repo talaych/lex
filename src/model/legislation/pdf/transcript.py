@@ -26,8 +26,9 @@ from model.pdf.lines import join_lines
 Transcriber = Callable[[bytes], list[str]]
 
 TRANSCRIPTION_PROMPT = """\
-Transcribe the legislation on this page exactly as printed. Do not correct, modernise or \
-summarise anything, and do not add commentary. Write plain text in this form:
+Transcribe the text printed on this page exactly as printed. Do not correct, modernise or \
+summarise anything, do not add commentary, and do not add words that are not on the page: if the \
+page ends in the middle of a sentence, stop where the page stops. Write plain text in this form:
 
 * One block of text for each paragraph, heading or table, separated by a blank line. Join the \
 lines of a paragraph into one line and rejoin words that were hyphenated at a line end.
@@ -36,17 +37,25 @@ lines of a paragraph into one line and rejoin words that were hyphenated at a li
 `1.—(1) text`.
 * Each section or article has a short title, printed in the margin beside it or on a line just \
 above its number. Write that title as a block of its own, immediately before the section, in the \
-form `[Margin note: Short title.]`.
+form `[Margin note: Short title.]`. In old prints a margin note can stand beside the middle of a \
+section, and several can be stacked in the margin: write each as a block of its own, before the \
+section it belongs to, with its words exactly as printed in the margin.
 * A heading that groups several sections, such as `PART II` or a heading centred over a run of \
 sections, goes on a line of its own, without brackets, before the text it heads.
 * Write a table as one line for each row, with the cells separated by ` | `.
 * Write each footnote, and each reference in the margin to another Act or instrument (for \
 example `1976 c. 36`), as a block in the form `[Footnote: (a) text]`. Leave out `(a)` if there is \
 no number or letter.
-* Leave out page numbers, and the running header or footer that is repeated on the pages (such \
-as the title of the instrument at the top of each page).
-* Leave out a table of contents, headed `Arrangement of sections`, `Contents` or the like, which \
-lists the numbers and titles of the provisions. Write nothing for a page that has only that.
+* Transcribe an explanatory note, a note as to earlier commencement orders, or any other note \
+printed after the text, with its heading, although it says that it is not part of the instrument.
+* Leave out page numbers, the running header or footer that is repeated on the pages (such as \
+the title of the instrument at the top of each page, or the year in the margin, `A.D. 1925.`), \
+the catchword printed alone at the foot of a page (the first word of the next page), and the \
+printer's imprint, price and publisher's details.
+* Leave out a table of contents that comes before the text, headed `Arrangement of sections`, \
+`Contents` or the like, which lists the numbers and titles of the provisions. Write nothing for a \
+page that has only that. A list of sections within the text, such as the sections of another Act \
+that a section applies, is text: transcribe it.
 * Write a word or figure that cannot be read as `[illegible]`.
 """
 
