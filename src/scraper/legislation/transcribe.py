@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict
 from model.legislation.pdf.route import Route, TranscriptionPolicy, choose_route
 from model.pdf.extract import PROBE_PAGES, read_pages
 from scraper.legislation.fetch import source_hash
-from scraper.legislation.vision import TranscriptionError, VisionTranscriber
+from scraper.legislation.vision import PDFIUM_LOCK, TranscriptionError, VisionTranscriber
 from scraper.source import Transcript, read_metadata, store_transcript
 from scraper.store.state import ItemRecord
 from utils.blobs import RawStore
@@ -95,7 +95,10 @@ def transcribe_item(
         if not dry_run:
             if transcriber is None:
                 raise TranscriptionError("the PDF needs a vision model, and none is set up")
-            transcript = Transcript(transcriber=transcriber.identity, pages=transcriber(pdf))
+            pages_text, fallback_pages = transcriber.transcribe(pdf)
+            transcript = Transcript(
+                transcriber=transcriber.describe(fallback_pages), pages=pages_text
+            )
             transcript_hash = store_transcript(store, transcript)
             transcribed_by = transcriber.identity
     assert record.xml_hash is not None
@@ -121,11 +124,12 @@ def transcribe_item(
 
 def _page_count(pdf: bytes) -> int:
     """Returns the number of pages of a PDF."""
-    try:
-        document = pdfium.PdfDocument(pdf)
-    except pdfium.PdfiumError as error:
-        raise TranscriptionError(f"cannot read the PDF: {error}") from error
-    try:
-        return len(document)
-    finally:
-        document.close()
+    with PDFIUM_LOCK:
+        try:
+            document = pdfium.PdfDocument(pdf)
+        except pdfium.PdfiumError as error:
+            raise TranscriptionError(f"cannot read the PDF: {error}") from error
+        try:
+            return len(document)
+        finally:
+            document.close()

@@ -12,6 +12,12 @@ once. There is no limit to the number of pages. If a page fails after its retrie
 transcription fails and the other pages stop, because a transcript with a page missing would put
 the next page's text into the wrong provision. A `PageCache` keeps the pages that were done, so
 that a second attempt pays only for the rest.
+
+A model's response can be cut short: by the deployment's content filter, which reads the text the
+model writes and not the page, or by the limit on its output. A page that way is sent again to a
+second model (`VisionSettings.fallback_model`) on the same resource, through the Anthropic API,
+with the same prompt. Its pages are kept in the cache under the second model's own key, and a
+transcript says which pages it made (`VisionTranscriber.describe`).
 """
 
 from __future__ import annotations
@@ -26,10 +32,12 @@ import random
 import threading
 import time
 from collections import deque
+from urllib.parse import urlparse
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Literal, Protocol, Self
 
+import anthropic
 import httpx
 import pypdfium2 as pdfium
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -38,6 +46,11 @@ from model.legislation.pdf.transcript import TRANSCRIPTION_PROMPT
 from utils.blobs import RawStore
 
 logger = logging.getLogger(__name__)
+
+# pdfium keeps global state, so two threads that use it at once can crash the process, even on
+# different documents. Every use of pdfium in the scraper holds this lock, and only for the call:
+# opening a document, reading its length, rendering a page and closing it.
+PDFIUM_LOCK = threading.Lock()
 
 _RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _MAX_RETRY_AFTER = 60.0  # seconds; a longer `Retry-After` is clamped to this
@@ -54,6 +67,10 @@ class TranscriptionError(Exception):
 
 class _Stopped(TranscriptionError):
     """A page that gave up because another page of the document had failed."""
+
+
+class _CutShort(TranscriptionError):
+    """A page whose response the model did not finish: the content filter or the output limit."""
 
 
 class PageCache(Protocol):
@@ -114,6 +131,9 @@ class VisionSettings(BaseModel):
     max_edge_pixels: int = Field(default=2400, ge=500)  # ...unless that makes a side longer
     workers: int = Field(default=8, ge=1)  # requests in flight at once, across all documents
     max_output_tokens: int = Field(default=16000, ge=1000)  # reasoning and transcript together
+    # The model that a page is sent to when the first model's response is cut short, a deployment on
+    # the same resource that takes Anthropic Messages requests. An empty name sends no page again.
+    fallback_model: str = "claude-haiku-5-5"
     max_attempts: int = Field(default=5, ge=1)  # requests for a page, counting the first
     backoff_seconds: float = 2.0  # the first retry delay; later ones double it
     timeout_seconds: float = 300.0
@@ -178,6 +198,16 @@ class VisionTranscriber:
             limits=httpx.Limits(max_connections=settings.workers),
         )
         self._url = f"{settings.endpoint.rstrip('/')}/openai/responses"
+        self._fallback = (
+            anthropic.AnthropicFoundry(
+                api_key=settings.api_key.get_secret_value(),
+                resource=(urlparse(settings.endpoint).hostname or "").split(".")[0],
+                max_retries=settings.max_attempts - 1,
+                timeout=settings.timeout_seconds,
+            )
+            if settings.fallback_model
+            else None
+        )
         # Bounds the requests in flight across every document that this instance is transcribing.
         self._slots = threading.BoundedSemaphore(settings.workers)
 
@@ -199,33 +229,62 @@ class VisionTranscriber:
         """Closes the transcriber."""
         self.close()
 
+    @functools.cached_property
+    def fallback_identity(self) -> str | None:
+        """Names the fallback model and the prompt, or None if there is no fallback model."""
+        if not self._settings.fallback_model:
+            return None
+        prompt = hashlib.sha256(TRANSCRIPTION_PROMPT.encode()).hexdigest()[:8]
+        return f"{self._settings.fallback_model}/prompt={prompt}"
+
+    def describe(self, fallback_pages: list[int]) -> str:
+        """Names what made a transcript, for `Source.transcriber`.
+
+        Args:
+            fallback_pages: The pages (from 1) that the fallback model made.
+
+        Returns:
+            `identity`, with the pages and the model that made them if the fallback made any.
+        """
+        if not fallback_pages:
+            return self.identity
+        pages = ", ".join(map(str, fallback_pages))
+        return f"{self.identity}; pages {pages}: {self.fallback_identity}"
+
     def close(self) -> None:
         """Closes the connections."""
         self._client.close()
+        if self._fallback is not None:
+            self._fallback.close()
 
     def __call__(self, pdf: bytes) -> list[str]:
+        """Transcribes every page of a PDF; see `transcribe`."""
+        return self.transcribe(pdf)[0]
+
+    def transcribe(self, pdf: bytes) -> tuple[list[str], list[int]]:
         """Transcribes every page of a PDF.
 
         Args:
             pdf: The bytes of the PDF.
 
         Returns:
-            The transcript of each page, in order. A page with no text, such as a blank one,
-            gives an empty string.
+            The transcript of each page, in order, and the pages (from 1) that the fallback model
+            made. A page with no text, such as a blank one, gives an empty string.
 
         Raises:
             TranscriptionError: If the PDF cannot be read or rendered, or a page failed after its
                 retries.
         """
         try:
-            document = pdfium.PdfDocument(pdf)
+            with PDFIUM_LOCK:
+                document = pdfium.PdfDocument(pdf)
+                count = len(document)
         except pdfium.PdfiumError as error:
             raise TranscriptionError(f"cannot read the PDF: {error}") from error
         try:
-            count = len(document)
             started = time.monotonic()
             run = _Run()
-            pages = self._transcribe(document, run)
+            pages = self._transcribe(document, count, run)
             logger.info(
                 "transcribed %d pages in %.0fs (%d input and %d output tokens, %d pages cached)",
                 count,
@@ -234,25 +293,34 @@ class VisionTranscriber:
                 run.output_tokens,
                 run.cached,
             )
-            return pages
+            if run.fallback_pages:
+                logger.info(
+                    "fallback model %s: %d pages (%d input and %d output tokens)",
+                    self._settings.fallback_model,
+                    len(run.fallback_pages),
+                    run.fallback_input_tokens,
+                    run.fallback_output_tokens,
+                )
+            return pages, sorted(run.fallback_pages)
         finally:
-            document.close()
+            with PDFIUM_LOCK:
+                document.close()
 
-    def _transcribe(self, document: pdfium.PdfDocument, run: _Run) -> list[str]:
+    def _transcribe(self, document: pdfium.PdfDocument, count: int, run: _Run) -> list[str]:
         """Sends the pages through a bounded window of requests, and returns the transcripts."""
         window = 2 * self._settings.workers
         pending: deque[Future[str]] = deque()
         out: list[str] = []
         with ThreadPoolExecutor(self._settings.workers) as pool:
             try:
-                for number, image in enumerate(self._render(document), 1):
+                for number, image in enumerate(self._render(document, count), 1):
                     pending.append(pool.submit(self._transcribe_page, image, number, run))
                     if len(pending) >= window:
                         out.append(pending.popleft().result())
-                        self._progress(len(out), len(document))
+                        self._progress(len(out), count)
                 while pending:
                     out.append(pending.popleft().result())
-                    self._progress(len(out), len(document))
+                    self._progress(len(out), count)
             except BaseException as error:
                 run.stop.set()  # pages already running give up at their next attempt
                 for future in pending:
@@ -268,24 +336,26 @@ class VisionTranscriber:
         if done % 100 == 0 and done < count:
             logger.info("%d of %d pages transcribed", done, count)
 
-    def _render(self, document: pdfium.PdfDocument) -> Iterator[bytes]:
+    def _render(self, document: pdfium.PdfDocument, count: int) -> Iterator[bytes]:
         """Renders the pages one at a time, as greyscale PNG images.
 
-        pdfium is not thread-safe, so rendering is done on the calling thread.
+        Each page is rendered with `PDFIUM_LOCK` held; encoding the image is not.
         """
         settings = self._settings
-        for index in range(len(document)):
-            page = document[index]
-            try:
-                width, height = page.get_size()
-                scale = min(
-                    settings.dpi / _POINTS_PER_INCH, settings.max_edge_pixels / max(width, height)
-                )
-                image = page.render(scale=scale).to_pil().convert("L")
-            except pdfium.PdfiumError as error:
-                raise TranscriptionError(f"cannot render page {index + 1}: {error}") from error
-            finally:
-                page.close()
+        for index in range(count):
+            with PDFIUM_LOCK:
+                page = document[index]
+                try:
+                    width, height = page.get_size()
+                    scale = min(
+                        settings.dpi / _POINTS_PER_INCH,
+                        settings.max_edge_pixels / max(width, height),
+                    )
+                    image = page.render(scale=scale).to_pil().convert("L")
+                except pdfium.PdfiumError as error:
+                    raise TranscriptionError(f"cannot render page {index + 1}: {error}") from error
+                finally:
+                    page.close()
             buffer = io.BytesIO()
             image.save(buffer, "PNG")
             yield buffer.getvalue()
@@ -300,8 +370,23 @@ class VisionTranscriber:
         if cached is not None:
             run.add({}, cached=True)
             return cached
+        fallback_key = None
+        if self.fallback_identity is not None:
+            fallback_key = hashlib.sha256(self.fallback_identity.encode() + b"\0" + png).hexdigest()
+            cached = self._cached(fallback_key)
+            if cached is not None:
+                run.add({}, cached=True)
+                run.add_fallback(number, {})
+                return cached
         try:
-            text = self._ask(png, number, run)
+            try:
+                text = self._ask(png, number, run)
+            except _CutShort as cut:
+                if fallback_key is None:
+                    raise
+                text = self._ask_fallback(png, number, run, cut)
+                self._keep(fallback_key, text)
+                return text
         except _Stopped:
             raise
         except TranscriptionError as error:
@@ -353,8 +438,53 @@ class VisionTranscriber:
         run.add(payload.get("usage") or {})
         if payload.get("status") == "incomplete":
             reason = (payload.get("incomplete_details") or {}).get("reason", "unknown")
-            raise TranscriptionError(f"page {number}: the response was cut short ({reason})")
+            raise _CutShort(f"page {number}: the response was cut short ({reason})")
         return _output_text(payload).strip()
+
+    def _ask_fallback(self, png: bytes, number: int, run: _Run, cut: _CutShort) -> str:
+        """Sends a page to the fallback model, after the first model's response was cut short."""
+        settings = self._settings
+        assert self._fallback is not None
+        if run.stop.is_set():
+            raise _Stopped(f"page {number}: stopped, as another page failed")
+        try:
+            with self._slots:
+                response = self._fallback.messages.create(
+                    model=settings.fallback_model,
+                    max_tokens=settings.max_output_tokens,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": TRANSCRIPTION_PROMPT},
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": "image/png",
+                                        "data": base64.b64encode(png).decode("ascii"),
+                                    },
+                                },
+                            ],
+                        }
+                    ],
+                )
+        except anthropic.APIError as error:
+            raise TranscriptionError(
+                f"{cut}; the fallback model failed too: {type(error).__name__}: {error}"
+            ) from error
+        run.add_fallback(
+            number,
+            {
+                "input_tokens": response.usage.input_tokens,
+                "output_tokens": response.usage.output_tokens,
+            },
+        )
+        if response.stop_reason != "end_turn":
+            raise TranscriptionError(
+                f"{cut}; the fallback model's response was cut short too ({response.stop_reason})"
+            )
+        return "".join(b.text for b in response.content if b.type == "text").strip()
 
     def _post(self, body: dict[str, Any], number: int, run: _Run) -> dict[str, Any]:
         """Posts a request, retrying rate limits, server errors and network errors."""
@@ -409,6 +539,9 @@ class _Run:
         self.input_tokens = 0
         self.output_tokens = 0
         self.cached = 0  # pages that came from the cache
+        self.fallback_pages: list[int] = []  # pages that the fallback model made
+        self.fallback_input_tokens = 0
+        self.fallback_output_tokens = 0
 
     def fail(self, error: TranscriptionError) -> None:
         """Records the first failure and stops the other pages."""
@@ -423,6 +556,13 @@ class _Run:
             self.cached += cached
             self.input_tokens += usage.get("input_tokens", 0)
             self.output_tokens += usage.get("output_tokens", 0)
+
+    def add_fallback(self, number: int, usage: dict[str, Any]) -> None:
+        """Records that the fallback model made page `number`, and the `usage` it took."""
+        with self._lock:
+            self.fallback_pages.append(number)
+            self.fallback_input_tokens += usage.get("input_tokens", 0)
+            self.fallback_output_tokens += usage.get("output_tokens", 0)
 
 
 def _retry_after(response: httpx.Response) -> float | None:

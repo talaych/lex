@@ -59,7 +59,7 @@ An item with no CLML text is made from its PDF, so its text is a limited copy. `
 
 - `clml`: the CLML of legislation.gov.uk, with everything the site shows.
 - `pdf_text`: the text layer of the PDF. The metadata is still the CLML's. The provisions have their text, numbers, headings and the page they start on, and no extent, dates, status or notes. `ocr_layer` in the metadata's `source` says whether the text layer is character recognition laid over page images, and so may hold recognition errors.
-- `pdf_vision`: a transcription of the PDF's page images by a vision model, for a PDF with no usable text layer, or a scan. It has the same content as `pdf_text`, and `transcriber` names the model, effort and prompt.
+- `pdf_vision`: a transcription of the PDF's page images by a vision model, for a PDF with no usable text layer, or a scan. It has the same content as `pdf_text`, and `transcriber` names the model, effort and prompt, and, for pages that a second model made when the first one's response was cut short, those pages and that model.
 
 The provisions of a PDF have ids and URIs made from their printed numbers, as CLML's are (`.../section/12/2`, `.../schedule/2/paragraph/4`), and `page` is the page where each starts. What the first-level provisions are called (section, article, regulation, rule) is a guess from the type of the item and its title. The search filters take `source_kinds` to leave PDF copies in or out.
 

@@ -4,6 +4,7 @@ version = "0.0.0"
 description = "OpenAPI and MCP Server for UK Legislation"
 requires-python = ">=3.11"
 dependencies = [
+    "anthropic>=2.18.0",
     "azure-identity>=1.27.1",
     "azure-storage-blob>=12.19",
     "fastapi>=0.165.2",
