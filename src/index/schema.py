@@ -31,7 +31,7 @@ from index.records import (
     Built,
     Field,
 )
-from index.spec import AUX_TEXT_VERSION, TEXT_VERSION
+from index.spec import AUX_TEXT_VERSION, TEXT_VERSION, item_token
 from index.tokens import Tokeniser
 from model.fingerprint import fingerprint
 
@@ -58,7 +58,8 @@ class Schema:
         return self.document_fields + self.record_fields + BOOKKEEPING_FIELDS
 
 
-# The provisions collection: a `Legislation` is the source, and its token is its fingerprint's.
+# The provisions collection: a `Legislation` is the source, and its token is its fingerprint's
+# digest with the build version (`index.spec.item_token`).
 PROVISIONS = Schema(
     name="lex_provisions",
     text_version=TEXT_VERSION,
@@ -66,7 +67,7 @@ PROVISIONS = Schema(
     record_fields=RECORD_FIELDS,
     build=build_records,
     path=lambda legislation: legislation.id.path,
-    token=lambda legislation: fingerprint(legislation).digest,
+    token=lambda legislation: item_token(fingerprint(legislation).digest),
 )
 
 # The auxiliary collection: the explanatory notes of an item, linked to its parsed model. The

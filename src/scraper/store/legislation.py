@@ -7,19 +7,23 @@ It has the claims of the fetch, transcribe, parse and index stages, and what eac
     parse       `source_hash` differs from `parsed_hash`, or `parsed_with` is not the current parse
                 version
     index       for a target (an index collection), the item's `fingerprint` differs from the one
-                stored for that target, or the target's stored embedding spec differs from the
-                current one
+                stored for that target, the target's stored embedding spec differs from the
+                current one, or the target was written with another `BUILD_VERSION`
 
 What an index target holds of an item is one row per item and target (`IndexedRecord`), not
 columns of the item, because there is one collection per embedding spec and a new one is filled
 while the old one serves. The row holds the fingerprint and the parsed model's hash that the target
-was written for, and an item is pending for the target until both match the item's.
+was written for, and an item is pending for the target until both match the item's. The stored
+digest is the token of the item's records (`index.spec.item_token`): the fingerprint's digest
+followed by the build version, so raising `BUILD_VERSION` makes every item pending once, in the
+same collection, with no change to the tables.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
+from index.spec import BUILD_SUFFIX, item_token
 from model.fingerprint import Fingerprint
 from model.identity import LegislationId
 from scraper.config import Scope
@@ -27,12 +31,12 @@ from scraper.store.base import StateBase, _scope_sql
 from scraper.store.records import IndexedRecord, ItemRecord
 
 # The condition that makes an item pending for the index stage: it has a parsed model and the
-# target has no record of it with the same spec and fingerprint. Its placeholders are the target
-# and the spec.
+# target has no record of it with the same spec, fingerprint and build version. Its placeholders
+# are the target, the spec and the build suffix of the stored digest (`BUILD_SUFFIX`).
 _INDEX_PENDING = (
     "model_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM indexed x"
     " WHERE x.path = item.path AND x.target = %s AND x.spec = %s"
-    " AND x.digest IS NOT DISTINCT FROM item.fingerprint_digest"
+    " AND x.digest IS NOT DISTINCT FROM (item.fingerprint_digest || %s)"
     " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
 )
 
@@ -120,8 +124,8 @@ class LegislationState(StateBase):
         """Claims parsed items that a target does not yet hold as they are now.
 
         An item is pending if it has a parsed model and the target has no record of it, or the
-        record's fingerprint or spec differs. The items are leased until `release`, or until the
-        lease runs out.
+        record's fingerprint, spec or build version differs. The items are leased until `release`,
+        or until the lease runs out.
 
         Args:
             target: The collection.
@@ -133,7 +137,7 @@ class LegislationState(StateBase):
             The claimed records, those that have failed least first and then the least
             recently parsed.
         """
-        return self._claim(_INDEX_PENDING, [target, spec], "parsed_at", scope, limit)
+        return self._claim(_INDEX_PENDING, [target, spec, BUILD_SUFFIX], "parsed_at", scope, limit)
 
     def count_index_pending(self, target: str, spec: str, scope: Scope) -> int:
         """Counts the parsed items that a target does not yet hold as they are now.
@@ -150,7 +154,7 @@ class LegislationState(StateBase):
         with self._pool.connection() as conn:
             row = conn.execute(
                 f"SELECT count(*) AS n FROM item WHERE {_INDEX_PENDING} AND {in_scope}",
-                [target, spec, *scope_params],
+                [target, spec, BUILD_SUFFIX, *scope_params],
             ).fetchone()
         return row["n"]
 
@@ -298,7 +302,7 @@ class LegislationState(StateBase):
     def record_indexed(self, indexed: IndexedRecord) -> None:
         """Stores that a target holds an item as fingerprinted, replacing any earlier record.
 
-        The item's failure count is cleared.
+        The digest is stored with the current build version. The item's failure count is cleared.
 
         Args:
             indexed: What the target now holds.
@@ -314,7 +318,7 @@ class LegislationState(StateBase):
                     indexed.id.path,
                     indexed.target,
                     indexed.fingerprint.dumps(),
-                    indexed.fingerprint.digest,
+                    item_token(indexed.fingerprint.digest),
                     indexed.model_hash,
                     indexed.spec,
                     indexed.indexed_at,

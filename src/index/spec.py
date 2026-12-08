@@ -25,6 +25,18 @@ TEXT_VERSION = 1
 # its records does not change the spec of the provisions collection.
 AUX_TEXT_VERSION = 1
 
+# The version of the provision record builder (`build.py`) as it applies to the records of an item
+# that already exist. It is not part of the spec, so it neither names nor creates a collection. It
+# is part of the token of an item's records (`item_token`), so the writer sees every record of an
+# item as out of date, and the state sees every item as pending, when it is raised. That is how a
+# change to which records an item has, or to their fields, that leaves the text of the records that
+# remain as it was reaches the collection: the writer embeds only the records whose text changed,
+# updates the fields of the rest, and deletes the records that are no longer made.
+BUILD_VERSION = 1
+
+# What follows a fingerprint digest in the token of an item's records.
+BUILD_SUFFIX = f"+b{BUILD_VERSION}"
+
 # The sparse model, which Qdrant runs on the text of a record, for both documents and queries.
 _SPARSE_MODEL = "Qdrant/bm25"
 
@@ -33,6 +45,18 @@ _SPARSE_MODEL = "Qdrant/bm25"
 # with them.
 _DEFAULT_TOKENISER = "cl100k_base"
 _DEFAULT_MAX_TOKENS = 8191
+
+
+def item_token(digest: str) -> str:
+    """Returns the token that names a version of an item's provision records.
+
+    Args:
+        digest: The digest of the item's fingerprint.
+
+    Returns:
+        The digest followed by the build version.
+    """
+    return digest + BUILD_SUFFIX
 
 
 class EmbeddingSpec(BaseModel):

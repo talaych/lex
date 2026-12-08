@@ -47,6 +47,8 @@ The text of a provision is made by `model.render.text`: its blocks and then its 
 
 The text of a record is a deterministic function of the model. `TEXT_VERSION` in `spec.py` is part of the spec.
 
+`BUILD_VERSION` in `spec.py` is not: it is the version of which records an item has and what their fields are, for a change to the builder that leaves the text of the remaining records as it was (such as which kinds of provision have a record). It is part of the item's token (`item_token`: the fingerprint's digest followed by `+b<version>`), which the points carry as `item_token` and the state stores as the digest of what an index target holds of an item. Raising it makes every item pending once, in the same collection with the same spec, and every held record out of date. The writer then compares each record's text hash with the stored one, so it embeds only the records whose text changed, updates the fields of the rest, and deletes the records that are no longer made, because they do not carry the new token.
+
 ### Vectors
 
 - **Sparse** vectors are always present, and Qdrant makes them: the text of a record and the text of a query are sent as a `Document` for the `Qdrant/bm25` model, and the collection applies the inverse document frequency (`Modifier.IDF`), so there are no corpus statistics to keep. This needs a Qdrant version with BM25 inference (the local one, 1.20.3, has it).
@@ -63,7 +65,7 @@ Not in Qdrant: annotations, footnotes, effects, versions, related items, associa
 
 The document record also has `model`, the hash of the item's parsed model in the blob store (`utils.blobs`), so that a reader that has the document record can fetch the model. An item is pending for an index target until the target holds the model hash that the item has now, which is how a new parse moves the pointer. A parse deletes the superseded model file at once, so between a parse and the next index stage the pointer is to a file that is gone, and a read of the item fails until the index stage has run.
 
-Bookkeeping fields: `text_hash` (of the embedded text), `payload_hash` (of the record's own fields), `doc_hash` (of the document fields) and `item_token` (the digest of the item's fingerprint).
+Bookkeeping fields: `text_hash` (of the embedded text), `payload_hash` (of the record's own fields), `doc_hash` (of the document fields) and `item_token` (the digest of the item's fingerprint and the build version).
 
 ### Writing an item
 

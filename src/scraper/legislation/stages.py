@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
+from index.spec import item_token
 from index.writer import Index, Plan
 from scraper.config import Scope
 from scraper.legislation.fetch import Outcome, fetch_item
@@ -165,11 +166,11 @@ class LegislationStages(Runner):
         """Brings the index up to date with what has been parsed.
 
         An item is pending if the index's collection has no record of it with the current
-        fingerprint and spec. Each batch of pending items is read from the raw store and compared
-        with what the collection holds, and then the texts that need embedding are embedded
-        together across the batch, so that the embedding requests are full however small the
-        items are. Each item that is written is recorded in the state; one that fails is recorded
-        as failed and left pending.
+        fingerprint, spec and `index.spec.BUILD_VERSION`. Each batch of pending items is read from
+        the raw store and compared with what the collection holds, and then the texts that need
+        embedding are embedded together across the batch, so that the embedding requests are full
+        however small the items are. Each item that is written is recorded in the state; one that
+        fails is recorded as failed and left pending.
 
         Args:
             scope: Only items in scope.
@@ -191,7 +192,7 @@ class LegislationStages(Runner):
 
             def prepare(record: ItemRecord) -> Plan | None:
                 try:
-                    token = record.fingerprint.digest if record.fingerprint else None
+                    token = item_token(record.fingerprint.digest) if record.fingerprint else None
                     return index.plan(load_model(self._raw, record), token, record.model_hash)
                 except Exception as error:
                     self._fail(run, record, "index", error)
