@@ -196,6 +196,7 @@ class Index:
             dense[DENSE] = models.VectorParams(
                 size=self.spec.dimensions or 0,
                 distance=models.Distance.COSINE,
+                on_disk=True,
                 quantization_config=models.ScalarQuantization(
                     scalar=models.ScalarQuantizationConfig(
                         type=models.ScalarType.INT8, quantile=0.99, always_ram=True

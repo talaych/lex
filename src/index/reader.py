@@ -6,7 +6,8 @@ asynchronous, for a server. The dense query vector is made with the embedder, of
 and kept for repeated queries.
 
 A search is a sparse query, and a dense one when the spec has a dense model, combined by rank
-fusion (`dbsf` or `rrf`) inside Qdrant. `lookup` reads records by their fields, in document order.
+fusion (`dbsf` or `rrf`) inside Qdrant. The dense query rescores its candidates with the full
+vectors. `lookup` reads records by their fields, in document order.
 """
 
 from __future__ import annotations
@@ -28,6 +29,10 @@ Mode = Literal["hybrid", "sparse"]
 
 # The Qdrant fusion for each `Fusion` name.
 _FUSION = {"dbsf": models.Fusion.DBSF, "rrf": models.Fusion.RRF}
+
+# The dense query searches the quantised vectors, and is asked to rescore its candidates with the
+# full vectors: they are kept on disk, and Qdrant does not read them unless asked.
+_RESCORE = models.SearchParams(quantization=models.QuantizationSearchParams(rescore=True))
 
 
 class Filters(BaseModel):
@@ -296,7 +301,9 @@ class Searcher:
             return {"query": sparse_query, "using": SPARSE, "query_filter": condition}
         depth = candidates or max(50, 5 * wanted)
         prefetch = [
-            models.Prefetch(query=await self._dense(spec, query), using=DENSE, limit=depth),
+            models.Prefetch(
+                query=await self._dense(spec, query), using=DENSE, limit=depth, params=_RESCORE
+            ),
             models.Prefetch(query=sparse_query, using=SPARSE, limit=depth),
         ]
         return {

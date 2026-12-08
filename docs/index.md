@@ -52,7 +52,7 @@ The text of a record is a deterministic function of the model. `TEXT_VERSION` in
 ### Vectors
 
 - **Sparse** vectors are always present, and Qdrant makes them: the text of a record and the text of a query are sent as a `Document` for the `Qdrant/bm25` model, and the collection applies the inverse document frequency (`Modifier.IDF`), so there are no corpus statistics to keep. This needs a Qdrant version with BM25 inference (the local one, 1.20.3, has it).
-- **Dense** vectors are present when there is an embedder (`text-embedding-3-large` at 1,024 dimensions is the intended one). `OpenAIEmbedder` works with OpenAI and with an Azure OpenAI deployment, and `OpenAIEmbedder.from_env()` reads the deployment from the environment. Dense vectors are stored with INT8 scalar quantisation.
+- **Dense** vectors are present when there is an embedder (`text-embedding-3-large` at 1,024 dimensions is the intended one). `OpenAIEmbedder` works with OpenAI and with an Azure OpenAI deployment, and `OpenAIEmbedder.from_env()` reads the deployment from the environment. Dense vectors are stored with INT8 scalar quantisation: the quantised vectors are held in memory and searched, and the full vectors are kept on disk and read only to rescore the best matches.
 - Dense vectors are cached by the hash of the text, per spec (`EmbeddingCache`), so a rebuild never pays twice for a text.
 
 A search joins the sparse and dense ranks inside Qdrant (`dbsf` or `rrf`). Without dense vectors a search is lexical only.
