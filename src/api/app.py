@@ -43,7 +43,7 @@ from api.search import (
     summary,
 )
 from index.embed import OpenAIEmbedder
-from index.reader import Searcher
+from index.reader import Filters, Searcher
 from model.identity import LegislationId
 from model.legislation import Legislation, LegislationMetadata
 from utils.blobs import open_raw_store
@@ -163,6 +163,30 @@ def _routes(app: FastAPI) -> None:
             "embedding": spec.id,
             "notes": "ok" if await explanatory_notes.available() else "unavailable",
         }
+
+    @app.get("/legislation/coverage", tags=["legislation"])
+    async def coverage(searcher: _SEARCHER) -> schemas.Coverage:
+        """Says what the index holds: the number of items by type and year, and by source of text.
+
+        The index does not hold every item on legislation.gov.uk. An item that is not here is
+        answered with `404`, and this is the way to tell whether its type and year are held at all.
+        """
+        documents = Filters(kinds=["document"])
+        by_type = await searcher.counts("type", documents)
+        types = []
+        for code, count in sorted(by_type.items()):
+            years = await searcher.counts("year", Filters(kinds=["document"], types=[str(code)]))
+            types.append(
+                schemas.TypeCoverage(
+                    type=str(code), items=count, years={int(y): n for y, n in sorted(years.items())}
+                )
+            )
+        sources = await searcher.counts("source_kind", documents)
+        return schemas.Coverage(
+            items=sum(by_type.values()),
+            types=types,
+            source_kinds={str(kind): n for kind, n in sources.items()},
+        )
 
     @app.post("/provisions/search", tags=["search"])
     async def provisions_search(

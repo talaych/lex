@@ -28,10 +28,11 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `GET /legislation/notes/passages?uri=&mentions=&format=` or `?item=&number=` | the passages of the notes that explain a provision, grouped by note, each tagged with how it matches |
 | `GET /legislation/notes/passage?note=&key=&format=` | one passage of a note, whole |
 | `GET /legislation/notes/text?note=&format=` | a whole note, as plain text, Markdown or an HTML fragment |
-| `GET /legislation/notes/original?note=` | the file a note was read from (XML or PDF), or for an HTML note the addresses of its pages |
+| `GET /legislation/notes/original?note=` | the file a note was read from (XML or PDF; for a note printed in an instrument, the item's own file), or for an HTML note the addresses of its pages |
+| `GET /legislation/coverage` | what the index holds: the number of items by type and year, and by source of text |
 | `GET /health` | whether the index can be read, its embedding, and whether the notes collection exists |
 
-An item that is not in the index is 404. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage. A note that is not in the index is 404, and every notes endpoint is 503 while the notes collection does not exist; the rest of the API does not depend on it.
+An item that is not in the index is 404. The index holds some years of some types, not all of legislation.gov.uk, so `GET /legislation/coverage` says which; a 404 for an item whose type and year it lists means the item is not on the site under that identifier. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage. A note that is not in the index is 404, and every notes endpoint is 503 while the notes collection does not exist; the rest of the API does not depend on it.
 
 ### Search
 
@@ -46,6 +47,38 @@ There are three searches, one for each job, and each says in its description whe
 A score orders the results of one search and is not comparable between searches. There is no reranker yet.
 
 In a check on a small index (283 items, 8 queries that name an item or ask about a topic), the intended item was first in 8 with dense search of the document records, 7 with hybrid, 5 with sparse, and 4 with a grouped search of the provisions, which is why a search by name is a search of the document records. A larger index has not been tried.
+
+### Request bodies
+
+The four searches take a JSON body with these fields. A field that is not listed, at the top level or in `filters`, is refused with a 422 that names it, so a filter put beside `query` instead of inside `filters` is an error and is not ignored.
+
+| Field | Meaning |
+|---|---|
+| `query` | what to look for, in words (required) |
+| `limit`, `offset` | the page: 1 to 100 results (10 by default), and how many to skip |
+| `mode`, `fusion` | as above |
+| `filters` | an object of the conditions below; every one that is set must hold |
+| `provisions` | `/legislation/search/content` only: how many of each item's best provisions to show (0 to 10, 3 by default) |
+
+The filters that every search takes:
+
+| Filter | Value |
+|---|---|
+| `types` | type codes, such as `ukpga`, `uksi`, `asp`, `nisr`; `/legislation/coverage` lists the ones held |
+| `categories` | `primary`, `secondary` or `euretained` |
+| `legislatures` | `uk-parliament`, `scottish-parliament`, `welsh-parliament`, `ni-assembly`, `ni-parliament`, `gb-parliament`, `old-scottish-parliament`, `irish-parliament`, `church` or `eu` |
+| `year_from`, `year_to` | an inclusive range of years |
+| `items` | paths such as `ukpga/2018/12` |
+| `source_kinds` | `clml`, `pdf_text` or `pdf_vision` |
+
+`/provisions/search` also takes `extent` (`E`, `W`, `S`, `N.I.`: provisions that extend to any), `exclude_status` (`Repealed`, `Prospective`), `confers_power`, `commentary_types` (`F`, `I`, `C`, `M`, `E`, `P`, `X`), `parts` (`body`, `schedule`, `preamble`...) and `ancestor` (a container's URI). `/notes/search` also takes `note_kinds` (`explanatory_note`, `explanatory_memorandum`, `policy_note`, `executive_note`, `earlier_orders_note`), `forms` (`en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `instrument`) and `has_text`.
+
+For example, the provisions about a power to make regulations, in Acts of Scotland since 2020 that have not been repealed:
+
+```json
+{"query": "power to make regulations", "limit": 5,
+ "filters": {"types": ["asp"], "year_from": 2020, "exclude_status": ["Repealed"]}}
+```
 
 ### Reading a document
 
@@ -86,6 +119,7 @@ A note is read from one of these forms, and `form` says which:
 
 - `en_xml`: the XML of the notes (Acts to about 2015, the Acts of the devolved legislatures and of Northern Ireland, and some Orders).
 - `en_html`: the pages of the notes (Acts from about 2016), one for each division.
+- `instrument`: the note an instrument prints after its text, from the item's own CLML or PDF. Its `note` is the URI of the note in the item (such as `.../id/uksi/2020/350/note`), and its one file is the item's own.
 - `pdf_text` and `pdf_raw`: a PDF (the memoranda of statutory instruments, Scottish policy and executive notes, and the PDF of an Act's notes when the Act has no other form). A PDF with a text layer is read to text (`pdf_text`). One with no usable text layer is only held as a file (`pdf_raw`, `has_text` false): it has no passages and no text, is found by its title, and `GET /legislation/notes/text` for it is 409.
 
 A passage is the text under one heading, with its numbered paragraphs: the notes on one section, or one heading of an HTML note or of a PDF. The notes of a provision are found by the links that the passages hold, which are made best effort and differ by form (the full rules are in `index.md`):
@@ -106,4 +140,3 @@ A note search ranks passages by their text, and notes by their title, with the s
 ### Not yet
 
 Effects (what an item amended and what amended it).
-- `instrument`: the note an instrument prints after its text, from the item's own CLML or PDF. Its `note` is the URI of the note in the item (such as `.../id/uksi/2020/350/note`), and its one file is the item's own.

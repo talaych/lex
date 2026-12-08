@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Fusion = Literal["dbsf", "rrf"]
 Mode = Literal["hybrid", "sparse"]
@@ -14,9 +14,23 @@ Mode = Literal["hybrid", "sparse"]
 class Filters(BaseModel):
     """Conditions that a search puts on documents and provisions. Every one that is set holds."""
 
-    types: list[str] | None = Field(None, description="Type codes, such as `ukpga` or `uksi`.")
-    categories: list[str] | None = Field(None, description="`primary`, `secondary` or `eu`.")
-    legislatures: list[str] | None = Field(None, description="The body that made the item.")
+    model_config = ConfigDict(extra="forbid")
+
+    types: list[str] | None = Field(
+        None,
+        description="Type codes, such as `ukpga` or `uksi`; `/legislation/coverage` lists them.",
+    )
+    categories: list[str] | None = Field(
+        None, description="`primary`, `secondary` or `euretained` (EU law kept in the UK)."
+    )
+    legislatures: list[str] | None = Field(
+        None,
+        description=(
+            "The body that made the item: `uk-parliament`, `scottish-parliament`,"
+            " `welsh-parliament`, `ni-assembly`, `ni-parliament`, `gb-parliament`,"
+            " `old-scottish-parliament`, `irish-parliament`, `church` or `eu`."
+        ),
+    )
     year_from: int | None = None
     year_to: int | None = None
     items: list[str] | None = Field(None, description="Paths such as `ukpga/2018/12`.")
@@ -57,7 +71,9 @@ class ProvisionFilters(Filters):
 
 
 class SearchBase(BaseModel):
-    """What every search takes."""
+    """What every search takes. A field that is not listed is refused, not ignored."""
+
+    model_config = ConfigDict(extra="forbid")
 
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
         description="What to look for, in words."
@@ -91,6 +107,24 @@ class ContentSearch(SearchBase):
 
     filters: Filters = Field(default_factory=Filters)
     provisions: int = Field(3, ge=0, le=10, description="The best provisions to show per item.")
+
+
+class TypeCoverage(BaseModel):
+    """The items of one type that the index holds."""
+
+    type: str = Field(description="The type code, such as `ukpga` or `nisr`.")
+    items: int
+    years: dict[int, int] = Field(description="The number of items by year, for the years held.")
+
+
+class Coverage(BaseModel):
+    """What the index holds, as counts of items."""
+
+    items: int
+    types: list[TypeCoverage]
+    source_kinds: dict[str, int] = Field(
+        description="Items by what their text was made from: `clml`, `pdf_text` or `pdf_vision`."
+    )
 
 
 class Summary(BaseModel):

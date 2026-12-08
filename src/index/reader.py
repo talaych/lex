@@ -328,6 +328,23 @@ class Searcher:
                 break
         return sorted(hits, key=_document_order)
 
+    async def counts(
+        self, key: str, filters: Filters | None = None, *, limit: int = 1000
+    ) -> dict[str | int, int]:
+        """Returns how many records hold each value of an indexed field, for the records that match.
+
+        The field must have a payload index of the keyword or integer kind. Values come back in
+        the order of their counts, the most common first.
+        """
+        response = await self._client.facet(
+            self._name,
+            key=key,
+            facet_filter=(filters or Filters()).to_qdrant(),
+            limit=limit,
+            exact=True,
+        )
+        return {hit.value: hit.count for hit in response.hits if isinstance(hit.value, str | int)}
+
     async def document(self, item: str) -> Hit | None:
         """Returns the document record of an item, or None if it is not indexed."""
         hits = await self.lookup(Filters(items=[item], kinds=["document"]), limit=1)
