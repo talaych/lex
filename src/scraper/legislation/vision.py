@@ -19,6 +19,10 @@ of an East Asian script. A page that way is sent again to a
 second model (`VisionSettings.fallback_model`) on the same resource, through the Anthropic API,
 with the same prompt. Its pages are kept in the cache under the second model's own key, and a
 transcript says which pages it made (`VisionTranscriber.describe`).
+
+A page that both models refuse can be transcribed by hand and given in `supplied_pages.toml`, by the
+hash of its PDF and its number. A supplied page is used in place of the models, for that PDF only,
+and the transcript names it as supplied.
 """
 
 from __future__ import annotations
@@ -33,7 +37,9 @@ import re
 import random
 import threading
 import time
+import tomllib
 from collections import deque
+from pathlib import Path
 from urllib.parse import urlparse
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -62,6 +68,7 @@ _POINTS_PER_INCH = 72
 # but which the model can append to a page it loses track of (`】【。`). The ditto mark `〃` is
 # left out of the class, as tables print it.
 _GARBLED = re.compile(r"[\u3000-\u3002\u3004-\u303f\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]")
+_SUPPLIED_PAGES = Path(__file__).with_name("supplied_pages.toml")
 
 
 class TranscriptionError(Exception):
@@ -247,19 +254,23 @@ class VisionTranscriber:
         prompt = hashlib.sha256(TRANSCRIPTION_PROMPT.encode()).hexdigest()[:8]
         return f"{self._settings.fallback_model}/prompt={prompt}"
 
-    def describe(self, fallback_pages: list[int]) -> str:
+    def describe(self, fallback_pages: list[int], supplied_pages: list[int]) -> str:
         """Names what made a transcript, for `Source.transcriber`.
 
         Args:
             fallback_pages: The pages (from 1) that the fallback model made.
+            supplied_pages: The pages (from 1) that were transcribed by hand.
 
         Returns:
-            `identity`, with the pages and the model that made them if the fallback made any.
+            `identity`, followed by the pages that the fallback model made and the model, and by
+            the pages that were supplied, if there are any of either.
         """
-        if not fallback_pages:
-            return self.identity
-        pages = ", ".join(map(str, fallback_pages))
-        return f"{self.identity}; pages {pages}: {self.fallback_identity}"
+        out = self.identity
+        if fallback_pages:
+            out += f"; pages {', '.join(map(str, fallback_pages))}: {self.fallback_identity}"
+        if supplied_pages:
+            out += f"; pages {', '.join(map(str, supplied_pages))}: supplied"
+        return out
 
     def close(self) -> None:
         """Closes the connections."""
@@ -271,15 +282,15 @@ class VisionTranscriber:
         """Transcribes every page of a PDF; see `transcribe`."""
         return self.transcribe(pdf)[0]
 
-    def transcribe(self, pdf: bytes) -> tuple[list[str], list[int]]:
+    def transcribe(self, pdf: bytes) -> tuple[list[str], str]:
         """Transcribes every page of a PDF.
 
         Args:
             pdf: The bytes of the PDF.
 
         Returns:
-            The transcript of each page, in order, and the pages (from 1) that the fallback model
-            made. A page with no text, such as a blank one, gives an empty string.
+            The transcript of each page, in order, and what made it (`describe`). A page with no
+            text, such as a blank one, gives an empty string.
 
         Raises:
             TranscriptionError: If the PDF cannot be read or rendered, or a page failed after its
@@ -293,7 +304,7 @@ class VisionTranscriber:
             raise TranscriptionError(f"cannot read the PDF: {error}") from error
         try:
             started = time.monotonic()
-            run = _Run()
+            run = _Run(_supplied_pages().get(hashlib.sha256(pdf).hexdigest(), {}))
             pages = self._transcribe(document, count, run)
             logger.info(
                 "transcribed %d pages in %.0fs (%d input and %d output tokens, %d pages cached)",
@@ -311,7 +322,9 @@ class VisionTranscriber:
                     run.fallback_input_tokens,
                     run.fallback_output_tokens,
                 )
-            return pages, sorted(run.fallback_pages)
+            if run.supplied_pages:
+                logger.info("supplied pages: %s", ", ".join(map(str, sorted(run.supplied_pages))))
+            return pages, self.describe(sorted(run.fallback_pages), sorted(run.supplied_pages))
         finally:
             with PDFIUM_LOCK:
                 document.close()
@@ -371,10 +384,14 @@ class VisionTranscriber:
             yield buffer.getvalue()
 
     def _transcribe_page(self, png: bytes, number: int, run: _Run) -> str:
-        """Gets the transcript of one page image, from the cache or the model.
+        """Gets the transcript of one page image, as supplied, or from the cache or the model.
 
         A failure stops the other pages of the document.
         """
+        supplied = run.supplied.get(number)
+        if supplied is not None:
+            run.add_supplied(number)
+            return supplied
         key = hashlib.sha256(self.identity.encode() + b"\0" + png).hexdigest()
         cached = self._cached(key)
         if cached is not None:
@@ -543,9 +560,14 @@ class _Run:
 
     It sums the tokens used across threads, and holds the flag that stops the other pages once
     one has failed, with the first failure.
+
+    Args:
+        supplied: The pages of the document that were transcribed by hand, by number (from 1).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, supplied: dict[int, str]) -> None:
+        self.supplied = supplied
+        self.supplied_pages: list[int] = []  # pages that were taken from `supplied`
         self.stop = threading.Event()
         self.error: TranscriptionError | None = None
         self._lock = threading.Lock()
@@ -576,6 +598,22 @@ class _Run:
             self.fallback_pages.append(number)
             self.fallback_input_tokens += usage.get("input_tokens", 0)
             self.fallback_output_tokens += usage.get("output_tokens", 0)
+
+    def add_supplied(self, number: int) -> None:
+        """Records that page `number` was taken from the supplied pages."""
+        with self._lock:
+            self.supplied_pages.append(number)
+
+
+@functools.cache
+def _supplied_pages() -> dict[str, dict[int, str]]:
+    """Reads `supplied_pages.toml`: the text of each page given there, by PDF hash and page number."""
+    with _SUPPLIED_PAGES.open("rb") as file:
+        entries = tomllib.load(file).get("page", [])
+    out: dict[str, dict[int, str]] = {}
+    for entry in entries:
+        out.setdefault(entry["pdf"], {})[entry["page"]] = entry["text"].strip()
+    return out
 
 
 def _retry_after(response: httpx.Response) -> float | None:

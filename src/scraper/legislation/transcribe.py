@@ -95,10 +95,8 @@ def transcribe_item(
         if not dry_run:
             if transcriber is None:
                 raise TranscriptionError("the PDF needs a vision model, and none is set up")
-            pages_text, fallback_pages = transcriber.transcribe(pdf)
-            transcript = Transcript(
-                transcriber=transcriber.describe(fallback_pages), pages=pages_text
-            )
+            pages_text, made_by = transcriber.transcribe(pdf)
+            transcript = Transcript(transcriber=made_by, pages=pages_text)
             transcript_hash = store_transcript(store, transcript)
             transcribed_by = transcriber.identity
     assert record.xml_hash is not None

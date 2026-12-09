@@ -38,7 +38,7 @@ class Transcript(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    transcriber: str  # the model, effort and prompt, as `VisionTranscriber.identity` gives them
+    transcriber: str  # the model, effort and prompt, and any other source of pages (`describe`)
     pages: list[str]  # the transcript of each page, in the form `TRANSCRIPTION_PROMPT` asks for
 
 
