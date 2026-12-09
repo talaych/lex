@@ -31,17 +31,31 @@ class StateBase:
 
     Args:
         dsn: The Postgres connection string. Connections are pooled, up to 16, so one instance
-            is safe to share between threads.
+            is safe to share between threads. A connection is checked each time it is taken.
         lease: How long a claim lasts before another worker may take the item.
     """
 
     def __init__(self, dsn: str, *, lease: dt.timedelta = dt.timedelta(hours=1)) -> None:
         self._lease = lease
+        # A connection can be dropped on the way to the server while it is idle (a network
+        # address translation that forgets it, or an outbound address that changes), and the
+        # pool learns of it only when a query fails. So each connection is checked when it is
+        # taken from the pool, keepalives keep an idle one in use on the network, and one that
+        # has been idle for two minutes is closed.
         self._pool = ConnectionPool(
             dsn,
             min_size=1,
             max_size=_MAX_CONNECTIONS,
-            kwargs={"row_factory": dict_row, "options": "-c timezone=UTC"},
+            kwargs={
+                "row_factory": dict_row,
+                "options": "-c timezone=UTC",
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
+            },
+            check=ConnectionPool.check_connection,
+            max_idle=120,
             open=False,
         )
         self._pool.open(wait=True, timeout=30)
