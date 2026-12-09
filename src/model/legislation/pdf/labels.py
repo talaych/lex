@@ -1,9 +1,9 @@
 """Recognition of the numbering and headings that start structural elements in plain text.
 
-A label is the number that opens a numbered provision: `1.`, `1.—(1)`, `(2)`, `(a)`, `(i)`, `(A)`
-or `Article 1`. `read_label` reads one from the start of a paragraph. A label read here is only a
-candidate: `model.legislation.pdf.structure` accepts it only if it continues the numbering that
-went before.
+A label is the number that opens a numbered provision: `1.`, `VII.`, `1.—(1)`, `(2)`, `(a)`, `(i)`,
+`(A)` or `Article 1`. `read_label` reads one from the start of a paragraph. A label read here is
+only a candidate: `model.legislation.pdf.structure` accepts it only if it continues the numbering
+that went before.
 """
 
 from __future__ import annotations
@@ -30,10 +30,18 @@ _PATTERNS = (
     (5, re.compile(r"^\(([A-Z]{1,2})\)\s*")),
 )
 
+# A section number in capital roman numerals, as Acts printed them until about 1870 (`VII.`). Only
+# a well-formed numeral followed by a space or a dash is read, and not one followed by an initial,
+# as in the names of a form (`C. D. of`).
+_ROMAN_SECTION = re.compile(
+    r"^((?:CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))\s*\.(?=[\s—–-])(?!\s*[A-Z]\.)"
+    r"\s*[—–-]*\s*(?=\S|$)"
+)
 _ROMAN = {"i": 1, "v": 5, "x": 10}
+_CAPITAL_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500}
 
 
-def read_label(text: str) -> Label | None:
+def read_label(text: str, *, roman: bool = False) -> Label | None:
     """Reads the numbering label at the start of a paragraph.
 
     A bracketed lower-case token is read as a level-3 label, whether it is a letter or a roman
@@ -41,6 +49,10 @@ def read_label(text: str) -> Label | None:
 
     Args:
         text: The text of the paragraph.
+        roman: Whether a section number in capital roman numerals is a label, as in an old Act. It
+            is a level-1 label with its value in arabic numerals (`VII.` is `7`), as
+            legislation.gov.uk numbers the sections of an old Act. In an instrument, a roman
+            numeral heads a group of articles (`II. BISCUITS`), and is not read.
 
     Returns:
         The label, or None if the paragraph does not start with one.
@@ -49,6 +61,9 @@ def read_label(text: str) -> Label | None:
         match = pattern.match(text)
         if match:
             return Label(level, match.group(1), text[match.end() :])
+    match = _ROMAN_SECTION.match(text) if roman else None
+    if match and match.group(1):
+        return Label(1, str(_roman(match.group(1), _CAPITAL_ROMAN)), text[match.end() :])
     return None
 
 
@@ -56,10 +71,15 @@ def roman_value(token: str) -> int | None:
     """Returns the value of a lower-case roman numeral of `i`, `v` and `x`, or None."""
     if not token or any(c not in _ROMAN for c in token):
         return None
+    return _roman(token, _ROMAN)
+
+
+def _roman(token: str, values: dict[str, int]) -> int:
+    """Returns the value of a roman numeral whose every letter is in `values`."""
     total = 0
     for c, following in zip(token, token[1:] + " "):
-        value = _ROMAN[c]
-        total += -value if following in _ROMAN and _ROMAN[following] > value else value
+        value = values[c]
+        total += -value if following in values and values[following] > value else value
     return total
 
 

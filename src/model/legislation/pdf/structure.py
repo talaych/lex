@@ -87,6 +87,12 @@ _OPENING = re.compile(
     r"|At the Court|At the Council)\b"
 )
 _FOOTNOTE_NUMBER = re.compile(r"^\((\w{1,2})\)\s*")
+# The end of the formula that enacts an old Act, after which its unnumbered first section starts:
+# `... by the Authority of the same, That` (the first section starts at `That`), or `... as follows:`.
+_ENACTING = re.compile(
+    r"(?i:\bauthority\s+of\s+the\s+same)[\s,;:]*(?=[Tt]hat\b)|(?i:\bas\s+follows)\s*[:;.,—–-]*\s*"
+)
+_ENACTED_THAT = re.compile(r"(?i:\bauthority\s+of\s+the\s+same)[\s,;:]*(?=[Tt]hat\b)")
 # A run of three lower-case words is running text, never a heading keyword.
 _RUNNING_TEXT = re.compile(r"[a-z]{3,} [a-z]{3,} [a-z]{3,}")
 
@@ -307,6 +313,7 @@ class _Reader:
         unnumbered: bool = False,
     ) -> None:
         self.unnumbered = unnumbered  # a margin note and text with no number is a section
+        self.roman = category is Category.PRIMARY  # `VII.` numbers a section, as in an old Act
         self.article_style = article_style  # `Article N` is a provision, `N.` a paragraph in it
         self.in_articles = False  # an article has opened, outside a schedule
         self.number = number  # the chapter or registered number of the item
@@ -327,6 +334,11 @@ class _Reader:
         self._flush()
         if self.body is None and len(self.prelims.content) > 1:
             self._split_title_block()
+        numbered = [
+            n for n in self.top if n.kind not in (ProvisionKind.SCHEDULE, ProvisionKind.PRELIMS)
+        ]
+        _settle_unnumbered(self.prelims, numbered)
+        _first_section_in_prelims(self.prelims, numbered)
         scope = _Scope(None, None, False)
         return [
             node.freeze(ids, scope)
@@ -344,7 +356,7 @@ class _Reader:
             self.awaiting is not None
             and _is_heading(chunk)
             and container(chunk.text) is None
-            and read_label(chunk.text) is None
+            and self._read_label(chunk.text) is None
             # A margin note titles a section, and cannot title the chapter above it.
             and not (chunk.kind == "heading" and self.awaiting.kind is not ProvisionKind.PROVISION)
         ):
@@ -354,7 +366,7 @@ class _Reader:
         self.awaiting = None
         if chunk.kind == "text":
             found = container(chunk.text)
-            if found and read_label(chunk.text) is None:
+            if found and self._read_label(chunk.text) is None:
                 if self._is_citation(*found):
                     self._place(chunk, [_paragraph(chunk.text)])
                 elif not self._is_open(*found):  # a repeat is a running header
@@ -498,7 +510,7 @@ class _Reader:
         which the articles come after sections, such as the Convention in a schedule to the Human
         Rights Act 1998, keeps its sections.
         """
-        label = read_label(text)
+        label = self._read_label(text)
         if (
             label is not None
             and self.article_style
@@ -508,6 +520,10 @@ class _Reader:
         ):
             return label._replace(level=2)
         return label
+
+    def _read_label(self, text: str) -> Label | None:
+        """Reads a numbering label, with roman section numbers in primary legislation."""
+        return read_label(text, roman=self.roman)
 
     def _is_citation(self, tag: str, kind: ProvisionKind, match: re.Match[str]) -> bool:
         """Reports whether a chapter heading is the Act's own chapter number on its title page.
@@ -620,6 +636,150 @@ class _Reader:
         body = self._body()
         body.content = blocks[cut:]
         self.prelims.content = blocks[:cut]
+
+
+def _settle_unnumbered(prelims: _Node, nodes: list[_Node]) -> None:
+    """Numbers the sections opened with no number, or joins them to the section before.
+
+    In a document whose sections are numbered, a margin note followed by text with no number
+    (`_Reader._open_unnumbered`) is a section whose number was not printed, as the first section
+    of an old Act is not, or was lost; or it is a note printed beside the middle of a section. The
+    numbering around it tells which. A run of such sections between section `a` (or the start)
+    and section `b` that fills the gap exactly, as one section between the start and section 2
+    does, takes the numbers `a + 1` to `b - 1`. A run between two consecutive numbers is part of
+    section `a`: each margin note becomes a paragraph of it, followed by the text. Any other run
+    is left as it is. A document with no numbered section is left as it is, and one with only one
+    has its gaps filled but nothing joined, as one number can be a stray. When the first section is
+    numbered so, the preamble that it opens with goes to the prelims (`_preamble_to_prelims`).
+
+    Args:
+        prelims: The prelims.
+        nodes: The top-level nodes, without the schedules, whose numbering starts again.
+    """
+    sections = _sections(nodes)
+    numbered = sum(1 for _, s in sections if s.number)
+    if not numbered:
+        return
+    i = 0
+    while i < len(sections):
+        if sections[i][1].number is not None:
+            i += 1
+            continue
+        end = i
+        while end < len(sections) and sections[end][1].number is None:
+            end += 1
+        before = _value(sections[i - 1][1].number) if i else 0
+        after = _value(sections[end][1].number) if end < len(sections) else None
+        run = sections[i:end]
+        if before is not None and after is not None and after - before - 1 == len(run):
+            for offset, (_, section) in enumerate(run, 1):
+                section.number = str(before + offset)
+            if before == 0:
+                _preamble_to_prelims(run[0][1], prelims)
+        elif numbered > 1 and before and after == before + 1:
+            previous = sections[i - 1][1]
+            for holder, section in run:
+                holder.content = [c for c in holder.content if c is not section]
+                previous.content.append(_paragraph(section.title))
+                previous.content.extend(section.content)
+        i = end
+
+
+def _preamble_to_prelims(section: _Node, prelims: _Node) -> None:
+    """Moves the preamble and enacting formula that open an old Act's first section to the prelims.
+
+    The margin note of the first section is printed beside the start of the preamble, so the
+    section opens with `WHEREAS ...`. Its text up to the formula `... by the Authority of the same,`
+    goes to the end of the prelims, and the section starts at the `That` after it. A section with
+    no such formula before its first numbered subsection is left as it is.
+    """
+    for k, block in enumerate(section.content):
+        if not isinstance(block, Paragraph) or not isinstance(block.runs[0], Text):
+            return
+        text = block.runs[0].text
+        match = _ENACTED_THAT.search(text)
+        if match is None:
+            continue
+        head, rest = text[: match.end()].rstrip(), text[match.end() :].strip()
+        prelims.content.extend([*section.content[:k], _paragraph(head)])
+        section.content = (
+            [_paragraph(rest), *section.content[k + 1 :]] if rest else section.content[k + 1 :]
+        )
+        return
+
+
+def _first_section_in_prelims(prelims: _Node, nodes: list[_Node]) -> None:
+    """Makes section 1 of the text that ends the prelims, when the sections start at 2.
+
+    An old Act prints no number on its first section, which is the end of the sentence that
+    enacts it (`Be it therefore enacted ... by the Authority of the same, That ...`), and has no
+    margin note of its own when the model has written that note as a footnote. The prelims are cut
+    after the last enacting formula in them (`_ENACTING`), and what follows, to the end of the
+    prelims, is section 1, before section 2. If no formula is found, nothing changes.
+
+    Args:
+        prelims: The prelims.
+        nodes: The top-level nodes, without the schedules.
+    """
+    sections = _sections(nodes)
+    if not sections or sections[0][1].number != "2":
+        return
+    texts = [
+        b.runs[0].text if isinstance(b, Paragraph) and isinstance(b.runs[0], Text) else None
+        for b in prelims.content
+    ]
+    # The formula can run over two paragraphs, as a page can break it.
+    for i in range(len(texts) - 1, -1, -1):
+        if texts[i] is None:
+            continue
+        nxt = texts[i + 1] if i + 1 < len(texts) else None
+        joined = texts[i] + ("\n" + nxt if nxt is not None else "")
+        match = None
+        for match in _ENACTING.finditer(joined):
+            pass
+        if match is None or match.start() >= len(texts[i]):
+            continue
+        cut = match.end()
+        if cut > len(texts[i]):  # the formula ends in the next paragraph
+            head, rest, after = (
+                join_lines(texts[i], joined[len(texts[i]) + 1 : cut]),
+                joined[cut:],
+                i + 2,
+            )
+        else:
+            head, rest, after = texts[i][:cut], texts[i][cut:], i + 1
+        body = ([_paragraph(rest.strip())] if rest.strip() else []) + prelims.content[after:]
+        if not body:
+            return
+        holder, second = sections[0]
+        section = _Node("P1", ProvisionKind.PROVISION, 1, "1", page=second.page)
+        section.content = body
+        prelims.content = [*prelims.content[:i], _paragraph(head.rstrip())]
+        at = next(j for j, c in enumerate(holder.content) if c is second)
+        holder.content.insert(at, section)
+        return
+
+
+def _sections(nodes: list[_Node]) -> list[tuple[_Node, _Node]]:
+    """Returns the level-1 sections under the nodes, with what holds each, in document order."""
+    out: list[tuple[_Node, _Node]] = []
+
+    def collect(holder: _Node) -> None:
+        for child in holder.content:
+            if isinstance(child, _Node):
+                if child.level == 1:
+                    out.append((holder, child))
+                elif child.level is None:
+                    collect(child)
+
+    for node in nodes:
+        collect(node)
+    return out
+
+
+def _value(number: str | None) -> int | None:
+    """Returns the value of a section number with no letter (`7`), or None."""
+    return int(number) if number is not None and number.isdigit() else None
 
 
 def _prelims_tag(category: Category | None) -> str:
