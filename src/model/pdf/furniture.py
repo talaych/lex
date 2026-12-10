@@ -17,6 +17,10 @@ from model.pdf.extract import Line, Page
 _FURNITURE_SIMILARITY = 0.8
 FURNITURE_REACH = 4
 _FURNITURE_MIN_LETTERS = 4
+# A running header or footer is short. Text with more letters than this is never furniture, which
+# keeps similar passages of a document's own text (sections in the same form on nearby pages) and
+# bounds the cost of the comparison.
+_FURNITURE_MAX_LETTERS = 600
 PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
 # The top zone of a page, as a share of its height, where furniture is looked for. The bottom zone
 # starts at a share that the caller gives.
@@ -37,16 +41,17 @@ def repeats(zone: str, text: str, near: list[tuple[str, str]]) -> bool:
         near: The `(zone, letters)` of the edge text of the pages within `FURNITURE_REACH`.
 
     Returns:
-        True if the text has at least `_FURNITURE_MIN_LETTERS` letters and its letters match those
-        of an entry for the same zone with a ratio of `_FURNITURE_SIMILARITY` or more.
+        True if the text has between `_FURNITURE_MIN_LETTERS` and `_FURNITURE_MAX_LETTERS` letters
+        and its letters match those of an entry for the same zone, no longer than that, with a
+        ratio of `_FURNITURE_SIMILARITY` or more.
     """
     key = letters(text)
-    if len(key) < _FURNITURE_MIN_LETTERS:
+    if not _FURNITURE_MIN_LETTERS <= len(key) <= _FURNITURE_MAX_LETTERS:
         return False
     matcher = difflib.SequenceMatcher(None, autojunk=False)
     matcher.set_seq2(key)
     for other_zone, other in near:
-        if other_zone != zone:
+        if other_zone != zone or len(other) > _FURNITURE_MAX_LETTERS:
             continue
         matcher.set_seq1(other)
         if (
