@@ -7,11 +7,15 @@ body with one inferred from the PDF.
 
 from __future__ import annotations
 
-from model.legislation import Legislation, LegislationMetadata, Source, SourceKind
+from model.legislation import Dates, Legislation, LegislationMetadata, Source, SourceKind
+from model.legislation.pdf.dates import printed_dates
 from model.pdf.extract import Page, read_pages
 from model.legislation.pdf.layout import Chunk, chunks_from_pages
 from model.legislation.pdf.structure import build_provisions
 from model.legislation.pdf.transcript import chunks_from_transcript
+from model.provision import ProvisionKind
+from model.registry import Category
+from model.render.text import to_text
 
 
 def legislation_from_text_pdf(
@@ -58,7 +62,11 @@ def legislation_from_transcript(
 def _assemble(
     chunks: list[Chunk], metadata: LegislationMetadata, source: Source, *, unnumbered: bool = False
 ) -> Legislation:
-    """Attaches the provisions inferred from the chunks to the metadata."""
+    """Attaches the provisions inferred from the chunks to the metadata.
+
+    An instrument whose metadata records no date takes the dates printed under its title
+    (`printed_dates`).
+    """
     structure = build_provisions(
         chunks,
         metadata.classification.category,
@@ -67,9 +75,14 @@ def _assemble(
         work=metadata.id,
         title=metadata.title,
     )
+    dates = metadata.dates
+    if metadata.classification.category is Category.SECONDARY and dates == Dates():
+        prelims = next((p for p in structure.provisions if p.kind is ProvisionKind.PRELIMS), None)
+        dates = (prelims and printed_dates(to_text(prelims))) or dates
     return Legislation(
         **{
             **dict(metadata),
+            "dates": dates,
             "source": source,
             "has_text": True,
             "body": structure.provisions,

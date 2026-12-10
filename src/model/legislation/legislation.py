@@ -192,6 +192,9 @@ class Dates(BaseModel):
     sifted: Moment | None = None
     resolution: dt.date | None = None
     royal_presence: dt.date | None = None
+    # The dates were read from the front page of the item's PDF, as its metadata has none
+    # (`model.legislation.pdf.dates`); legislation.gov.uk does not record them for the item.
+    printed: bool = False
 
 
 class Relation(StrEnum):

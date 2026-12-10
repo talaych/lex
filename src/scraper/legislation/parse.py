@@ -40,7 +40,7 @@ from utils.blobs import RawStore
 # whenever a change to the model or the parser can alter the output. A change to the fingerprint
 # scheme needs no change here: `Fingerprint.version` makes `diff` treat an older fingerprint as
 # entirely changed.
-PARSE_VERSION = "6"
+PARSE_VERSION = "7"
 
 _PDF_KINDS = (SourceKind.PDF_TEXT, SourceKind.PDF_VISION)
 
