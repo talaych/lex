@@ -81,11 +81,20 @@ _CONTAINERS = (
     ),
 )
 _ARRANGEMENT = re.compile(r"^ARRANGEMENT OF\b.{0,40}$")
+# The heading of a contents list's column of numbers, on a page that has no `ARRANGEMENT OF`
+# heading: the list is then taken to start at it if it is on one of the first pages.
+_CONTENTS_COLUMN = re.compile(r"^(?:Sections?|Clauses?)$")
+_CONTENTS_PAGES = 3
 # The words that open the text of a document, after its contents list.
 _OPENING = re.compile(
     r"^(An Act|A Measure|An Order|BE IT|Be it|WHEREAS|Whereas|NOW,? THEREFORE|Now,? therefore"
     r"|At the Court|At the Council)\b"
+    # The preamble of an instrument: `The Department of the Environment, in exercise of the powers
+    # conferred by ..., hereby makes the following regulations:`.
+    r"|^(?:The|In)\b.{0,240}?\b(?:in exercise of the powers|hereby makes?)\b"
 )
+# The most pages that a contents list is taken to run before the words that open the text.
+_ARRANGEMENT_PAGES = 12
 _FOOTNOTE_NUMBER = re.compile(r"^\((\w{1,2})\)\s*")
 # The end of the formula that enacts an old Act, after which its unnumbered first section starts:
 # `... by the Authority of the same, That` (the first section starts at `That`), or `... as follows:`.
@@ -270,29 +279,51 @@ def container(text: str) -> tuple[str, ProvisionKind, re.Match[str]] | None:
 def _without_arrangement(chunks: list[Chunk]) -> list[Chunk]:
     """Drops the contents list that follows an `ARRANGEMENT OF` heading.
 
-    The list ends at the next schedule heading or at the words that open the document's text. A
-    list that never ends is kept, as it was probably not a contents list.
+    The list ends at the words that open the document's text, if they come within
+    `_ARRANGEMENT_PAGES` pages: a list can name its schedules, each in a line that is a schedule
+    heading in form. Otherwise it ends at a schedule heading that is not followed by those words.
+    A list that never ends is kept, as it was probably not a contents list.
     """
     out: list[Chunk] = []
     i = 0
     while i < len(chunks):
         chunk = chunks[i]
-        if chunk.kind == "text" and _ARRANGEMENT.match(chunk.text):
+        if chunk.kind == "text" and (
+            _ARRANGEMENT.match(chunk.text)
+            or (chunk.page <= _CONTENTS_PAGES and _CONTENTS_COLUMN.match(chunk.text))
+        ):
+            texts = [j for j in range(i + 1, len(chunks)) if chunks[j].kind == "text"]
             end = next(
                 (
                     j
-                    for j in range(i + 1, len(chunks))
-                    if chunks[j].kind == "text"
-                    and (_OPENING.match(chunks[j].text) or _is_schedule(chunks[j].text))
+                    for j in texts
+                    if chunks[j].page - chunk.page <= _ARRANGEMENT_PAGES
+                    and _OPENING.match(chunks[j].text)
                 ),
                 None,
             )
+            if end is None:
+                end = next(
+                    (
+                        j
+                        for j in texts
+                        if _OPENING.match(chunks[j].text)
+                        or (_is_schedule(chunks[j].text) and not _opens_next(chunks, j))
+                    ),
+                    None,
+                )
             if end is not None:
                 i = end
                 continue
         out.append(chunk)
         i += 1
     return out
+
+
+def _opens_next(chunks: list[Chunk], i: int) -> bool:
+    """Reports whether the next text chunk after chunk `i` is the opening words of a document."""
+    following = next((c for c in chunks[i + 1 :] if c.kind == "text"), None)
+    return following is not None and _OPENING.match(following.text) is not None
 
 
 def _is_schedule(text: str) -> bool:

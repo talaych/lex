@@ -30,7 +30,8 @@ from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pydantic import BaseModel, ConfigDict
 
-# Characters whose vertical centres are within this fraction of the font size share a row.
+# Characters whose vertical centres are within this fraction of the font size share a row. The size
+# is the larger of the character's and the row's, so that a superscript (`7th`) joins its line.
 _ROW_TOLERANCE = 0.4
 # A gap wider than this many em (font sizes) between characters is a space.
 WORD_GAP_EM = 0.15
@@ -191,15 +192,19 @@ def _walk(node: object) -> Iterator[object]:
 def _rows(chars: list[LTChar]) -> list[tuple[float, list[LTChar]]]:
     """Groups characters into rows by baseline, keeping their drawing order within a row."""
     rows: list[tuple[float, list[LTChar]]] = []
+    sizes: list[float] = []  # the largest character size of each row
     for c in chars:
         mid = (c.y0 + c.y1) / 2
         # The most recent rows are tried first: text is drawn a row at a time.
-        for row_mid, row in reversed(rows):
-            if abs(row_mid - mid) <= _ROW_TOLERANCE * c.size:
+        for k in range(len(rows) - 1, -1, -1):
+            row_mid, row = rows[k]
+            if abs(row_mid - mid) <= _ROW_TOLERANCE * max(c.size, sizes[k]):
                 row.append(c)
+                sizes[k] = max(sizes[k], c.size)
                 break
         else:
             rows.append((mid, [c]))
+            sizes.append(c.size)
     return rows
 
 

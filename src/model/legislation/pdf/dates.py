@@ -69,6 +69,8 @@ _BODIES = (
     ("parliament", LaidBefore.UK_PARLIAMENT),
     ("house of commons", LaidBefore.UK_PARLIAMENT),
 )
+# What can stand between the label and the date, or between dates: bars, dots and dashes.
+_FILLER = " |.-–—,:;"
 # The block is near the top of the first page.
 _REACH = 3000
 
@@ -86,15 +88,33 @@ def printed_dates(text: str) -> Dates | None:
     """
     flat = _LEADERS.sub(" ", text[:_REACH])
     labels = list(_LABEL.finditer(flat))
-    made: Moment | None = None
-    laid: list[Laid] = []
-    coming_into_force: list[Moment] = []
+    found: list[tuple[re.Match[str], Moment]] = []
+    waiting: list[re.Match[str]] = []  # labels whose dates follow the next label
     for i, label in enumerate(labels):
         end = labels[i + 1].start() if i + 1 < len(labels) else min(len(flat), label.end() + 200)
         span = flat[label.end() : end]
         moment = _first_date(span)
         if moment is None:
+            waiting.append(label)
+            if span.strip(_FILLER):  # the run of labels ends with no date after it
+                # The text layer can put the dates ahead of their labels.
+                before = _dates_before(flat[: waiting[0].start()])
+                if len(waiting) >= 2 and len(before) == len(waiting):
+                    found.extend(zip(waiting, before, strict=True))
+                waiting.clear()
             continue
+        # Labels set side by side (`Made - - - Coming into force -`) are followed by their dates
+        # one after the other.
+        row = _dates_in_row(span)
+        if waiting and len(row) == len(waiting) + 1:
+            found.extend(zip([*waiting, label], row, strict=True))
+        else:
+            found.append((label, moment))
+        waiting.clear()
+    made: Moment | None = None
+    laid: list[Laid] = []
+    coming_into_force: list[Moment] = []
+    for label, moment in found:
         if label.group("made") and made is None:
             made = moment
         elif label.group("laid"):
@@ -106,6 +126,36 @@ def printed_dates(text: str) -> Dates | None:
     if made is None and not laid and not coming_into_force:
         return None
     return Dates(made=made, laid=laid, coming_into_force=coming_into_force, printed=True)
+
+
+def _dates_before(text: str) -> list[Moment]:
+    """Returns the whole dates that end a text, one after the other with only filler between."""
+    out: list[Moment] = []
+    position = len(text)
+    for match in reversed(list(_DATE.finditer(text))):
+        if text[match.end() : position].strip(_FILLER):
+            break
+        moment = _moment(match)
+        if moment is None:
+            break
+        out.append(moment)
+        position = match.start()
+    return out[::-1]
+
+
+def _dates_in_row(span: str) -> list[Moment]:
+    """Returns the whole dates that open a span, one after the other with only filler between."""
+    out: list[Moment] = []
+    position = 0
+    for match in _DATE.finditer(span):
+        if span[position : match.start()].strip(_FILLER):
+            break
+        moment = _moment(match)
+        if moment is None:
+            break
+        out.append(moment)
+        position = match.end()
+    return out
 
 
 def _first_date(span: str) -> Moment | None:

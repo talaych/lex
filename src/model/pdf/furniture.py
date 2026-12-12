@@ -22,6 +22,10 @@ _FURNITURE_MIN_LETTERS = 4
 # bounds the cost of the comparison.
 _FURNITURE_MAX_LETTERS = 600
 PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
+# A segment that opens with a paragraph label (`27. That length of ...`) is the text of a provision
+# or of a table row, whatever it repeats. The first row of each page of a table is often a
+# repeat of the first row of the page before it, with another number.
+_LABELLED = re.compile(r"^\(?\d{1,3}[A-Za-z]?[.)]\s+[A-Za-z\u201c\"(]")
 # The top zone of a page, as a share of its height, where furniture is looked for. The bottom zone
 # starts at a share that the caller gives.
 _TOP_ZONE = 0.12
@@ -69,7 +73,8 @@ def strip_furniture(
     """Returns each page's lines without page numbers and repeated headers and footers.
 
     A segment in the top or bottom zone is furniture if it is a page number, or if similar text is
-    in the same zone of a page within `FURNITURE_REACH`.
+    in the same zone of a page within `FURNITURE_REACH`. A segment that opens with a paragraph
+    label is not furniture because it repeats.
 
     Args:
         pages: The pages, from `model.pdf.extract.read_pages`.
@@ -116,7 +121,7 @@ def strip_furniture(
                     s
                     for s in segments
                     if not ((alone or not lone_page_numbers) and PAGE_NUMBER.match(s.text))
-                    and not repeats(where, s.text, near)
+                    and (_LABELLED.match(s.text) or not repeats(where, s.text, near))
                 ]
             if segments:
                 kept.append(line.model_copy(update={"segments": segments}))

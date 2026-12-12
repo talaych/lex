@@ -40,6 +40,8 @@ _FOOTNOTE_START = re.compile(r"^\(\w{1,2}\)")
 # outside it by `_MARGIN_SLACK` points, shorter than `_NOTE_MAX_CHARS`, is a margin note.
 _BODY_MIN_CHARS = 40
 _BODY_MIN_LINES = 3
+_EDGE_JITTER = 2.0  # points within which two left edges are one
+_LEFT_MIN_LINES = 6  # lines that make an edge the left edge of the body over the commonest
 _RIGHT_PERCENTILE = 0.85
 _MARGIN_SLACK = 3.0
 _NOTE_MAX_CHARS = 40
@@ -183,7 +185,17 @@ def _column(lines: list[Line]) -> tuple[float, float] | None:
     wide = [ln for ln in lines if len(ln.segments) == 1 and len(ln.text) >= _BODY_MIN_CHARS]
     if len(wide) < _BODY_MIN_LINES:
         return None
-    left = statistics.mode(round(ln.x0) for ln in wide)
+    edges = Counter(round(ln.x0) for ln in wide)
+    most = max(edges.values())
+    left = min(edge for edge, count in edges.items() if count == most)
+    # If the rows of a table start their second column at that edge, the body is the lines that
+    # start further left, if there are many of them.
+    rows = sum(
+        1 for ln in lines if len(ln.segments) >= 2 and abs(ln.segments[1].x0 - left) <= _EDGE_JITTER
+    )
+    outer = [e for e, n in edges.items() if e < left - _EDGE_JITTER and n >= _LEFT_MIN_LINES]
+    if rows and outer:
+        left = max(outer, key=lambda e: edges[e])
     rights = sorted(ln.x1 for ln in wide)
     return float(left), rights[int(_RIGHT_PERCENTILE * (len(rights) - 1))]
 
@@ -253,7 +265,7 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
     columns: list[float] | None = None
     previous: Line | None = None
     for i, line in enumerate(lines):
-        if len(line.segments) >= 2 and not table_row[i]:
+        if len(line.segments) >= 2 and (not table_row[i] or _hangs(line)):
             joined = " ".join(s.text for s in line.segments)
             line = line.model_copy(
                 update={"segments": [Segment(x0=line.x0, x1=line.x1, text=joined, size=line.size)]}
@@ -284,6 +296,23 @@ def _gather(lines: list[Line], left: float, right: float, pitch: float) -> list[
             out[-1].text = join_lines(out[-1].text, line.text)
         previous = line
     return [Chunk(kind=c.kind, text=c.text, page=page, y=c.y, indented=c.indented) for c in out]
+
+
+def _hangs(line: Line) -> bool:
+    """Reports whether a line is the first line of a paragraph whose label stands apart from its text.
+
+    The label (`1.`) is a segment of its own, and the text that follows it is a run of prose rather
+    than a cell. Such a line has the columns of a table row when the paragraphs next to it are set
+    the same way, but a table's rows are short.
+    """
+    if len(line.segments) != 2:
+        return False
+    label = read_label(line.segments[0].text)
+    return (
+        label is not None
+        and not label.rest.strip()
+        and len(line.segments[1].text) >= _BODY_MIN_CHARS
+    )
 
 
 def _continues(previous: Chunk, first: Chunk) -> bool:
