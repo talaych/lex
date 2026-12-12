@@ -23,7 +23,7 @@ class Label(NamedTuple):
 # The stray non-word characters allowed inside the brackets of `(1)` absorb a recognition error
 # such as `({1)`.
 _PATTERNS = (
-    (1, re.compile(r"^(Article\s+\d{1,3}[A-Z]{0,2})\s*\.?\s*(?=\S|$)")),
+    (1, re.compile(r"^(Article\s+\d{1,3}[A-Za-z]{0,2})\s*\.?\s*(?=\S|$)")),
     (1, re.compile(r"^(\d{1,3}[A-Z]{0,2})\s*\.(?!\d)\s*[—–-]*\s*(?=\S|$)")),
     (2, re.compile(r"^\(\W?(\d{1,3}[A-Z]{0,2})\W?\)\s*")),
     (3, re.compile(r"^\(([a-z]{1,4})\)\s*")),

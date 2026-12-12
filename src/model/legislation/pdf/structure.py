@@ -53,7 +53,8 @@ from model.registry import Category
 # A label may skip this many numbers ahead of the last one of its level, as a recognition error
 # can lose a number.
 _MAX_SKIP = 4
-# At least this many `Article N` headings on their own make a document article-style.
+# At least this many `Article N` headings on their own make a document article-style, or one in
+# an EU act, whose articles can be as few as one.
 _ARTICLE_STYLE_MIN = 3
 # A heading is shorter than this and does not end in punctuation.
 _HEADING_MAX_CHARS = 90
@@ -211,7 +212,7 @@ def build_provisions(
         for i, c in enumerate(c for c in chunks if c.kind == "footnote")
     }
     reader = _Reader(
-        category, number, article_style=_is_article_style(chunks), unnumbered=unnumbered
+        category, number, article_style=_is_article_style(chunks, category), unnumbered=unnumbered
     )
     text = [c for c in chunks if c.kind != "footnote"]
     notes: list[Note] = []
@@ -224,7 +225,7 @@ def build_provisions(
     return Structure(provisions=provisions, footnotes=footnotes)
 
 
-def _is_article_style(chunks: list[Chunk]) -> bool:
+def _is_article_style(chunks: list[Chunk], category: Category) -> bool:
     """Reports whether a document's articles are headings on their own, as in an EU act.
 
     It is decided from the whole document, so that one sentence that starts `Article 17 applies`
@@ -235,7 +236,7 @@ def _is_article_style(chunks: list[Chunk]) -> bool:
         label = read_label(chunk.text) if chunk.kind == "text" else None
         if label is not None and label.number.startswith("Article") and not label.rest:
             headings += 1
-    return headings >= _ARTICLE_STYLE_MIN
+    return headings >= (1 if category is Category.EU_RETAINED else _ARTICLE_STYLE_MIN)
 
 
 def _footnote(id_: str, chunk: Chunk) -> Footnote:
@@ -347,6 +348,8 @@ class _Reader:
         self.roman = category is Category.PRIMARY  # `VII.` numbers a section, as in an old Act
         self.article_style = article_style  # `Article N` is a provision, `N.` a paragraph in it
         self.in_articles = False  # an article has opened, outside a schedule
+        self.eu = category is Category.EU_RETAINED
+        self.articled = False  # an article has opened
         self.number = number  # the chapter or registered number of the item
         self.prelims = _Node(_prelims_tag(category), ProvisionKind.PRELIMS)
         self.top: list[_Node] = [self.prelims]
@@ -512,6 +515,7 @@ class _Reader:
             self.awaiting = node
         if number.startswith("Article") and self.schedule is None:
             self.in_articles = True
+            self.articled = True
 
     def _open_unnumbered(self, chunk: Chunk) -> None:
         """Opens a section that has a margin note and no number.
@@ -537,11 +541,20 @@ class _Reader:
 
         In an EU act the articles are `Article 1`, `Article 2`, and their paragraphs `1.`, `2.`,
         which would otherwise be read as sections that skip ahead of the next article. Once an
-        article has opened, outside a schedule, they are paragraphs, at level 2. A document in
+        article has opened, outside a schedule, they are paragraphs, at level 2. In an EU act the
+        numbered recitals come before the first article and are not provisions. A document in
         which the articles come after sections, such as the Convention in a schedule to the Human
         Rights Act 1998, keeps its sections.
         """
         label = self._read_label(text)
+        if (
+            label is not None
+            and self.article_style
+            and self.eu
+            and not self.articled
+            and not label.number.startswith("Article")
+        ):
+            return None  # the recitals, and the lists in them, before the first article
         if (
             label is not None
             and self.article_style

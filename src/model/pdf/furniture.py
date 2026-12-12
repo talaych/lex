@@ -26,9 +26,23 @@ PAGE_NUMBER = re.compile(r"^[\dIVXLivxl]{1,5}\.?$")
 # or of a table row, whatever it repeats. The first row of each page of a table is often a
 # repeat of the first row of the page before it, with another number.
 _LABELLED = re.compile(r"^\(?\d{1,3}[A-Za-z]?[.)]\s+[A-Za-z\u201c\"(]")
+# The running head or foot of a page of the Official Journal: the language, the issue and page
+# (`L 225/13`) and the date, in any order, or the name of the Journal. A page number in it makes
+# each page's differ, and its few letters are too few to match.
+_JOURNAL_PAGE = re.compile(
+    r"^(?:EN|(?:[LC]\s?\d{1,3}/\d{1,3}|\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}"
+    r"|Official Journal of the European (?:Communities|Union))(?:\s+|$))+$"
+)
+_JOURNAL_REFERENCE = re.compile(r"[LC]\s?\d{1,3}/\d{1,3}|Official Journal")
 # The top zone of a page, as a share of its height, where furniture is looked for. The bottom zone
 # starts at a share that the caller gives.
 _TOP_ZONE = 0.12
+
+
+def _is_journal_page(text: str) -> bool:
+    """Reports whether a segment is the running head or foot of a page of the Official Journal."""
+    text = text.strip()
+    return text == "EN" or bool(_JOURNAL_PAGE.match(text) and _JOURNAL_REFERENCE.search(text))
 
 
 def letters(text: str) -> str:
@@ -73,8 +87,9 @@ def strip_furniture(
     """Returns each page's lines without page numbers and repeated headers and footers.
 
     A segment in the top or bottom zone is furniture if it is a page number, or if similar text is
-    in the same zone of a page within `FURNITURE_REACH`. A segment that opens with a paragraph
-    label is not furniture because it repeats.
+    in the same zone of a page within `FURNITURE_REACH`, or if it is the running head or foot of a
+    page of the Official Journal. A segment that opens with a paragraph label is not furniture
+    because it repeats.
 
     Args:
         pages: The pages, from `model.pdf.extract.read_pages`.
@@ -121,6 +136,7 @@ def strip_furniture(
                     s
                     for s in segments
                     if not ((alone or not lone_page_numbers) and PAGE_NUMBER.match(s.text))
+                    and not _is_journal_page(s.text)
                     and (_LABELLED.match(s.text) or not repeats(where, s.text, near))
                 ]
             if segments:
