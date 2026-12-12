@@ -68,6 +68,12 @@ _POINTS_PER_INCH = 72
 # but which the model can append to a page it loses track of (`】【。`). The ditto mark `〃` is
 # left out of the class, as tables print it.
 _GARBLED = re.compile(r"[\u3000-\u3002\u3004-\u303f\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]")
+# The model's account of the request, which it can write into a page in place of the page's text
+# (`The user asked for an exact transcription of the page ...`).
+_DESCRIBED = re.compile(
+    r"The user (?:asked|requests?|wants)\b[^.\n]{0,60}\btranscri|\bAssistant response already provided"
+    r"|(?m:^The image shows\b)"
+)
 _SUPPLIED_PAGES = Path(__file__).with_name("supplied_pages.toml")
 
 
@@ -427,10 +433,11 @@ class VisionTranscriber:
         if self._cache is None:
             return None
         try:
-            return self._cache.get(key)
+            text = self._cache.get(key)
         except Exception as error:  # a cache is only a saving, whatever its backend raises
             logger.warning("page cache read failed (%s)", error)
             return None
+        return None if text is not None and _DESCRIBED.search(text) else text
 
     def _keep(self, key: str, text: str) -> None:
         """Writes a page to the cache. A cache that fails loses only the saving."""
@@ -469,6 +476,8 @@ class VisionTranscriber:
         text = _output_text(payload).strip()
         if _GARBLED.search(text):
             raise _CutShort(f"page {number}: the response holds characters of another script")
+        if _DESCRIBED.search(text):
+            raise _CutShort(f"page {number}: the response describes the request")
         return text
 
     def _ask_fallback(self, png: bytes, number: int, run: _Run, cut: _CutShort) -> str:
@@ -514,7 +523,10 @@ class VisionTranscriber:
             raise TranscriptionError(
                 f"{cut}; the fallback model's response was cut short too ({response.stop_reason})"
             )
-        return "".join(b.text for b in response.content if b.type == "text").strip()
+        text = "".join(b.text for b in response.content if b.type == "text").strip()
+        if _DESCRIBED.search(text):
+            raise TranscriptionError(f"{cut}; the fallback model described the request too")
+        return text
 
     def _post(self, body: dict[str, Any], number: int, run: _Run) -> dict[str, Any]:
         """Posts a request, retrying rate limits, server errors and network errors."""
