@@ -96,6 +96,9 @@ _OPENING = re.compile(
 )
 # The most pages that a contents list is taken to run before the words that open the text.
 _ARRANGEMENT_PAGES = 12
+# An entry of a contents list has fewer letters than this. A text with more is the text of the
+# document, which ends the list where the words that open the text are not found.
+_ENTRY_MAX_LETTERS = 120
 _FOOTNOTE_NUMBER = re.compile(r"^\((\w{1,2})\)\s*")
 # The end of the formula that enacts an old Act, after which its unnumbered first section starts:
 # `... by the Authority of the same, That` (the first section starts at `That`), or `... as follows:`.
@@ -282,8 +285,9 @@ def _without_arrangement(chunks: list[Chunk]) -> list[Chunk]:
 
     The list ends at the words that open the document's text, if they come within
     `_ARRANGEMENT_PAGES` pages: a list can name its schedules, each in a line that is a schedule
-    heading in form. Otherwise it ends at a schedule heading that is not followed by those words.
-    A list that never ends is kept, as it was probably not a contents list.
+    heading in form. Otherwise it ends at those words, or at a text too long to be an entry, or
+    at a schedule heading that is not followed by those words. A list that never ends is kept, as
+    it was probably not a contents list.
     """
     out: list[Chunk] = []
     i = 0
@@ -309,6 +313,7 @@ def _without_arrangement(chunks: list[Chunk]) -> list[Chunk]:
                         j
                         for j in texts
                         if _OPENING.match(chunks[j].text)
+                        or _is_running_text(chunks[j].text)
                         or (_is_schedule(chunks[j].text) and not _opens_next(chunks, j))
                     ),
                     None,
@@ -319,6 +324,11 @@ def _without_arrangement(chunks: list[Chunk]) -> list[Chunk]:
         out.append(chunk)
         i += 1
     return out
+
+
+def _is_running_text(text: str) -> bool:
+    """Reports whether a text has too many letters to be an entry of a contents list."""
+    return sum(c.isalpha() for c in text) >= _ENTRY_MAX_LETTERS
 
 
 def _opens_next(chunks: list[Chunk], i: int) -> bool:

@@ -8,6 +8,7 @@ body with one inferred from the PDF.
 from __future__ import annotations
 
 from model.legislation import Dates, Legislation, LegislationMetadata, Source, SourceKind
+from model.legislation.pdf.bounds import item_chunks
 from model.legislation.pdf.dates import printed_dates
 from model.pdf.extract import Page, read_pages
 from model.legislation.pdf.layout import Chunk, chunks_from_pages
@@ -68,7 +69,7 @@ def _assemble(
     (`printed_dates`).
     """
     structure = build_provisions(
-        chunks,
+        item_chunks(chunks, metadata),
         metadata.classification.category,
         metadata.number,
         unnumbered=unnumbered,

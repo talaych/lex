@@ -67,6 +67,11 @@ def read_label(text: str, *, roman: bool = False) -> Label | None:
     return None
 
 
+def capital_roman_value(token: str) -> int:
+    """Returns the value of a roman numeral, in capitals or lower case, of any of `IVXLCDM`."""
+    return _roman(token.upper(), _CAPITAL_ROMAN)
+
+
 def roman_value(token: str) -> int | None:
     """Returns the value of a lower-case roman numeral of `i`, `v` and `x`, or None."""
     if not token or any(c not in _ROMAN for c in token):

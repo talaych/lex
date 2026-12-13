@@ -11,6 +11,7 @@ two ways to read the PDF, and both end in the same rules for structure:
     layout.py      page furniture, margin notes and footnotes taken out; lines gathered into chunks
     transcript.py  the prompt for a vision model and the reading of its transcript into chunks
     chunks.py      the `Chunk`, the block of text that both readings produce
+    bounds.py      the item's own chunks, cut from the run of pages of a bound volume
     labels.py      numbering labels (`1.`, `(a)`, `Article 1`)
     structure.py   provisions inferred from chunks
     notes.py       the explanatory note and earlier-orders note taken out of the chunks first
