@@ -15,6 +15,8 @@ class Settings(BaseModel):
 
     qdrant_url: str = "http://localhost:6340"
     qdrant_api_key: str | None = None
+    # Seconds that a request to Qdrant may take before it is given up, and answered with a 503.
+    qdrant_timeout: int = Field(default=30, ge=1)
     index_name: str = "lex_provisions"  # the alias that the searcher reads
     auxiliary_index_name: str = "lex_auxiliary"  # the alias of the notes, which may not exist yet
     raw_store: str  # a directory, or an `az://account/container` address

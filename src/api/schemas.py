@@ -7,8 +7,28 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from index.reader import POOL
+from model.explanatory_notes.explanatory_note import ExplanatoryNoteForm, ExplanatoryNoteKind
+from model.extent import Region
+from model.legislation.legislation import CommentaryType, SourceKind
+from model.provision import Status
+from model.registry import REGISTRY, Category, Legislature
+
 Fusion = Literal["dbsf", "rrf"]
 Mode = Literal["hybrid", "sparse"]
+
+# The values that a filter accepts, as the index stores them. A value that is not one of these is
+# refused, so a misspelt filter is an error and not an empty result.
+TypeCode = Literal[*REGISTRY]
+LegislatureName = Literal[*(m.value for m in Legislature)]
+CategoryName = Literal[*(m.value for m in Category)]
+SourceName = Literal[*(m.value for m in SourceKind)]
+RegionCode = Literal[*(m.value for m in Region)]
+StatusName = Literal[*(m.value for m in Status)]
+CommentaryCode = Literal[*(m.value for m in CommentaryType)]
+PartName = Literal["body", "preamble", "schedule", "appendix", "other"]
+NoteKind = Literal[*(m.value for m in ExplanatoryNoteKind)]
+NoteForm = Literal[*(m.value for m in ExplanatoryNoteForm)]
 
 
 class Filters(BaseModel):
@@ -16,14 +36,14 @@ class Filters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    types: list[str] | None = Field(
+    types: list[TypeCode] | None = Field(
         None,
         description="Type codes, such as `ukpga` or `uksi`; `/legislation/coverage` lists them.",
     )
-    categories: list[str] | None = Field(
+    categories: list[CategoryName] | None = Field(
         None, description="`primary`, `secondary` or `euretained` (EU law kept in the UK)."
     )
-    legislatures: list[str] | None = Field(
+    legislatures: list[LegislatureName] | None = Field(
         None,
         description=(
             "The body that made the item: `uk-parliament`, `scottish-parliament`,"
@@ -34,7 +54,7 @@ class Filters(BaseModel):
     year_from: int | None = None
     year_to: int | None = None
     items: list[str] | None = Field(None, description="Paths such as `ukpga/2018/12`.")
-    source_kinds: list[str] | None = Field(
+    source_kinds: list[SourceName] | None = Field(
         None,
         description=(
             "What the text was made from: `clml`, `pdf_text` or `pdf_vision`. Leave out the PDF"
@@ -46,17 +66,26 @@ class Filters(BaseModel):
 class ProvisionFilters(Filters):
     """The filters of a provision search: those of a document, and those of a provision."""
 
-    extent: list[str] | None = Field(
-        None, description="Provisions that extend to any of these: `E`, `W`, `S`, `N.I.`."
+    extent: list[RegionCode] | None = Field(
+        None,
+        description=(
+            "Provisions that extend to any of these regions: `E`, `W`, `S`, `N.I.`. That is those"
+            " whose extent includes one of them, and those whose extent is not known (a `null`"
+            " `extent` in a result) whose item's legislature can legislate for it: for `E`, the"
+            " UK, English and GB Parliaments, the Church and the EU; for `W`, those and the Senedd"
+            " in place of the Church; for `S`, the UK, old Scottish and GB Parliaments, the Scottish"
+            " Parliament and the EU; for `N.I.`, the UK and Irish Parliaments, the NI Parliament"
+            " and Assembly and the EU. So an item with no stated extent is not left out."
+        ),
     )
-    exclude_status: list[str] | None = Field(
+    exclude_status: list[StatusName] | None = Field(
         None,
         description="Leaves out provisions with any of these statuses: `Repealed`, `Prospective`.",
     )
     confers_power: bool | None = Field(
         None, description="Provisions that, or whose sub-provisions, confer a power."
     )
-    commentary_types: list[str] | None = Field(
+    commentary_types: list[CommentaryCode] | None = Field(
         None,
         description=(
             "Provisions with a note of any of these types: `F` (amendment), `I` (commencement),"
@@ -64,7 +93,7 @@ class ProvisionFilters(Filters):
             " legislation made), `X` (extent)."
         ),
     )
-    parts: list[str] | None = Field(
+    parts: list[PartName] | None = Field(
         None, description="Where in the document: `body`, `schedule`, `preamble`, ..."
     )
     ancestor: str | None = Field(None, description="Only provisions below this container's URI.")
@@ -79,7 +108,15 @@ class SearchBase(BaseModel):
         description="What to look for, in words."
     )
     limit: int = Field(10, ge=1, le=100)
-    offset: int = Field(0, ge=0)
+    offset: int = Field(
+        0,
+        ge=0,
+        description=(
+            "How many results to skip. A `hybrid` search ranks its best"
+            f" {POOL} results, so `offset` plus `limit` may be at most {POOL}, or a 422 says so."
+            " A search by content ranks the items of those results, so its list can end sooner."
+        ),
+    )
     mode: Mode = Field(
         "hybrid",
         description=(
@@ -261,7 +298,7 @@ class Definitions(BaseModel):
 class ExplanatoryNoteFilters(Filters):
     """The filters of a notes search: those of the item, and those of the note."""
 
-    note_kinds: list[str] | None = Field(
+    note_kinds: list[NoteKind] | None = Field(
         None,
         description=(
             "`explanatory_note` (of Acts and Measures, and the note printed in an instrument),"
@@ -270,7 +307,7 @@ class ExplanatoryNoteFilters(Filters):
             " commencement order)."
         ),
     )
-    forms: list[str] | None = Field(
+    forms: list[NoteForm] | None = Field(
         None,
         description=(
             "What the note was read from: `en_xml`, `en_html`, `pdf_text`, `pdf_raw` (a PDF"

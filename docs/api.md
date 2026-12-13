@@ -4,7 +4,7 @@
 
 The `api` package is a FastAPI application. Search is served from the index; everything else about one document is read from the parsed model that the index points to. It imports `index`, `model` and `utils`, and never `scraper`.
 
-Run it with `uvicorn api.app:create_app --factory`. `LEX_RAW_STORE` (a directory, or `az://account/container`) is required. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_INDEX_NAME` and `LEX_AUXILIARY_INDEX_NAME` say where the index is (the defaults are the local Qdrant and the `lex_provisions` and `lex_auxiliary` aliases), and `LEX_DOCUMENT_CACHE_SIZE` how many parsed documents are kept in memory. Dense queries need `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`, as for indexing. The interactive description of every endpoint is at `/docs`.
+Run it with `uvicorn api.app:create_app --factory`. `LEX_RAW_STORE` (a directory, or `az://account/container`) is required. `LEX_QDRANT_URL`, `LEX_QDRANT_API_KEY`, `LEX_QDRANT_TIMEOUT` (seconds a request to Qdrant may take, 30 by default), `LEX_INDEX_NAME` and `LEX_AUXILIARY_INDEX_NAME` say where the index is (the defaults are the local Qdrant and the `lex_provisions` and `lex_auxiliary` aliases), and `LEX_DOCUMENT_CACHE_SIZE` how many parsed documents are kept in memory. Dense queries need `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`, as for indexing. The interactive description of every endpoint is at `/docs`.
 
 ### Choosing a document
 
@@ -29,10 +29,10 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `GET /legislation/notes/passage?note=&key=&format=` | one passage of a note, whole |
 | `GET /legislation/notes/text?note=&format=` | a whole note, as plain text, Markdown or an HTML fragment |
 | `GET /legislation/notes/original?note=` | the file a note was read from (XML or PDF; for a note printed in an instrument, the item's own file), or for an HTML note the addresses of its pages |
-| `GET /legislation/coverage` | what the index holds: the number of items by type and year, and by source of text |
+| `GET /legislation/coverage` | what the index holds: the number of items by type and year, and by source of text (counted over the index, so kept for ten minutes) |
 | `GET /health` | whether the index can be read, its embedding, and whether the notes collection exists |
 
-An item that is not in the index is 404. The index holds some years of some types, not all of legislation.gov.uk, so `GET /legislation/coverage` says which; a 404 for an item whose type and year it lists means the item is not on the site under that identifier. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage. A note that is not in the index is 404, and every notes endpoint is 503 while the notes collection does not exist; the rest of the API does not depend on it.
+An item that is not in the index is 404. The index holds some years of some types, not all of legislation.gov.uk, so `GET /legislation/coverage` says which; a 404 for an item whose type and year it lists means the item is not on the site under that identifier. A provision with no match is 404. An item whose model file is missing is 503, which happens between a parse and the next index stage. A note that is not in the index is 404, and every notes endpoint is 503 while the notes collection does not exist; the rest of the API does not depend on it. A request that Qdrant or the embedding service does not answer (a timeout, a refused connection, a server error) is 503 with a `Retry-After` header and a detail that says to retry. Every error, including an unexpected one (500), is JSON with a `detail`.
 
 ### Search
 
@@ -42,9 +42,11 @@ There are three searches, one for each job, and each says in its description whe
 
 - **`/provisions/search`** ranks provisions.
 - **`/legislation/search`** ranks the document records, which hold the title, long title and subjects, so it finds an item that the query names, in full or in part, or lists the items on a subject. It does not look at the provisions.
-- **`/legislation/search/content`** ranks items by what their provisions say. It is one search over all the records, grouped by item with Qdrant's group-by, so an item ranks by its best record and the best provisions of each are returned. It is for "which Acts deal with this", not for finding an item by name. The long title is returned only when the item's own record is among the best.
+- **`/legislation/search/content`** ranks items by what their provisions say. It is one search over all the records, grouped by item, so an item ranks by its best record and the best provisions of each are returned. The grouping is of the best 1,000 records, so the list of items can end before `offset` plus `limit` is reached. It is for "which Acts deal with this", not for finding an item by name. The long title is returned only when the item's own record is among the best.
 
 A score orders the results of one search and is not comparable between searches. There is no reranker yet.
+
+A hybrid search takes a fixed pool of 1,000 candidates from each of its two rankings and joins them, so the order does not depend on `limit` or `offset`: a page is a slice of one ranking, and a title search finds the same item first at any page size. It follows that a hybrid search ranks at most 1,000 results, and a request with `offset` plus `limit` over that is refused with a 422 that says so. The `sparse` mode has no pool, and pages as deep as the results go.
 
 In a check on a small index (283 items, 8 queries that name an item or ask about a topic), the intended item was first in 8 with dense search of the document records, 7 with hybrid, 5 with sparse, and 4 with a grouped search of the provisions, which is why a search by name is a search of the document records. A larger index has not been tried.
 
@@ -71,7 +73,11 @@ The filters that every search takes:
 | `items` | paths such as `ukpga/2018/12` |
 | `source_kinds` | `clml`, `pdf_text` or `pdf_vision` |
 
-`/provisions/search` also takes `extent` (`E`, `W`, `S`, `N.I.`: provisions that extend to any), `exclude_status` (`Repealed`, `Prospective`), `confers_power`, `commentary_types` (`F`, `I`, `C`, `M`, `E`, `P`, `X`), `parts` (`body`, `schedule`, `preamble`...) and `ancestor` (a container's URI). `/notes/search` also takes `note_kinds` (`explanatory_note`, `explanatory_memorandum`, `policy_note`, `executive_note`, `earlier_orders_note`), `forms` (`en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `instrument`) and `has_text`.
+`/provisions/search` also takes `extent` (`E`, `W`, `S`, `N.I.`: provisions that extend to any), `exclude_status` (`Prospective`, `Repealed`, `Dead`, `Discarded`), `confers_power`, `commentary_types` (`F`, `I`, `C`, `M`, `E`, `P`, `X`), `parts` (`body`, `schedule`, `preamble`...) and `ancestor` (a container's URI). `/notes/search` also takes `note_kinds` (`explanatory_note`, `explanatory_memorandum`, `policy_note`, `executive_note`, `earlier_orders_note`), `forms` (`en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `instrument`) and `has_text`.
+
+A value that a filter does not allow is a 422 that names the value and lists the ones that are allowed, and `/openapi.json` lists them too. Type codes are case-sensitive, as the index holds them.
+
+`extent` matches a provision whose extent includes one of the regions, and also a provision whose extent is not known whose item's legislature can legislate for one of them. An unknown extent is `null` in a result: it is true of every provision of an item read from a PDF, and of many provisions of secondary legislation. The legislatures are, for `E`, `uk-parliament`, `english-parliament`, `gb-parliament`, `church` and `eu`; for `W`, `uk-parliament`, `english-parliament`, `gb-parliament`, `welsh-parliament` and `eu`; for `S`, `uk-parliament`, `old-scottish-parliament`, `gb-parliament`, `scottish-parliament` and `eu`; for `N.I.`, `uk-parliament`, `irish-parliament`, `ni-parliament`, `ni-assembly` and `eu`. So a `null` extent is a guess from the legislature, and a stated one is the site's.
 
 For example, the provisions about a power to make regulations, in Acts of Scotland since 2020 that have not been repealed:
 

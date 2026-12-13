@@ -8,6 +8,10 @@ and kept for repeated queries.
 A search is a sparse query, and a dense one when the spec has a dense model, combined by rank
 fusion (`dbsf` or `rrf`) inside Qdrant. The dense query rescores its candidates with the full
 vectors. `lookup` reads records by their fields, in document order.
+
+Each of the two queries gives the fusion a pool of candidates whose size is fixed, so the fused
+order does not depend on how many records are asked for or skipped: a page is a slice of one
+ranking, and a request for more than the pool holds is refused (`RankDepthError`).
 """
 
 from __future__ import annotations
@@ -30,9 +34,27 @@ Mode = Literal["hybrid", "sparse"]
 # The Qdrant fusion for each `Fusion` name.
 _FUSION = {"dbsf": models.Fusion.DBSF, "rrf": models.Fusion.RRF}
 
+# How many records each of the two queries of a hybrid search gives to the fusion, which is the
+# most records, or groups of records, that such a search can rank: `limit` plus `offset` may not
+# exceed it.
+POOL = 1000
+
+# The legislatures that can legislate for each region (the codes of `extent`). A provision with no
+# stated extent is taken to extend to the regions that its item's legislature can legislate for.
+_LEGISLATURES = {
+    "E": ("uk-parliament", "english-parliament", "gb-parliament", "church", "eu"),
+    "W": ("uk-parliament", "english-parliament", "gb-parliament", "welsh-parliament", "eu"),
+    "S": ("uk-parliament", "old-scottish-parliament", "gb-parliament", "scottish-parliament", "eu"),
+    "N.I.": ("uk-parliament", "irish-parliament", "ni-parliament", "ni-assembly", "eu"),
+}
+
 # The dense query searches the quantised vectors, and is asked to rescore its candidates with the
 # full vectors: they are kept on disk, and Qdrant does not read them unless asked.
 _RESCORE = models.SearchParams(quantization=models.QuantizationSearchParams(rescore=True))
+
+
+class RankDepthError(ValueError):
+    """A request asks for records beyond the ones that a hybrid search ranks."""
 
 
 class Filters(BaseModel):
@@ -48,7 +70,9 @@ class Filters(BaseModel):
     source_kinds: list[str] | None = None  # what the model was made from: `clml`, `pdf_text`, ...
     year_from: int | None = None
     year_to: int | None = None
-    # Provisions whose extent includes at least one of these regions (`E`, `W`, `S`, `N.I.`).
+    # Provisions that extend to at least one of these regions (`E`, `W`, `S`, `N.I.`): those whose
+    # extent includes it, and those with no stated extent whose item's legislature can legislate
+    # for it.
     extent: list[str] | None = None
     exclude_status: list[str] | None = None  # leaves out provisions with any of these statuses
     confers_power: bool | None = None
@@ -79,7 +103,6 @@ class Filters(BaseModel):
             ("category", self.categories),
             ("legislature", self.legislatures),
             ("source_kind", self.source_kinds),
-            ("extent", self.extent),
             ("commentary_types", self.commentary_types),
             ("part", self.parts),
             ("note", self.notes),
@@ -91,6 +114,25 @@ class Filters(BaseModel):
         ):
             if values:
                 must.append(models.FieldCondition(key=key, match=models.MatchAny(any=values)))
+        if self.extent:
+            legislatures = sorted(
+                {b for region in self.extent for b in _LEGISLATURES.get(region, ())}
+            )
+            must.append(
+                models.Filter(
+                    should=[
+                        models.FieldCondition(key="extent", match=models.MatchAny(any=self.extent)),
+                        models.Filter(
+                            must=[
+                                models.IsEmptyCondition(is_empty=models.PayloadField(key="extent")),
+                                models.FieldCondition(
+                                    key="legislature", match=models.MatchAny(any=legislatures)
+                                ),
+                            ]
+                        ),
+                    ]
+                )
+            )
         if self.year_from is not None or self.year_to is not None:
             must.append(
                 models.FieldCondition(
@@ -212,16 +254,19 @@ class Searcher:
             mode: `hybrid` combines the dense and sparse ranks; `sparse` uses the keyword rank only,
                 which suits an exact phrase or a citation. A collection with no dense vectors is
                 always sparse.
-            candidates: How many records each of the two queries gives to the fusion. The default
-                is five times `limit` plus `offset`, at least 50.
+            candidates: How many records each of the two queries gives to the fusion, which is also
+                the most that a hybrid search ranks. The default is `POOL`.
 
         Returns:
             The records, best first.
 
         Raises:
             ValueError: If the query is blank.
+            RankDepthError: If a hybrid search is asked for more records than it ranks, that is
+                `limit` plus `offset` is more than the candidates.
         """
-        arguments = await self._arguments(query, filters, limit + offset, fusion, mode, candidates)
+        pool = candidates or POOL
+        arguments = await self._arguments(query, filters, limit + offset, fusion, mode, pool, pool)
         response = await self._client.query_points(
             self._name, limit=limit, offset=offset, with_payload=True, **arguments
         )
@@ -242,12 +287,15 @@ class Searcher:
     ) -> list[Group]:
         """Finds records for a query, grouped by a field, such as the item they belong to.
 
-        A group ranks by its best record, and holds its best records.
+        The best `candidates` records are found as for `search` and then grouped, so the order of
+        the groups does not depend on `limit`, `offset` or `per_group`. A group ranks by its best
+        record, and holds its best records among the candidates. The groups end where the
+        candidates do, so there can be fewer than `limit` of them.
 
         Args:
             query: The text to search for.
             filters: Conditions on the records.
-            by: The field to group by, which must be indexed.
+            by: The field to group by.
             per_group: The most records to return in a group.
             limit: The most groups to return.
             offset: How many of the best groups to skip.
@@ -255,31 +303,38 @@ class Searcher:
             mode: `hybrid` combines the dense and sparse ranks; `sparse` uses the keyword rank only,
                 which suits an exact phrase or a citation. A collection with no dense vectors is
                 always sparse.
-            candidates: How many records each of the two queries gives to the fusion. The default
-                is five times the groups wanted times `per_group`, at least 100.
+            candidates: How many records to find and group, and how many records each of the two
+                queries gives to the fusion. The default is `POOL`.
 
         Returns:
             The groups, best first, each with its records best first.
 
         Raises:
             ValueError: If the query is blank.
+            RankDepthError: If a hybrid search is asked for more groups than the candidates,
+                that is `limit` plus `offset` is more than `candidates`.
         """
-        depth = candidates or max(100, 5 * (limit + offset) * per_group)
-        arguments = await self._arguments(query, filters, depth, fusion, mode, depth)
-        response = await self._client.query_points_groups(
-            self._name,
-            group_by=by,
-            group_size=per_group,
-            limit=limit + offset,
-            with_payload=True,
-            **arguments,
+        pool = candidates or POOL
+        arguments = await self._arguments(query, filters, limit + offset, fusion, mode, pool, pool)
+        found = await self._client.query_points(
+            self._name, limit=pool, with_payload=[by], **arguments
         )
+        members: dict[Any, list[models.ScoredPoint]] = {}
+        for point in found.points:
+            members.setdefault((point.payload or {}).get(by), []).append(point)
+        page = [m[:per_group] for m in list(members.values())[offset : offset + limit]]
+        records = await self._client.retrieve(
+            self._name, [p.id for m in page for p in m], with_payload=True
+        )
+        payloads = {str(r.id): r.payload or {} for r in records}
         return [
             Group(
-                id=str(g.id),
-                hits=[Hit(id=str(p.id), score=p.score, payload=p.payload or {}) for p in g.hits],
+                id=str(points[0].payload[by]),
+                hits=[
+                    Hit(id=str(p.id), score=p.score, payload=payloads[str(p.id)]) for p in points
+                ],
             )
-            for g in response.groups[offset:]
+            for points in page
         ]
 
     async def _arguments(
@@ -289,9 +344,14 @@ class Searcher:
         wanted: int,
         fusion: Fusion,
         mode: Mode,
-        candidates: int | None,
+        pool: int,
+        most: int,
     ) -> dict[str, Any]:
-        """Returns the arguments that make a query of the collection: the vectors and the filter."""
+        """Returns the arguments that make a query of the collection: the vectors and the filter.
+
+        A hybrid query takes `pool` candidates from each of the two queries, and refuses to rank
+        more than `most` records (or groups) when `wanted` is more.
+        """
         condition = (filters or Filters()).to_qdrant()
         if not query.strip():
             raise ValueError("the query is blank; use `lookup` to read records by their fields")
@@ -299,12 +359,16 @@ class Searcher:
         sparse_query = models.Document(text=query, model=spec.sparse_model)
         if spec.dense_model is None or mode == "sparse":
             return {"query": sparse_query, "using": SPARSE, "query_filter": condition}
-        depth = candidates or max(50, 5 * wanted)
+        if wanted > most:
+            raise RankDepthError(
+                f"a hybrid search ranks at most {most} results, and this asks for the first"
+                f" {wanted}: lower `offset` plus `limit`, or use `mode` sparse"
+            )
         prefetch = [
             models.Prefetch(
-                query=await self._dense(spec, query), using=DENSE, limit=depth, params=_RESCORE
+                query=await self._dense(spec, query), using=DENSE, limit=pool, params=_RESCORE
             ),
-            models.Prefetch(query=sparse_query, using=SPARSE, limit=depth),
+            models.Prefetch(query=sparse_query, using=SPARSE, limit=pool),
         ]
         return {
             "prefetch": prefetch,

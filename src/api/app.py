@@ -11,15 +11,21 @@ Run it with `uvicorn api.app:create_app --factory`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from qdrant_client import AsyncQdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from api import outline, schemas
 from api.config import Settings
@@ -42,13 +48,19 @@ from api.search import (
     search_provisions,
     summary,
 )
-from index.embed import OpenAIEmbedder
-from index.reader import Filters, Searcher
+from index.embed import EmbeddingError, OpenAIEmbedder
+from index.reader import Filters, RankDepthError, Searcher
 from model.identity import LegislationId
 from model.legislation import Legislation, LegislationMetadata
 from utils.blobs import open_raw_store
 
 logger = logging.getLogger(__name__)
+
+# What a client is told to do after a failure to reach Qdrant or the embedding service: retry in
+# this many seconds.
+_RETRY_AFTER = "5"
+# How long the counts of the coverage are kept, in seconds.
+_COVERAGE_TTL = 600
 
 _FORMAT = Annotated[
     outline.Format,
@@ -76,7 +88,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        client = AsyncQdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
+        client = AsyncQdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key,
+            timeout=settings.qdrant_timeout,
+        )
         embedder = OpenAIEmbedder.from_env() if "AZURE_OPENAI_API_KEY" in os.environ else None
         searcher = Searcher(client, settings.index_name, embedder)
         store = open_raw_store(settings.raw_store)
@@ -104,6 +120,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request, error: ExplanatoryNotesUnavailable
     ) -> JSONResponse:
         return JSONResponse({"detail": f"{error}; notes cannot be read yet"}, status_code=503)
+
+    @app.exception_handler(RankDepthError)
+    async def rank_depth(request: Request, error: RankDepthError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=422)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        """Answers 422 as FastAPI does, with the value that a choice of values did not allow."""
+        details = jsonable_encoder(error.errors())
+        for detail in details:
+            if detail["type"] == "literal_error":
+                detail["msg"] = f"{detail['input']!r} is not allowed. {detail['msg']}"
+        return JSONResponse({"detail": details}, status_code=422)
+
+    @app.exception_handler(ResponseHandlingException)
+    @app.exception_handler(httpx.TransportError)
+    @app.exception_handler(EmbeddingError)
+    async def backend_unavailable(request: Request, error: Exception) -> JSONResponse:
+        logger.warning("a backend request failed on %s: %r", request.url.path, error)
+        return JSONResponse(
+            {"detail": "the search index did not answer in time or at all; retry in a few seconds"},
+            status_code=503,
+            headers={"Retry-After": _RETRY_AFTER},
+        )
+
+    @app.exception_handler(UnexpectedResponse)
+    async def backend_failed(request: Request, error: UnexpectedResponse) -> JSONResponse:
+        if error.status_code < 500:
+            return await unexpected(request, error)
+        return await backend_unavailable(request, error)
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, error: Exception) -> JSONResponse:
+        """Answers any error that no other handler takes with a JSON 500; the error is still logged."""
+        return JSONResponse({"detail": "internal server error"}, status_code=500)
 
     _routes(app)
     return app
@@ -146,7 +197,36 @@ async def _load(documents: Documents, item: str) -> Legislation:
     return legislation
 
 
+async def _coverage(searcher: Searcher) -> schemas.Coverage:
+    """Counts the items in the index by type and year, and by source of text."""
+    documents = Filters(kinds=["document"])
+    by_type, sources = await asyncio.gather(
+        searcher.counts("type", documents), searcher.counts("source_kind", documents)
+    )
+    codes = sorted(str(code) for code in by_type)
+    years = await asyncio.gather(
+        *(searcher.counts("year", Filters(kinds=["document"], types=[code])) for code in codes)
+    )
+    return schemas.Coverage(
+        items=sum(by_type.values()),
+        types=[
+            schemas.TypeCoverage(
+                type=code,
+                items=by_type[code],
+                years={int(y): n for y, n in sorted(counts.items())},
+            )
+            for code, counts in zip(codes, years)
+        ],
+        source_kinds={str(kind): n for kind, n in sources.items()},
+    )
+
+
 def _routes(app: FastAPI) -> None:
+    # The coverage is counted over the whole index, which is slow, so it is kept for a while. One
+    # request counts it while the others wait for the result.
+    coverage_held: dict[str, tuple[float, schemas.Coverage]] = {}
+    coverage_lock = asyncio.Lock()
+
     @app.get("/health")
     async def health(searcher: _SEARCHER, explanatory_notes: _EXPLANATORY_NOTES) -> dict[str, str]:
         """Checks that the index can be read, and says which embedding it holds.
@@ -170,23 +250,13 @@ def _routes(app: FastAPI) -> None:
 
         The index does not hold every item on legislation.gov.uk. An item that is not here is
         answered with `404`, and this is the way to tell whether its type and year are held at all.
+        The counts are kept for ten minutes.
         """
-        documents = Filters(kinds=["document"])
-        by_type = await searcher.counts("type", documents)
-        types = []
-        for code, count in sorted(by_type.items()):
-            years = await searcher.counts("year", Filters(kinds=["document"], types=[str(code)]))
-            types.append(
-                schemas.TypeCoverage(
-                    type=str(code), items=count, years={int(y): n for y, n in sorted(years.items())}
-                )
-            )
-        sources = await searcher.counts("source_kind", documents)
-        return schemas.Coverage(
-            items=sum(by_type.values()),
-            types=types,
-            source_kinds={str(kind): n for kind, n in sources.items()},
-        )
+        async with coverage_lock:
+            held = coverage_held.get("value")
+            if held is None or time.monotonic() - held[0] > _COVERAGE_TTL:
+                coverage_held["value"] = (time.monotonic(), await _coverage(searcher))
+            return coverage_held["value"][1]
 
     @app.post("/provisions/search", tags=["search"])
     async def provisions_search(
