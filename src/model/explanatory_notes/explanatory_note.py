@@ -84,7 +84,7 @@ class ExplanatoryNoteSource(BaseModel):
 class JoinKind(StrEnum):
     """How a passage is linked to the provisions of the item."""
 
-    EXPLICIT = "explicit"  # the note cites the provision by its URI (XML)
+    EXPLICIT = "explicit"  # the note cites the provision: by URI (XML) or in words (HTML text)
     HEADING = "heading"  # the heading of the passage names it (`Section 5`, `Part 2`) (HTML, PDF)
     ITEM = "item"  # the passage is linked to the item as a whole
 

@@ -63,7 +63,8 @@ from model.explanatory_notes.explanatory_note import (
     JoinKind,
     ProvisionRef,
 )
-from model.explanatory_notes.passages import passages
+from model.explanatory_notes.citations import citation_refs, passage_text
+from model.explanatory_notes.passages import Passage, passages
 from model.identity import LegislationId
 from model.legislation import Footnote
 from model.provision import Content, Provision, ProvisionKind
@@ -100,6 +101,12 @@ _SEPARATOR = re.compile(r"\s*:\s*|\s+[-–—]\s+")
 # The start of a heading about provisions that the Act inserts into another enactment, such as
 # `New section 292A`.
 _NEW = re.compile(r"new\b", re.IGNORECASE)
+
+# A heading of a Schedule, `Schedule 3: Timing of assessments`.
+_SCHEDULE_HEADING = re.compile(r"Schedule\s+\d")
+
+# A heading that begins with a bare provision number, `1: Interpretation` or `271A Schemes`.
+_BARE_NUMBER = re.compile(r"(?P<number>\d{1,3}(?:[A-Z]{1,4}\d{0,2})?)(?::|\s+(?=[A-Z]))")
 
 # The `type` of an `ol` (`a`, `A`, `i`, `I`, `1`) and the list type that it gives.
 _LIST_TYPES = {"a": "alpha", "A": "alphaUpper", "i": "roman", "I": "romanUpper", "1": "arabic"}
@@ -239,15 +246,19 @@ class HeadingContext:
 
     part: str | None = None  # the number of the Part of the Act that the commentary is in
     schedule: str | None = None  # the number of the Schedule that the commentary is in
+    section: str | None = None  # the highest section number that a heading has named so far
 
     def after(self, text: str, level: int = 2) -> HeadingContext:
         """Returns the context after a heading.
 
-        * A section or Chapter heading ends a Schedule.
+        * A section heading ends a Schedule, unless its number is not above the highest section
+          named so far: the commentary on a Schedule that amends other Acts names the sections it
+          is consequential on, which come back down the numbering. A Chapter heading ends a
+          Schedule.
         * A Schedule heading of level 2 or 3 starts a Schedule. At level 4 or more it changes
           nothing.
-        * A Part heading starts a Part of the Act and ends a Schedule. If a Schedule is open and the
-          level is more than 2, it is a Part of that Schedule and changes nothing.
+        * A Part heading that names a Part of the open Schedule (`part_of_schedule`) changes
+          nothing. Any other Part heading starts a Part of the Act and ends a Schedule.
         * Any other heading changes nothing.
 
         Args:
@@ -259,14 +270,57 @@ class HeadingContext:
             return self
         first = targets[0]
         if first.kind == "section":
-            return replace(self, schedule=None)
+            if self.section and _order(first.start) <= _order(self.section):
+                return self if self.schedule else replace(self, schedule=None)
+            return replace(self, schedule=None, section=first.start)
         if first.kind == "schedule":
             return replace(self, schedule=first.start) if level <= 3 else self
         if first.kind == "chapter":
             return replace(self, schedule=None)
-        if first.kind == "part" and not (self.schedule and level > 2):
-            return HeadingContext(part=first.start, schedule=None)
+        if first.kind == "part" and not self.part_of_schedule(text, level):
+            return HeadingContext(part=first.start, schedule=None, section=self.section)
         return self
+
+    def part_of_schedule(self, text: str, level: int = 2) -> bool:
+        """Returns whether a Part heading names a Part of the open Schedule, not of the Act.
+
+        The notes print a Schedule's Parts at the level of the Schedule heading as well as below
+        it, so an `h2` Part can be of the Schedule or of the Act. The rule, with a Schedule open:
+
+        * A Part at level 3 or more is the Schedule's.
+        * An `h2` Part is the Schedule's if no Part of the Act has been met, or its number is not
+          above that of the Part of the Act that the commentary is in (the Parts of an Act are
+          numbered on, and those of a Schedule start again at 1), or it has no title (the Parts
+          of a Schedule are printed as `Part 1`).
+
+        Args:
+            text: The heading, as printed.
+            level: The level of the heading, 2 for an `h2`.
+        """
+        label, title = split_heading(text)
+        targets = _targets(label)
+        if not self.schedule or not targets or targets[0].kind != "part":
+            return False
+        if level > 2 or self.part is None:
+            return True
+        return _order(targets[0].start) <= _order(self.part) or not title
+
+    def scoped(self, text: str, level: int = 2) -> HeadingContext:
+        """Returns the context that a heading's own label is read in.
+
+        A Part heading that names a Part of the Act is read outside the open Schedule.
+        """
+        targets = _targets(split_heading(text)[0])
+        is_part = bool(targets) and targets[0].kind == "part"
+        if is_part and self.schedule and not self.part_of_schedule(text, level):
+            return replace(self, schedule=None)
+        return self
+
+
+def _order(number: str) -> tuple[int, str]:
+    """Returns the sort key of a provision number: `10A` is after `10` and before `11`."""
+    match = re.match(r"(\d+)([A-Z]*)", number)
+    return (int(match.group(1)), match.group(2)) if match else (0, number)
 
 
 def split_heading(text: str) -> tuple[str | None, str]:
@@ -341,13 +395,15 @@ def heading_refs(
     item: LegislationId,
     context: HeadingContext | None = None,
     known: AbstractSet[str] | None = None,
+    level: int = 2,
 ) -> list[ProvisionRef]:
     """Returns the links that a heading makes to the provisions of an item.
 
     Nothing is guessed. A heading links only when its label is of a shape that `split_heading`
     describes, and a link resolves only when its URI is one of `known`. Each number in the label
     gives a link of kind `HEADING`, to the URI that the item and the context give it:
-    `section/5`, `schedule/3`, `part/2` (`schedule/3/part/2` inside a Schedule), `chapter/1`
+    `section/5`, `schedule/3`, `part/2` (`schedule/3/part/2` for a Part of the open Schedule, see
+    `HeadingContext.part_of_schedule`), `chapter/1`
     (`part/2/chapter/1` inside a Part) and `schedule/3/paragraph/4`.
 
     Args:
@@ -357,13 +413,15 @@ def heading_refs(
         known: The `/id/` URIs of the provisions of the item, as held in `Provision.uri`. None
             if they are not known. Then no link is resolved, and a `Paragraph` heading that has
             a Schedule in its context gives a link that has not been checked against the item.
+        level: The level of the heading, 2 for an `h2`.
 
     Returns:
         A link of kind `HEADING` for each number in the label. A `Paragraph` heading that has no
         Schedule in its context, or whose provision the item does not have, gives one link of
-        kind `ITEM`. A heading with no label gives none.
+        kind `ITEM`. A heading with no label gives none, unless it begins with a bare number
+        (`_bare_refs`).
     """
-    context = context or HeadingContext()
+    context = (context or HeadingContext()).scoped(text, level)
     label, _ = split_heading(text)
     raw = _WS.sub(" ", text).strip()
     refs: list[ProvisionRef] = []
@@ -386,7 +444,32 @@ def heading_refs(
         )
     if not refs and fallback:
         return [item_ref(item, raw)]
+    if not refs and (bare := _BARE_NUMBER.match(raw)):
+        return _bare_refs(raw, bare["number"], item, context, known)
     return refs
+
+
+def _bare_refs(
+    raw: str,
+    number: str,
+    item: LegislationId,
+    context: HeadingContext,
+    known: AbstractSet[str] | None,
+) -> list[ProvisionRef]:
+    """Returns the link of a heading that begins with a bare number (`11: Enforcement`).
+
+    The number is that of a paragraph of the open Schedule or of a section, if the item has one.
+    If it has neither the heading is of a provision that the Act inserts into another enactment,
+    and the link is to the item as a whole, so that it takes no link from the headings above.
+    """
+    base = item.id_uri
+    candidates = [f"{base}/section/{number}"]
+    if context.schedule:
+        candidates.insert(0, f"{base}/schedule/{context.schedule}/paragraph/{number}")
+    for uri in candidates:
+        if known is not None and uri in known:
+            return [ProvisionRef(uri=uri, via=JoinKind.HEADING, resolved=uri, raw=raw)]
+    return [item_ref(item, raw)]
 
 
 # ---- The tree being built ---------------------------------------------------------------------
@@ -555,7 +638,7 @@ class _Converter:
     ) -> _Node:
         """Makes the node of a heading, with the links that the heading and the context give."""
         label, title = split_heading(text)
-        refs = heading_refs(text, self.item, self.context, self.known)
+        refs = heading_refs(text, self.item, self.context, self.known, level)
         return _Node(
             kind=kind,
             tag=tag,
@@ -596,7 +679,7 @@ class _Converter:
                 first.kind if first else "", (ProvisionKind.CROSSHEADING, "Heading")
             )
             node = self._heading_node(text, level, kind, tag)
-            node.depth = self._depth(kind, level)
+            node.depth = self._depth(kind, level, self.context.scoped(text, level))
             while len(self.stack) > 1 and (
                 self.stack[-1].unit or self.stack[-1].depth >= node.depth
             ):
@@ -617,10 +700,13 @@ class _Converter:
                 return node.refs
         return [item_ref(self.item)]
 
-    def _depth(self, kind: ProvisionKind, level: int) -> int:
-        """Returns how deep a container nests: a Chapter is in its Part, a Part in its Schedule."""
+    def _depth(self, kind: ProvisionKind, level: int, context: HeadingContext) -> int:
+        """Returns how deep a container nests: a Chapter is in its Part, a Part in its Schedule.
+
+        `context` is the one that the heading's own label is read in (`HeadingContext.scoped`).
+        """
         inside = {ProvisionKind.CHAPTER: ProvisionKind.PART}.get(kind)
-        if kind is ProvisionKind.PART and self.context.schedule:
+        if kind is ProvisionKind.PART and context.schedule:
             inside = ProvisionKind.SCHEDULE
         for node in reversed(self.stack):
             if inside and node.kind is inside:
@@ -942,6 +1028,28 @@ def _freeze(node: _Node, owners: dict[int, list[ProvisionRef]]) -> Provision:
     return provision
 
 
+def _with_citations(
+    found: list[ProvisionRef], passage: Passage, item: LegislationId, known: AbstractSet[str]
+) -> list[ProvisionRef]:
+    """Returns the links of a passage: those of its heading, then the provisions its text cites.
+
+    A citation of a provision that a heading link already names is not repeated. The text under
+    a division that is an annex (the territorial extent table, the progress of the Bill, the
+    Hansard references) is not read, and a `Part` with no Schedule named is not read under a
+    Schedule heading. A passage with no link at all is linked to the item as a
+    whole.
+    """
+    links = [r for r in found if r.via is not JoinKind.ITEM]
+    seen = {(r.uri, r.end) for r in links}
+    annex = passage.path and passage.path[0].lower().startswith("annex")
+    in_schedule = any(_SCHEDULE_HEADING.match(heading) for heading in passage.path)
+    text = "" if annex else passage_text(passage)
+    for cited in citation_refs(text, item, known, in_schedule=in_schedule):
+        if (cited.uri, cited.end) not in seen:
+            links.append(cited)
+    return links or found or [item_ref(item)]
+
+
 def _publication_date(value: str, drift: _Drift) -> dt.date | None:
     """Reads the date of a page, as `29th September 2016`."""
     match = _DATE.search(value)
@@ -1030,5 +1138,5 @@ def parse_html(
             found = owners.get(id(passage.provision.content[0]))
         if found is None:
             drift.report("passage whose heading is not known")
-        refs[passage.key] = found or [item_ref(item)]
+        refs[passage.key] = _with_citations(found or [], passage, item, known)
     return explanatory_note.model_copy(update={"refs": refs})

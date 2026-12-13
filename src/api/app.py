@@ -475,20 +475,27 @@ def _routes(app: FastAPI) -> None:
 
     @app.get("/legislation/notes", tags=["notes"])
     async def legislation_explanatory_notes(
-        item: _ITEM, explanatory_notes: _EXPLANATORY_NOTES, catalogue: _CATALOGUE
+        item: _ITEM,
+        searcher: _SEARCHER,
+        explanatory_notes: _EXPLANATORY_NOTES,
+        catalogue: _CATALOGUE,
     ) -> schemas.ExplanatoryNotes:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
         They are the notes published apart from the item, and the notes that an instrument prints
         after its own text (form `instrument`: its explanatory note, and a note as to earlier
         commencement orders). An item has none, one or several. Each says what it was read from, whether it has text,
-        how many of its passages are linked to a provision of the item, and where to read it.
+        how many of its passages are linked to a provision of the item, and where to read it. An
+        item that is not in the index is a `404`; one that has no notes has an empty list.
         """
         path = await catalogue.canonical(_path(item))
         records = await explanatory_notes.of_item(path)
+        held = records[0] if records else await searcher.document(path)
+        if held is None:
+            raise HTTPException(404, f"{path} is not in the index")
         return schemas.ExplanatoryNotes(
             item=path,
-            document=summary(records[0].payload) if records else None,
+            document=summary(held.payload),
             notes=[await explanatory_notes.info(record) for record in records],
         )
 
@@ -519,7 +526,10 @@ def _routes(app: FastAPI) -> None:
         (`mention`). Passages are grouped by note. Notes describe the Act as enacted, and a
         passage is linked to a provision only where the note cites or names it. An empty result
         is therefore not evidence that the provision is unexplained: the response says if the item
-        has notes that are not linked to it.
+        has notes that are not linked to it. It also gives the provision's `status`, `start`,
+        `end` and the amendments that change it as a whole (`changes`), and `hint` says if the
+        provision has been repealed, omitted, inserted, substituted or amended since, in which
+        case the notes do not describe it as it is now.
         """
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")

@@ -43,15 +43,28 @@ from model.explanatory_notes.explanatory_note import (
 from model.explanatory_notes.instrument import instrument_notes
 from model.explanatory_notes.passages import Passage, passages
 from model.legislation import Legislation
+from model.legislation import CommentaryType
+from model.provision import Provision
 from model.render.html import to_html
 from model.render.format import number_label
 from model.render.markdown import to_markdown
-from model.render.text import inline_text, to_text
+from model.render.text import content_lines, inline_text, to_text
 from utils.blobs import RawStore
 
 # The values of the `join` field of a passage record that link the passage to a provision. The
 # third value, `JoinKind.ITEM`, links it to the item as a whole.
 _JOINED = (JoinKind.EXPLICIT.value, JoinKind.HEADING.value)
+
+# An amendment note that changes a provision as a whole, as legislation.gov.uk words it: the label
+# of a unit (`S. 417`, `Sch. 10 para. 20A`, `Pt. 4`), what was done to it, and no subdivision.
+_WHOLE = re.compile(
+    r"^(?:Ss?|Sch|Pts?|Chs?|Arts?|Regs?|Rules?|Paras?)\.\s+(?P<label>[^()]+?)\s+"
+    r"(?P<verb>inserted|substituted|omitted|repealed|revoked)\b"
+)
+# A label that names a part of a provision, not the provision.
+_PART_LABEL = re.compile(r"(?<!cross-)\bheading$|\b(?:entries|table|words?)$")
+# The most characters of an amendment note that the response quotes.
+_CHANGE_LIMIT = 300
 
 # The characters of a name that are replaced in the filename of a served file.
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -422,6 +435,88 @@ def hint(records: list[Hit], mentioned: int) -> str | None:
     )
 
 
+def amendments(legislation: Legislation, node: Provision) -> tuple[list[tuple[str, str]], int]:
+    """Reads the amendment notes (type F) of a provision.
+
+    The notes of the provision's own number and title are read, and for a numbered provision
+    those of the provisions below it.
+
+    Returns:
+        The notes that change the provision as a whole (see `_WHOLE`), each as the verb and the
+        text, and how many other amendment notes it has, which change a part of it.
+    """
+    ids = dict.fromkeys(
+        ref
+        for found in (node.walk(variants=False) if node.level is not None else [node])
+        for ref in found.commentary_refs
+    )
+    whole: list[tuple[str, str]] = []
+    partial = 0
+    for ident in ids:
+        commentary = legislation.commentaries.get(ident)
+        if commentary is None or commentary.type is not CommentaryType.F:
+            continue
+        text = " ".join(content_lines(commentary.content))
+        found = _WHOLE.match(text)
+        if found and not _PART_LABEL.search(found["label"]):
+            whole.append((found["verb"], text))
+        else:
+            partial += 1
+    return whole, partial
+
+
+def caution(
+    node: Provision,
+    whole: list[tuple[str, str]],
+    partial: int,
+    today: dt.date,
+    *,
+    shown: bool,
+) -> str | None:
+    """Says how the provision has changed since the notes, which describe the Act as enacted.
+
+    Args:
+        node: The provision.
+        whole: Its amendment notes that change it as a whole, as `amendments` returns them.
+        partial: How many amendment notes change a part of it.
+        today: The date that its `end` is compared with.
+        shown: Whether passages are returned for it.
+
+    Returns:
+        A sentence, or None if the provision is as enacted. The first that applies: it is
+        repealed or omitted, or has ended; it was inserted; it was substituted; it was amended.
+    """
+    verbs = {verb for verb, _ in whole}
+    if node.is_repealed or verbs & {"omitted", "repealed", "revoked"}:
+        return (
+            "This provision has been repealed or omitted, so the notes describe law that no"
+            " longer applies."
+        )
+    if node.end is not None and node.end <= today:
+        return (
+            f"This provision ceased to have effect on {node.end}, so the notes describe law that"
+            " no longer applies."
+        )
+    if "inserted" in verbs:
+        return (
+            "This provision was inserted after the Act was passed, so the notes, which describe"
+            " the Act as enacted, do not cover it."
+            + (" The passages are about the part or schedule that holds it." if shown else "")
+        )
+    if "substituted" in verbs:
+        return (
+            "This provision was substituted after the Act was passed; the notes describe the text"
+            " that it replaced."
+        )
+    if partial:
+        return (
+            f"The text of this provision has been amended {partial} time"
+            f"{'s' if partial != 1 else ''} since the Act was passed; the notes describe it as"
+            " enacted."
+        )
+    return None
+
+
 def passage_out(
     found: Found, text: str, form: Format, match: str | None = None
 ) -> schemas.ExplanatoryNotePassage:
@@ -488,13 +583,20 @@ async def provision_explanatory_notes(
                 ],
             )
         )
+    whole, partial = amendments(legislation, node)
+    warning = caution(node, whole, partial, dt.date.today(), shown=bool(grouped))
+    unlinked = None if grouped else hint(list(records.values()), 0 if mentions else mentioned)
     return schemas.ProvisionExplanatoryNotes(
         document=about,
         uri=node.uri,
         url=site_url(node.uri),
         number=number_label(node) or None,
         heading=inline_text(node.title) or None,
+        status=sorted(s.value for s in node.status),
+        start=node.start,
+        end=node.end,
+        changes=[text[:_CHANGE_LIMIT] for _, text in whole],
         notes=grouped,
         mentioned=0 if mentions else mentioned,
-        hint=None if grouped else hint(list(records.values()), 0 if mentions else mentioned),
+        hint=" ".join(part for part in (warning, unlinked) if part) or None,
     )

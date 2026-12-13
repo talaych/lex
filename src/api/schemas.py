@@ -374,8 +374,8 @@ class ExplanatoryNotes(BaseModel):
     """The notes that an item has."""
 
     item: str
-    document: Summary | None = Field(None, description="Absent if the item has no notes.")
-    notes: list[ExplanatoryNoteInfo]
+    document: Summary
+    notes: list[ExplanatoryNoteInfo] = Field(description="Empty if the item has no notes.")
 
 
 class ExplanatoryNotePassage(BaseModel):
@@ -422,11 +422,33 @@ class ProvisionExplanatoryNotes(BaseModel):
     url: str | None = None
     number: str | None = None
     heading: str | None = None
+    status: list[str] = Field(
+        default_factory=list,
+        description="The provision's own status today: `Repealed`, `Prospective`...",
+    )
+    start: dt.date | None = Field(None, description="The date its current text takes effect.")
+    end: dt.date | None = Field(
+        None, description="The date its current text ceases to have effect."
+    )
+    changes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The amendments that insert, substitute, repeal or omit the provision as a whole, as"
+            " legislation.gov.uk words them (`S. 417 omitted (1.10.2013) by ...`)."
+        ),
+    )
     notes: list[ExplanatoryNotePassages] = Field(default_factory=list, description="By note.")
     mentioned: int = Field(
         0, description="How many passages that only mention it are left out: see `mentions`."
     )
-    hint: str | None = Field(None, description="Says if the item has notes that are not linked.")
+    hint: str | None = Field(
+        None,
+        description=(
+            "Says if the provision has changed since the notes were written (repealed, omitted,"
+            " inserted, substituted or amended), so that the notes do not describe it as it is"
+            " now, and if the item has notes that are not linked to it."
+        ),
+    )
 
 
 class PassageRead(ExplanatoryNotePassage):
