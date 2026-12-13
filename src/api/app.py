@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from api import outline, schemas
+from api import outline, resolve, schemas
 from api.config import Settings
 from api.documents import Documents
 from api.explanatory_notes import (
@@ -41,6 +41,7 @@ from api.explanatory_notes import (
     provision_explanatory_notes,
     ref,
 )
+from api.resolve import Ambiguous, Catalogue
 from api.search import (
     search_content,
     search_explanatory_notes,
@@ -96,8 +97,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         embedder = OpenAIEmbedder.from_env() if "AZURE_OPENAI_API_KEY" in os.environ else None
         searcher = Searcher(client, settings.index_name, embedder)
         store = open_raw_store(settings.raw_store)
+        catalogue = Catalogue(client, settings.index_name)
+        catalogue.start()
         app.state.searcher = searcher
-        app.state.documents = Documents(searcher, store, settings.document_cache_size)
+        app.state.catalogue = catalogue
+        app.state.documents = Documents(searcher, store, settings.document_cache_size, catalogue)
         app.state.explanatory_notes = ExplanatoryNotes(
             Searcher(client, settings.auxiliary_index_name, embedder),
             client,
@@ -107,6 +111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.document_cache_size,
         )
         yield
+        await catalogue.stop()
         await client.close()
 
     app = FastAPI(
@@ -156,6 +161,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Answers any error that no other handler takes with a JSON 500; the error is still logged."""
         return JSONResponse({"detail": "internal server error"}, status_code=500)
 
+    @app.exception_handler(Ambiguous)
+    async def ambiguous_item(request: Request, error: Ambiguous) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=404)
+
     _routes(app)
     return app
 
@@ -168,12 +177,17 @@ def _documents(request: Request) -> Documents:
     return request.app.state.documents
 
 
+def _catalogue(request: Request) -> Catalogue:
+    return request.app.state.catalogue
+
+
 def _explanatory_notes(request: Request) -> ExplanatoryNotes:
     return request.app.state.explanatory_notes
 
 
 _SEARCHER = Annotated[Searcher, Depends(_searcher)]
 _DOCUMENTS = Annotated[Documents, Depends(_documents)]
+_CATALOGUE = Annotated[Catalogue, Depends(_catalogue)]
 _EXPLANATORY_NOTES = Annotated[ExplanatoryNotes, Depends(_explanatory_notes)]
 
 
@@ -219,6 +233,17 @@ async def _coverage(searcher: Searcher) -> schemas.Coverage:
         ],
         source_kinds={str(kind): n for kind, n in sources.items()},
     )
+
+
+def _rebased(uri: str | None, item: str, document: Legislation) -> str | None:
+    """Returns a provision URI with the item that it names replaced by the one that was found.
+
+    They differ when the path asked for was an alias of the item.
+    """
+    asked = _path(item)
+    if uri is None or asked == document.id.path:
+        return uri
+    return uri.replace(f"/id/{asked}", f"/id/{document.id.path}", 1)
 
 
 def _routes(app: FastAPI) -> None:
@@ -312,6 +337,38 @@ def _routes(app: FastAPI) -> None:
         """
         return await search_explanatory_notes(explanatory_notes, request)
 
+    @app.get("/legislation/resolve", tags=["legislation"])
+    async def legislation_resolve(
+        q: Annotated[
+            str,
+            Query(
+                description=(
+                    "A citation (`2006 c. 46`, `S.I. 2015/1810`), a title (`Children Act 1989`) or"
+                    " a path or address, optionally with a provision (`section 3 of ...`)."
+                ),
+                min_length=1,
+                max_length=300,
+            ),
+        ],
+        catalogue: _CATALOGUE,
+        searcher: _SEARCHER,
+        documents: _DOCUMENTS,
+        limit: Annotated[int, Query(ge=1, le=200, description="The most candidates to list.")] = 20,
+    ) -> resolve.Resolution:
+        """Finds the item that a citation, a title or a path names.
+
+        Use this when you have a name and need the `item` path that the other endpoints take. It
+        reads citations of every kind (`2006 c. 46`, `22 & 23 Geo. 5 c. 4`, `S.I. 2015/1810`,
+        `S.S.I. 2002/59`, `S.I. 2020/16 (W. 7)`, `S.R. 1997 No. 12`, `2018 asp 8`), titles, with
+        or without the year, and paths and addresses of legislation.gov.uk, and a provision
+        before them (`section 3 of`, `reg. 4 of`) or after. It does not search: `candidates`
+        are items that have that citation or title, and `ambiguous` says that there are several
+        (a title without a year, or a citation that fits several types). If none has it,
+        `resolved` is false and any candidates are `search` matches from the title search, which
+        are not what was asked for.
+        """
+        return await resolve.resolve(q, catalogue, searcher, documents, limit=limit)
+
     @app.get("/legislation", tags=["legislation"])
     async def legislation(item: _ITEM, documents: _DOCUMENTS) -> LegislationMetadata:
         """Returns everything about an item except its text: metadata, dates, extent, status."""
@@ -404,6 +461,7 @@ def _routes(app: FastAPI) -> None:
                 raise HTTPException(422, "a `number` needs an `item`")
             item = uri
         document = await _load(documents, item)
+        uri = _rebased(uri, item, document)
         found = outline.find(document, uri=uri, number=number, level=level)
         if not found:
             raise HTTPException(404, "no such provision")
@@ -417,7 +475,7 @@ def _routes(app: FastAPI) -> None:
 
     @app.get("/legislation/notes", tags=["notes"])
     async def legislation_explanatory_notes(
-        item: _ITEM, explanatory_notes: _EXPLANATORY_NOTES
+        item: _ITEM, explanatory_notes: _EXPLANATORY_NOTES, catalogue: _CATALOGUE
     ) -> schemas.ExplanatoryNotes:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
@@ -426,7 +484,7 @@ def _routes(app: FastAPI) -> None:
         commencement orders). An item has none, one or several. Each says what it was read from, whether it has text,
         how many of its passages are linked to a provision of the item, and where to read it.
         """
-        path = _path(item)
+        path = await catalogue.canonical(_path(item))
         records = await explanatory_notes.of_item(path)
         return schemas.ExplanatoryNotes(
             item=path,
@@ -472,6 +530,7 @@ def _routes(app: FastAPI) -> None:
                 raise HTTPException(422, "a `number` needs an `item`")
             item = uri
         document = await _load(documents, item)
+        uri = _rebased(uri, item, document)
         found = outline.find(document, uri=uri, number=number, level=level)
         if not found:
             raise HTTPException(404, "no such provision")

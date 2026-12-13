@@ -10,6 +10,8 @@ Run it with `uvicorn api.app:create_app --factory`. `LEX_RAW_STORE` (a directory
 
 Documents are chosen with the `item` query parameter: a path such as `ukpga/2018/12` or `ukpga/Geo5/22-23/4`, or any legislation.gov.uk URI of the item or of one of its provisions. It is a query parameter, not part of the path, because item paths have a varying number of segments.
 
+A path that names no item can still be served. The site redirects the calendar year of a regnal-era Act (`ukpga/1931/4` for `ukpga/Geo5/22-23/4`) and the number of a UK, Welsh or Northern Ireland instrument under a type that does not hold it (`uksi/2020/16` for `wsi/2020/16`, which is S.I. 2020/16), and so does the API: the item that is held is returned, and the response names it (`item` in its `document`, or the `id` of the metadata). A provision URI is read the same way. If such a path fits several items (`ukpga/1928/6` can be an Act of either of two sessions) it is 404, and the message lists the candidates; a choice is never made for the caller. `GET /legislation/resolve` is the way to find the path from a citation or a title.
+
 ### Endpoints
 
 | Endpoint | Returns |
@@ -17,6 +19,7 @@ Documents are chosen with the `item` query parameter: a path such as `ukpga/2018
 | `POST /provisions/search` | provisions that match a query, with filters on the document (type, category, legislature, year, item) and on the provision (extent, status, power-conferring, note types, part, container) |
 | `POST /legislation/search` | items found by title, long title and subjects |
 | `POST /legislation/search/content` | items found by what their provisions say, each with its best provisions |
+| `GET /legislation/resolve?q=` | the items that a citation, title or path names, and the provision if the query gives one |
 | `GET /legislation?item=` | the item's metadata, without its text |
 | `GET /legislation/contents?item=&level=` | the structure: containers, and numbered provisions down to `level` |
 | `GET /legislation/text?item=&format=` | the whole text, as plain text, Markdown or an HTML fragment |
@@ -49,6 +52,28 @@ A score orders the results of one search and is not comparable between searches.
 A hybrid search takes a fixed pool of 1,000 candidates from each of its two rankings and joins them, so the order does not depend on `limit` or `offset`: a page is a slice of one ranking, and a title search finds the same item first at any page size. It follows that a hybrid search ranks at most 1,000 results, and a request with `offset` plus `limit` over that is refused with a 422 that says so. The `sparse` mode has no pool, and pages as deep as the results go.
 
 In a check on a small index (283 items, 8 queries that name an item or ask about a topic), the intended item was first in 8 with dense search of the document records, 7 with hybrid, 5 with sparse, and 4 with a grouped search of the provisions, which is why a search by name is a search of the document records. A larger index has not been tried.
+
+### Finding an item by citation or title
+
+`GET /legislation/resolve?q=` turns what a person writes into item paths. It is not a search: it answers from a catalogue of the identity and title of every item, which the API reads from the document records when it starts (about 210,000 items; a few seconds in the background, about 90 MB, read again when an hour old), and calls neither the index nor the embedding for a citation, a path or a title that matches. The first request after a start waits for it.
+
+A query is read as a path or address, then as a citation, then as a title. It may start with a provision (`section 3 of`, `s. 17 of`, `reg. 4 of`, `art. 3 of`) or end with one (`Children Act 1989 s. 17(1)`), which is returned in `provision` with its URI if the item has it; that needs the item, so it is looked for only when there is one candidate, and a first read of a large Act takes a few seconds.
+
+| Form | Examples | Items looked for |
+|---|---|---|
+| chapter | `2006 c. 46`, `c. 46 of 2006`, `1931 c. 4` | `ukpga` (and `apgb`, `aep` before 1801) by year and number; a calendar year also finds the regnal-era Acts of that year |
+| regnal chapter | `22 & 23 Geo. 5 c. 4`, `22 and 23 Geo 5 c 4`, `1 Edw. 8 & 1 Geo. 6 c. 5` | the item with that regnal year and chapter |
+| local Act | `1996 c. ix`, `10 & 11 Vict. c. lxxxvii` | `ukla`, `gbla` (the Roman numeral is read) |
+| Northern Ireland Act | `2016 c. 5 (N.I.)` | `nia`, `apni` |
+| code | `2018 asp 8`, `2014 anaw 5`, `2021 asc 1`, `2010 nawm 4` | that type |
+| S.I. | `S.I. 2015/1810`, `SI 2015 No. 1810`, `S.I. 2020/16 (W. 2)`, `S.I. 2005/860 (N.I. 3)` | `uksi`, `wsi`, `nisi` (and `uksro` before 1948), all that have that number |
+| other series | `S.S.I. 2002/59`, `W.S.I. 2020/16`, `S.R. 1997 No. 12`, `S.R. & O. 1919 No. 564` | `ssi`; `wsi`; `nisr`, `nisro`; `uksro`, `nisro` |
+| path or address | `ukpga/2006/46`, `https://www.legislation.gov.uk/id/ukpga/2006/46/section/3` | the item; a dated, `enacted`, `made` or `data.xml` suffix is ignored |
+| title | `Children Act 1989`, `the Companies Act 2006`, `Data Protection Act` | items with that title, compared without case, punctuation, a leading `the`, and the `(repealed ...)` or `(revoked)` suffix of the site; without a year, every year |
+
+A `(W. n)` or `(N.I. n)` that the item does not have is not a match, and `detail` says what its number is. A title with its citation after it (`Data Protection Act 2018 (c. 12)`, `Human Tissue (Scotland) Act 2006 (asp 4)`) must agree with it.
+
+The response has `resolved` (an item has what was asked for), `ambiguous` (several do: a title without a year, a citation that fits several types, or a calendar year that two sessions share), `total`, the `candidates`, each with its `item`, `type`, `year` (a calendar year, also for a regnal-era Act), `number`, `title`, `category` and `how` it was found, and `detail`. A query that no item has is `resolved: false` with no candidates, with one exception: a query that is a title is then given to the title search, and what that finds is listed with `how: "search"`, which is not a resolution, after the same title in other years (for `Data Protection Act 2020`, the Acts of 1984, 1998 and 2018). A candidate is kept only if its title shares a significant word with the query, so a query about something that does not exist often has no candidates at all. A citation of an item that is not held says so and has none.
 
 ### Request bodies
 

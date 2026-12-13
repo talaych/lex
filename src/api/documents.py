@@ -15,6 +15,7 @@ from typing import Generic, NamedTuple, TypeVar
 
 from pydantic import BaseModel
 
+from api.resolve import Catalogue
 from index.reader import Searcher
 from model.legislation import Legislation, SourceKind
 from utils.blobs import RawStore
@@ -75,20 +76,33 @@ class ModelCache(Generic[M]):
 class Documents:
     """Loads the parsed model of an item."""
 
-    def __init__(self, searcher: Searcher, store: RawStore, cache_size: int = 16) -> None:
+    def __init__(
+        self,
+        searcher: Searcher,
+        store: RawStore,
+        cache_size: int = 16,
+        catalogue: Catalogue | None = None,
+    ) -> None:
         self._searcher = searcher
         self._store = store
+        self._catalogue = catalogue
         self._models = ModelCache(store, Legislation, cache_size)
 
     async def get(self, item: str) -> Legislation | None:
         """Returns the parsed model of an item, or None if the item is not indexed.
 
-        Concurrent calls for one item share one load.
+        Concurrent calls for one item share one load. A path that names no item but that the site
+        redirects to one (the calendar year of a regnal-era Act, or the number of an instrument
+        under another of the types that share S.I. numbers) gives that item's model.
 
         Raises:
             LookupError: If the index points to a model that the store does not hold.
+            api.resolve.Ambiguous: If the path names no item and stands for several.
         """
         record = await self._searcher.document(item)
+        if record is None and self._catalogue is not None:
+            real = await self._catalogue.canonical(item)
+            record = await self._searcher.document(real) if real != item else None
         if record is None:
             return None
         digest = record.payload.get("model")
