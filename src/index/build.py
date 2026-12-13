@@ -44,7 +44,7 @@ from model.extent import Region
 from model.fingerprint import keyed
 from model.legislation import Legislation
 from model.provision import Content, Provision, ProvisionKind
-from model.render.text import inline_text
+from model.render.text import has_text, inline_text
 from model.render.text import header as provision_header
 from model.render.text import heading as container_heading
 
@@ -231,7 +231,7 @@ class _Builder:
     def _emit(self, root: Provision, place: _Place, items: list[Content]) -> None:
         """Makes the records of a unit rooted at `root`, from the given items of its content."""
         key = self._keys.get(id(root))
-        if key is None:
+        if key is None or not has_text(items):
             return
         head = container_heading(root) if root.kind in CONTAINERS else provision_header(root)
         breadcrumb = " > ".join([self.title, *place.crumbs])

@@ -106,7 +106,7 @@ The provisions of a PDF have ids and URIs made from their printed numbers, as CL
 
 ### Formats
 
-`format` on `/legislation/text`, `/legislation/provisions` and the notes endpoints that return text is `text` (the default, the text that is indexed), `markdown` or `html`; the response says which in its `format` field. Markdown and HTML are rendered from the stored model, so they carry what the plain text leaves out: applied amendments in square brackets, repealed text as dots, tables, list labels, extents of concurrent variants, and the commentaries and footnotes that the text cites, as footnotes at the end (Markdown) or in an `aside` (HTML). HTML is a fragment with `class` and `data-*` attributes for provision kinds, levels, extents and URIs; text is escaped, and only `http(s)` and site-relative addresses are linked. Search results are always plain text. `children=false` leaves out sub-provisions in every format.
+`format` on `/legislation/text`, `/legislation/provisions` and the notes endpoints that return text is `text` (the default, the text that is indexed), `markdown` or `html`; the response says which in its `format` field. Markdown and HTML are rendered from the stored model, so they carry what the plain text leaves out: applied amendments in square brackets, tables, extents of concurrent variants, and the commentaries and footnotes that the text cites, as footnotes at the end (Markdown) or in an `aside` (HTML). HTML is a fragment with `class` and `data-*` attributes for provision kinds, levels, extents and URIs; text is escaped, and only `http(s)` and site-relative addresses are linked. Search results are always plain text. `children=false` leaves out sub-provisions in every format.
 
 ### Definitions
 

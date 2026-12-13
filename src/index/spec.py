@@ -32,7 +32,7 @@ AUX_TEXT_VERSION = 1
 # change to which records an item has, or to their fields, that leaves the text of the records that
 # remain as it was reaches the collection: the writer embeds only the records whose text changed,
 # updates the fields of the rest, and deletes the records that are no longer made.
-BUILD_VERSION = 1
+BUILD_VERSION = 2
 
 # What follows a fingerprint digest in the token of an item's records.
 BUILD_SUFFIX = f"+b{BUILD_VERSION}"

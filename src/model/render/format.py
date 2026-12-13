@@ -68,8 +68,10 @@ def list_label(block: ListBlock, index: int, item: ListItem) -> str:
     """Returns the label of one item of a list.
 
     The label is the item's own `number_override` when the source gave one, and an empty override
-    means none. Otherwise it is worked out from the list's type, start and decoration: a bullet
-    for an unordered list, and for an ordered one the item's number in the list's numerals,
+    means none. An override of an ordered list that is a bare number or letter (`a`) is put inside
+    the list's decoration, as the site prints it; one that has punctuation (`(a)`) is already
+    printed. Otherwise the label is worked out from the list's type, start and decoration: a
+    bullet for an unordered list, and for an ordered one the item's number in the list's numerals,
     inside its decoration. A list of type `other` has no label unless an override gives it.
 
     Args:
@@ -77,8 +79,10 @@ def list_label(block: ListBlock, index: int, item: ListItem) -> str:
         index: The position of the item in the list, counting from zero.
         item: The item to label.
     """
-    if item.number_override is not None:
-        return item.number_override
+    if (label := item.number_override) is not None:
+        if block.ordered and block.decoration and label.isalnum():
+            return _DECORATION.get(block.decoration, "{}.").format(label)
+        return label
     if not block.ordered:
         return _BULLETS.get(block.decoration or "bullet", "•")
     if block.list_type == "other":

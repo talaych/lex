@@ -2,10 +2,14 @@
 
 The text is made of lines: one for each paragraph, list item and heading, and one for each table
 row, with the cells joined by ` | `. A provision that is a child of the one rendered starts with
-its number and title, and its text follows. Markup, note references and elisions are left out,
-and so is a table of contents (`Contents*` blocks), which repeats headings that the provisions
-hold. A concurrent variant of a provision follows the provision that it varies, so that no text
-is lost.
+its number and title, and its text follows; a provision with no title and no text of its own
+before its first child shares a line with that child, as `(a) (i) text`. The item of an ordered
+list starts with its printed label. Repealed text is the dots that the source shows, so that a
+reader sees that something was there. Text quoted in an amendment is in the quotation marks that
+the source calls for, the closing mark followed by the text that runs on after the quotation.
+Markup and note references are left out, and so is a table of contents (`Contents*` blocks),
+which repeats headings that the provisions hold. A concurrent variant of a provision follows the
+provision that it varies, so that no text is lost.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from model.explanatory_notes.explanatory_note import ExplanatoryNote
 from model.extent import Extent
 from model.legislation import Legislation
 from model.provision import Content, Provision
-from model.render.format import number_label
+from model.render.format import elision_text, list_label, number_label
 
 # An inline run joins the text around it; anything else that holds text starts a new line.
 _INLINE = (
@@ -35,6 +39,11 @@ _INLINE = (
     content.FallbackInline,
 )
 
+# The quotation marks round a quoted amendment, by its `format`. The site prints double marks
+# unless the format says single or none.
+_QUOTES = {"single": ("\u2018", "\u2019"), "none": ("", "")}
+_DOUBLE = ("\u201c", "\u201d")
+
 
 def to_text(
     node: Legislation | ExplanatoryNote | Provision,
@@ -44,7 +53,8 @@ def to_text(
 ) -> str:
     """Returns the plain text of a document, a note or a provision.
 
-    Markup, annotation references and elisions are removed, and whitespace is normalised.
+    Markup and annotation references are removed, repealed text is shown as dots, and whitespace
+    is normalised.
 
     Args:
         node: The document, note or provision to render.
@@ -91,6 +101,17 @@ def content_lines(
     return lines.finish()
 
 
+def has_text(items: Sequence[Content]) -> bool:
+    """Returns whether items of a provision's content hold any text beyond repealed text.
+
+    Repealed text is shown as dots, which a reader wants to see but which make no text to index.
+    """
+    lines = _Lines(True, True, elisions=False)
+    for item in items:
+        _item(item, lines)
+    return bool(lines.finish())
+
+
 def inline_text(runs: Sequence[content.Inline]) -> str:
     """Returns the text of inline runs as one line, with whitespace folded."""
     lines = _Lines(True, True)
@@ -115,32 +136,52 @@ def heading(provision: Provision) -> str:
 class _Lines:
     """Collects lines: inline text joins the current line, and `flush` ends it."""
 
-    def __init__(self, include_children: bool, include_titles: bool) -> None:
+    def __init__(self, include_children: bool, include_titles: bool, elisions: bool = True) -> None:
         self.include_children = include_children
         self.include_titles = include_titles
+        self.elisions = elisions
         self._lines: list[str] = []
         self._buffer: list[str] = []
         self._lead = ""
+        self._quote = ""
 
     def add(self, text: str) -> None:
         """Appends text to the current line."""
         self._buffer.append(text)
 
     def lead(self, text: str) -> None:
-        """Sets text that goes in front of the next line that has content."""
-        self._lead = text
+        """Adds text, after any already there, that goes in front of the next line with content."""
+        if text:
+            self._lead = f"{self._lead} {text}" if self._lead else text
 
     def clear_lead(self) -> None:
         """Drops a lead that no line has taken."""
         self._lead = ""
+
+    def count(self) -> int:
+        """Returns the number of lines made so far."""
+        return len(self._lines)
+
+    def open_quote(self, mark: str) -> None:
+        """Adds an opening quotation mark, which goes at the very start of the next line."""
+        self._quote += mark
+
+    def cancel_quote(self, mark: str) -> None:
+        """Takes back an opening mark that no line has taken."""
+        self._quote = self._quote.removesuffix(mark)
+
+    def extend_last(self, text: str) -> None:
+        """Appends text to the last line made."""
+        self._lines[-1] += text
 
     def flush(self) -> None:
         """Ends the current line. A line with no content is dropped."""
         line = " ".join("".join(self._buffer).split())
         self._buffer.clear()
         if line:
-            self._lines.append(f"{self._lead} {line}" if self._lead else line)
-            self._lead = ""
+            lead = f"{self._lead} " if self._lead else ""
+            self._lines.append(f"{self._quote}{lead}{line}")
+            self._lead = self._quote = ""
 
     def finish(self) -> list[str]:
         """Ends the current line and returns the lines."""
@@ -166,6 +207,10 @@ def _walk(node: object, lines: _Lines) -> None:
             _inline(node, lines)
         elif isinstance(node, content.Row):
             _row(node, lines)
+        elif isinstance(node, content.ListBlock):
+            _list(node, lines)
+        elif isinstance(node, content.QuotedAmendment):
+            _quoted(node, lines)
         else:
             lines.flush()
             for name in type(node).model_fields:
@@ -181,7 +226,10 @@ def _inline(node: BaseModel, lines: _Lines) -> None:
         lines.add(node.text)
     elif isinstance(node, content.Image):
         lines.add(node.description or "")
-    elif not isinstance(node, content.Elision | content.NoteRef):
+    elif isinstance(node, content.Elision):
+        if lines.elisions:
+            lines.add(elision_text(node))
+    elif not isinstance(node, content.NoteRef):
         for name in type(node).model_fields:
             value = getattr(node, name)
             if isinstance(value, list):
@@ -193,11 +241,43 @@ def _row(row: content.Row, lines: _Lines) -> None:
     lines.flush()
     cells = []
     for cell in row.cells:
-        inner = _Lines(lines.include_children, lines.include_titles)
+        inner = _Lines(lines.include_children, lines.include_titles, lines.elisions)
         _walk(cell.blocks, inner)
         cells.append(" ".join(inner.finish()))
     lines.add(" | ".join(cell for cell in cells if cell))
     lines.flush()
+
+
+def _list(block: content.ListBlock, lines: _Lines) -> None:
+    """Appends the items of a list, each of an ordered list starting with its printed label."""
+    lines.flush()
+    for index, item in enumerate(block.items):
+        if block.ordered:
+            lines.lead(list_label(block, index, item))
+        _walk(item.blocks, lines)
+        lines.flush()
+        lines.clear_lead()
+
+
+def _quoted(node: content.QuotedAmendment, lines: _Lines) -> None:
+    """Appends quoted text in quotation marks, with the text that runs on after it.
+
+    The opening mark starts the first line of the quotation, and the closing mark and the text
+    that runs on end its last line.
+    """
+    opening, closing = _QUOTES.get(node.format or "", _DOUBLE)
+    lines.flush()
+    start = lines.count()
+    lines.open_quote(opening)
+    _walk(node.content, lines)
+    lines.flush()
+    tail = inline_text(node.append_text)
+    if lines.count() > start:
+        lines.extend_last(closing + tail)
+    else:
+        lines.cancel_quote(opening)
+        lines.add(tail)
+        lines.flush()
 
 
 def _item(item: Content, lines: _Lines) -> None:

@@ -471,9 +471,9 @@ class ProvisionParser:
             "alt_dates": _tokens(restriction("AltDates")),
             "valid_dates": _tokens(restriction("ValidDates")),
             "status": self._read_status(restriction("Status"), name),
-            "confers_power": flag(element.get("ConfersPower"), name, "ConfersPower", self.drift),
+            "confers_power": flag(restriction("ConfersPower"), name, "ConfersPower", self.drift),
             "blanket_amendment": flag(
-                element.get("BlanketAmendment"), name, "BlanketAmendment", self.drift
+                restriction("BlanketAmendment"), name, "BlanketAmendment", self.drift
             ),
             "commentary_refs": _unique(commentary),
             "footnote_refs": _unique(footnotes),

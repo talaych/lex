@@ -195,7 +195,7 @@ class Provision(BaseModel):
     valid_dates: list[str] | None = None
     # Attribute `Status`, else the group's, split on whitespace; written to JSON in sorted order.
     status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = frozenset()
-    # Attributes `ConfersPower` and `BlanketAmendment`; absent means false.
+    # Attributes `ConfersPower` and `BlanketAmendment`, else the group's; absent means false.
     confers_power: bool = False
     blanket_amendment: bool = False
 
