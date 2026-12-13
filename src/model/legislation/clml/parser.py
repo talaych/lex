@@ -39,7 +39,8 @@ from model.clml.xml import (
 )
 from model.identity import LegislationId, normalise_uri
 from model.legislation import Legislation, LegislationMetadata, Source, SourceKind
-from model.legislation.clml.metadata import MetadataParser, class_metadata, english_text, ukm_value
+from model.legislation.clml.metadata import MetadataParser, class_metadata, ukm_value
+from model.legislation.clml.prelims import find_prelims
 
 _YEAR = re.compile(r"\d{4}")
 # A path segment that can follow the id of an item in the address of a whole version of it: a
@@ -284,6 +285,7 @@ class Parser(Reader):
         class_block = class_metadata(block)
         metadata.check_vocabulary(block, class_block)
         classification = metadata.parse_classification(class_block)
+        prelims = find_prelims(_find_class_container(root))
         if source.kind is SourceKind.CLML and source.schema_version is None:
             source = source.model_copy(update={"schema_version": root.get("SchemaVersion")})
         return LegislationMetadata(
@@ -295,11 +297,11 @@ class Parser(Reader):
             isbn=ukm_value(class_block, "ISBN"),
             department_code=ukm_value(class_block, "DepartmentCode"),
             title=metadata.parse_title(block),
-            description=english_text(block, DC + "description"),
+            description=metadata.parse_description(block, prelims),
             subjects=[t for e in block.iterchildren(DC + "subject") if (t := element_text(e))],
             language=child_text(block, DC + "language") or "en",
             version=metadata.parse_version(root, block, classification),
-            dates=metadata.parse_dates(class_block),
+            dates=metadata.parse_dates(class_block, prelims),
             extent=self.root_extent,
             status=metadata.parse_status(root.get("Status"), "Legislation"),
             territorial_application=parse_extent(

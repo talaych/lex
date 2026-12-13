@@ -7,6 +7,7 @@ the layers of `model.clml`. This package adds what is specific to a legislation 
     --------------  ----------------  -----------------------------  ------------------------
     metadata.py     MetadataParser    the `ukm:Metadata` block and   `LegislationMetadata`
                                       the root attributes
+    prelims.py      (functions)       the prelims (title page)       long title, printed dates
     parser.py       Parser            a whole document               `Legislation`
 
 `Parser(source, drift)` is a `model.clml.Reader`: it creates the content layers and holds their
@@ -29,6 +30,7 @@ The modules depend on each other as follows:
 
 * `parser` uses `metadata` and the layers of `model.clml`, and creates the converter of the
   metadata.
+* `metadata` uses `prelims` for the facts that the title page holds and the metadata block lacks.
 * `metadata` reaches the content layers (the commentaries that an effect refers to) and the
   document state through the `Parser` it is given, which it imports only for type checking.
 """

@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, computed_field
 
 from model.content import Block, Citation, Resource
 from model.effects import Effect
@@ -189,6 +189,10 @@ class Dates(BaseModel):
     made: Moment | None = None  # secondary legislation
     laid: list[Laid] = Field(default_factory=list)
     coming_into_force: list[Moment] = Field(default_factory=list)
+    # What an instrument prints about its coming into force when that is not one date: words that
+    # give none (`Coming into force in accordance with article 1(2)`), or dates that apply to
+    # different provisions, as printed. `coming_into_force` holds the dates that are given.
+    coming_into_force_text: str | None = None
     sifted: Moment | None = None
     resolution: dt.date | None = None
     royal_presence: dt.date | None = None
@@ -533,6 +537,24 @@ class LegislationMetadata(BaseModel):
 
     source: Source
     has_text: bool  # false when the source holds metadata only (e.g. a PDF-only item)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def revised(self) -> bool | None:
+        """Whether the text is a revised version, with the changes made since the item was made.
+
+        False for the original version (`classification.status` `final`): its text is as enacted,
+        made or adopted, and no later amendment, repeal or revocation is applied to it. The
+        `unapplied_effects` may still list the changes that have been recorded. None if the
+        source does not say.
+        """
+        match self.classification.status:
+            case DocumentStatus.REVISED:
+                return True
+            case DocumentStatus.FINAL:
+                return False
+            case _:
+                return None
 
 
 class Legislation(LegislationMetadata):

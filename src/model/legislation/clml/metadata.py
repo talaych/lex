@@ -71,6 +71,7 @@ from model.legislation import (
     Treaty,
     VersionInfo,
 )
+from model.legislation.clml.prelims import long_title, printed_dates, real_text
 from model.provision import Status
 from model.registry import Category, UnknownDocumentType, type_for_clml
 
@@ -390,6 +391,19 @@ class MetadataParser:
             self.drift.bad_value("title", "text", "")
         return title or ""
 
+    def parse_description(self, metadata: _Element, prelims: _Element | None) -> str | None:
+        """Returns the long title of an Act, or the description of an instrument, or None.
+
+        The long title is the prelims' `LongTitle`, which the site shows. The English
+        `dc:description` is used when the prelims have none. Dots, which mark repealed text, do
+        not count as a long title or a description.
+
+        Args:
+            metadata: The `ukm:Metadata` element.
+            prelims: The prelims of the text, or None.
+        """
+        return long_title(prelims) or real_text(english_text(metadata, DC + "description"))
+
     def parse_dublin_core(self, metadata: _Element) -> dict[str, list[str]]:
         """Collects the Dublin Core elements that no other field holds.
 
@@ -576,20 +590,29 @@ class MetadataParser:
             self.drift.bad_value("DocumentCategory", "Value", "")
         return "latest" if valid_from is None else valid_from.isoformat()
 
-    def parse_dates(self, class_element: _Element | None) -> Dates:
+    def parse_dates(self, class_element: _Element | None, prelims: _Element | None) -> Dates:
         """Parses the dates in the class element.
 
         These are the dates of enactment, making, laying, commencement, sifting, resolution and
-        royal presence. A date that is missing or unreadable is left out.
+        royal presence. A date that is missing or unreadable is left out. An instrument whose
+        metadata gives no laying, or no coming into force, has it from the prelims where they
+        print a date (`printed_dates`). What the prelims print about the coming into force that
+        is not one date is kept as `coming_into_force_text`.
 
         Args:
             class_element: The class element, or None.
+            prelims: The prelims of the text, or None.
 
         Returns:
-            The dates. All its fields are empty if there is no class element.
+            The dates. All its fields are empty if there is no class element and no prelims date.
         """
+        printed = printed_dates(prelims)
         if class_element is None:
-            return Dates()
+            return Dates(
+                laid=printed.laid,
+                coming_into_force=printed.coming_into_force,
+                coming_into_force_text=printed.coming_into_force_text,
+            )
 
         def moment(name: str) -> Moment | None:
             node = class_element.find(UKM + name)
@@ -615,8 +638,9 @@ class MetadataParser:
         return Dates(
             enacted=day("EnactmentDate"),
             made=moment("Made"),
-            laid=laid,
-            coming_into_force=in_force,
+            laid=laid or printed.laid,
+            coming_into_force=in_force or printed.coming_into_force,
+            coming_into_force_text=printed.coming_into_force_text,
             sifted=moment("Sifted"),
             resolution=day("Resolution"),
             royal_presence=day("RoyalPresence"),
