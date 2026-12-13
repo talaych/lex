@@ -30,14 +30,22 @@ maps to the record that holds it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
 from index import chunking
-from index.records import Built, Record, document_fields, point_id, text_digest
+from index.catalogue import Snapshot
+from index.records import (
+    Built,
+    Record,
+    document_fields,
+    made_under_fields,
+    point_id,
+    text_digest,
+)
 from index.tokens import Tokeniser
 from model import content
 from model.extent import Region
@@ -118,7 +126,11 @@ _STATUS_SUFFIX = re.compile(r"\s*\((?:revoked|repealed|expired)\b[^()]*\)\s*$", 
 
 
 def build_records(
-    legislation: Legislation, tokeniser: Tokeniser, max_tokens: int, model: str | None = None
+    legislation: Legislation,
+    tokeniser: Tokeniser,
+    max_tokens: int,
+    model: str | None = None,
+    catalogue: Callable[[], Snapshot] | None = None,
 ) -> Built:
     """Makes the records of a document.
 
@@ -127,15 +139,31 @@ def build_records(
         tokeniser: Counts the tokens of a text, as the embedding model does.
         max_tokens: The most tokens a record may have. A record over it is split.
         model: The hash of the stored parsed model, which the document record carries.
+        catalogue: Gives the items of the index, which resolve the Acts that an instrument is made
+            under. It is called only for secondary legislation. Without it no `made_under` fields
+            are made.
 
     Returns:
         The document fields, and the records: the document record, then the provision records in
         document order.
     """
-    builder = _Builder(legislation, tokeniser, max_tokens, model)
+    builder = _Builder(legislation, tokeniser, max_tokens, model, catalogue)
     for provision in legislation.body:
         builder.visit(provision, _Place((), (), "other"))
     return Built(builder.fields, [builder.document(), *builder.records])
+
+
+class _Items:
+    """The catalogue, read when first used: an instrument that names no power never reads it."""
+
+    def __init__(self, catalogue: Callable[[], Snapshot]) -> None:
+        self._catalogue = catalogue
+
+    def parent(self, title: str) -> str | None:
+        return self._catalogue().parent(title)
+
+    def canonical(self, path: str) -> str:
+        return self._catalogue().canonical(path)
 
 
 def title_without_status(title: str) -> str:
@@ -147,13 +175,20 @@ class _Builder:
     """Walks the tree and collects the provision records."""
 
     def __init__(
-        self, legislation: Legislation, tokeniser: Tokeniser, max_tokens: int, model: str | None
+        self,
+        legislation: Legislation,
+        tokeniser: Tokeniser,
+        max_tokens: int,
+        model: str | None,
+        catalogue: Callable[[], Snapshot] | None,
     ) -> None:
         self.legislation = legislation
         self.model = model
         self.tokeniser = tokeniser
         self.max_tokens = max_tokens
         self.fields = document_fields(legislation)
+        if catalogue is not None:
+            self.fields.update(made_under_fields(legislation, _Items(catalogue)))
         self.item = legislation.id.path
         self.title = title_without_status(legislation.title)
         self.records: list[Record] = []

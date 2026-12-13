@@ -36,7 +36,8 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import Field as ModelField
 
 from model.legislation import Legislation
-from model.registry import DocumentType, UnknownDocumentType, get_type
+from model.legislation.enabling import EnablingPower, Items, enabling_powers
+from model.registry import Category, DocumentType, UnknownDocumentType, get_type
 
 # The kinds of record: `document` and `provision` in the provisions collection, `note` and
 # `passage` in the auxiliary one.
@@ -134,6 +135,16 @@ DOCUMENT_FIELDS: tuple[Field, ...] = (
     Field("ocr_layer", None, lambda d: d.source.ocr_layer),
 )
 
+# The document fields of the provisions collection that are not read from the document alone:
+# `made_under_fields` makes them from the enacting text and the items that the index holds.
+MADE_UNDER_FIELDS: tuple[Field, ...] = (
+    # The paths of the Acts and instruments that an instrument says it is made under.
+    Field("made_under", Indexed.KEYWORD),
+    # The URIs of the top-level provisions that it names there, such as
+    # `http://www.legislation.gov.uk/id/ukpga/2017/30/section/108`.
+    Field("made_under_provisions", Indexed.KEYWORD),
+)
+
 RECORD_FIELDS: tuple[Field, ...] = (
     Field("kind", Indexed.KEYWORD),  # `document` or `provision`
     Field("key", None),  # the fingerprint key of the provision the record is rooted at
@@ -211,6 +222,36 @@ def document_fields(document: Any, fields: tuple[Field, ...] = DOCUMENT_FIELDS) 
     """
     values = {field.name: field.source(document) for field in fields if field.source}
     return {name: _plain(value) for name, value in values.items() if value not in (None, [])}
+
+
+def made_under(document: Legislation, items: Items) -> list[EnablingPower]:
+    """Returns the Acts and instruments that an item says it is made under.
+
+    Args:
+        document: The item. Only secondary legislation is read: the others have none.
+        items: The Acts and instruments that are known.
+    """
+    if _category(document) != Category.SECONDARY.value:
+        return []
+    return enabling_powers(document, items)
+
+
+def made_under_fields(document: Legislation, items: Items) -> dict[str, list[str]]:
+    """Returns the `made_under` fields of an item: the parents and provisions of its powers.
+
+    Args:
+        document: The item.
+        items: The Acts and instruments that are known.
+
+    Returns:
+        The fields that have values; none for an item that names no power.
+    """
+    powers = made_under(document, items)
+    fields = {
+        "made_under": list(dict.fromkeys(p.parent for p in powers)),
+        "made_under_provisions": list(dict.fromkeys(u for p in powers for u in p.provision_uris)),
+    }
+    return {name: values for name, values in fields.items() if values}
 
 
 def _plain(value: Any) -> Any:

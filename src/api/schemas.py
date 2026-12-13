@@ -5,12 +5,14 @@ from __future__ import annotations
 import datetime as dt
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from index.reader import POOL
 from model.explanatory_notes.explanatory_note import ExplanatoryNoteForm, ExplanatoryNoteKind
 from model.extent import Region
-from model.legislation.legislation import CommentaryType, SourceKind
+from model.effects import Effect
+from model.legislation.enabling import made_under_value
+from model.legislation.legislation import CommentaryType, LegislationMetadata, SourceKind
 from model.provision import Status
 from model.registry import REGISTRY, Category, Legislature
 
@@ -29,6 +31,39 @@ CommentaryCode = Literal[*(m.value for m in CommentaryType)]
 PartName = Literal["body", "preamble", "schedule", "appendix", "other"]
 NoteKind = Literal[*(m.value for m in ExplanatoryNoteKind)]
 NoteForm = Literal[*(m.value for m in ExplanatoryNoteForm)]
+
+# What a provision's `status`, `start`, `end` and `in_force` mean, said once for every response
+# that has them.
+_STATUS = (
+    "The status that the source states for the provision, or for its heading group: `Prospective`"
+    " (not yet in force; the site also gives it to some provisions that have since been omitted,"
+    " which then have no text), `Repealed`, and the rare `Dead` and"
+    " `Discarded`. Empty means that the source states none, not that the provision is in force:"
+    " a repealed provision often has no status and only an `end` date or the dots of its repeal."
+    " `in_force` takes all of these into account."
+)
+_START = (
+    "The date on which the provision's current text took effect (the source's"
+    " `RestrictStartDate`). It is the start of this version of the text, which an amendment or a"
+    " commencement sets, so it is not the date on which the provision first came into force; for"
+    " a repealed provision it is the date of the repeal. Null if the source gives none: a"
+    " provision unchanged since enactment, and every provision of an item made from a PDF."
+)
+_END = (
+    "The date from which the provision's text no longer has effect (the source's"
+    " `RestrictEndDate`): it was repealed, substituted or expired on that day, and is not in"
+    " force on it or after. Null if the source gives none, which does not show that the provision"
+    " is in force."
+)
+_IN_FORCE = (
+    "Whether the provision is in force today, from its `status`, `start` and `end`. False if it"
+    " has a status, has ended (`end` is today or earlier) or has not started (`start` is after"
+    " today){dots}. True if none of these holds and the item is a revised CLML item, whose changes"
+    " the site tracks. Null if none holds but the item is as made or as enacted, or is a copy of a"
+    " PDF, whose later changes are not tracked: whether it is in force is then not known. Partial"
+    " commencement (`in force for specified purposes`) is in the notes, not here."
+)
+_DOTS = ", or if its text is only the dots of a repeal"
 
 
 class Filters(BaseModel):
@@ -63,7 +98,51 @@ class Filters(BaseModel):
     )
 
 
-class ProvisionFilters(Filters):
+class InForce(BaseModel):
+    """The filters on whether a provision is in force."""
+
+    in_force: bool | None = Field(
+        None,
+        description=(
+            "`true` keeps the provisions that are not known to be out of force on `in_force_on`"
+            " (today if it is absent): those with no status, no `end` on or before the date and"
+            " no `start` after it. A provision with no dates passes, as does every provision of"
+            " an item made from a PDF; its `in_force` is null in the result. `false` keeps the"
+            " provisions that are known to be out of force. As the index holds only the latest"
+            " text of each provision, a past date asks whether the current text was in force on"
+            " it, so a provision amended since is not found. An item's own record has no dates"
+            " and always passes."
+        ),
+    )
+    in_force_on: dt.date | None = Field(
+        None, description="The date for `in_force`. On its own it is the same as `in_force: true`."
+    )
+
+
+class ItemFilters(Filters):
+    """The filters of a search of the items' own records and provisions."""
+
+    made_under: list[str] | None = Field(
+        None,
+        description=(
+            "Instruments made under any of these powers, from what their enacting text says. Each"
+            " is an item, such as `ukpga/2017/30` (an Act, or an instrument such as"
+            " `uksi/2016/765`), which matches instruments made under any provision of it, or a"
+            " section, article, regulation, rule or schedule of one, such as"
+            " `ukpga/2017/30/section/108` or its legislation.gov.uk address, which matches those"
+            " that name that provision (a subsection is read as its section). Not available for"
+            " an instrument that is revoked in whole, whose preamble the site blanks, or for most"
+            " Northern Ireland Orders in Council, which have no enacting formula."
+        ),
+    )
+
+    @field_validator("made_under")
+    @classmethod
+    def _made_under(cls, values: list[str] | None) -> list[str] | None:
+        return [made_under_value(value) for value in values] if values else values
+
+
+class ProvisionFilters(ItemFilters, InForce):
     """The filters of a provision search: those of a document, and those of a provision."""
 
     extent: list[RegionCode] | None = Field(
@@ -80,7 +159,12 @@ class ProvisionFilters(Filters):
     )
     exclude_status: list[StatusName] | None = Field(
         None,
-        description="Leaves out provisions with any of these statuses: `Repealed`, `Prospective`.",
+        description=(
+            "Leaves out provisions whose `status` has any of these: `Prospective`, `Repealed`,"
+            " `Dead`, `Discarded`. It tests the status that the source states and nothing else,"
+            " and the source often states none for a provision that has ended or been repealed:"
+            " use `in_force` to leave those out too."
+        ),
     )
     confers_power: bool | None = Field(
         None, description="Provisions that, or whose sub-provisions, confer a power."
@@ -88,9 +172,11 @@ class ProvisionFilters(Filters):
     commentary_types: list[CommentaryCode] | None = Field(
         None,
         description=(
-            "Provisions with a note of any of these types: `F` (amendment), `I` (commencement),"
-            " `C` (modification), `M` (mode of amendment), `E` (editorial), `P` (subordinate"
-            " legislation made), `X` (extent)."
+            "Provisions with a note of any of these types: `F` (textual amendment, repeal or"
+            " omission), `I` (commencement), `C` (modification that leaves the text as it is),"
+            " `M` (marginal citation: the year and number of an Act or instrument that the text"
+            " names), `E` (extent information), `P` (subordinate legislation made under the"
+            " provision) and `X` (editorial information)."
         ),
     )
     parts: list[PartName] | None = Field(
@@ -136,13 +222,17 @@ class ProvisionSearch(SearchBase):
 class LegislationSearch(SearchBase):
     """A search for documents by their title, long title and subjects."""
 
-    filters: Filters = Field(default_factory=Filters)
+    filters: ItemFilters = Field(default_factory=ItemFilters)
+
+
+class ContentFilters(ItemFilters, InForce):
+    """The filters of a search by content: those of a document, and the currency of provisions."""
 
 
 class ContentSearch(SearchBase):
     """A search for documents by what their provisions say."""
 
-    filters: Filters = Field(default_factory=Filters)
+    filters: ContentFilters = Field(default_factory=ContentFilters)
     provisions: int = Field(3, ge=0, le=10, description="The best provisions to show per item.")
 
 
@@ -182,6 +272,15 @@ class Summary(BaseModel):
             " dates, status or notes. `GET /legislation/original` returns the file."
         ),
     )
+    in_force: bool | None = Field(
+        None,
+        description=(
+            "False if the title says that the item has been repealed, revoked or has expired,"
+            " as legislation.gov.uk adds to the title of such an item. Null if it does not,"
+            " which does not show that the item is in force: `GET /legislation` says so from"
+            " the item's provisions."
+        ),
+    )
     url: str = Field(description="The item on legislation.gov.uk.")
 
 
@@ -197,9 +296,10 @@ class ProvisionHit(BaseModel):
     page: int | None = Field(None, description="In a copy made from a PDF: its page there.")
     breadcrumb: list[str] = Field(default_factory=list, description="The headings above it.")
     extent: list[str] | None = None
-    status: list[str] = Field(default_factory=list)
-    start: dt.datetime | None = None
-    end: dt.datetime | None = None
+    status: list[str] = Field(default_factory=list, description=_STATUS)
+    start: dt.date | None = Field(None, description=_START)
+    end: dt.date | None = Field(None, description=_END)
+    in_force: bool | None = Field(None, description=_IN_FORCE.format(dots=""))
     text: str | None = Field(None, description="The text, cut at 2,000 characters.")
     truncated: bool = False
     score: float | None = None
@@ -212,10 +312,44 @@ class LegislationHit(BaseModel):
     description: str | None = Field(
         None, description="The long title. In a content search, only if the item's record matched."
     )
-    status: str | None = Field(None, description="`final`, `revised`, ...: the item's status.")
+    status: str | None = Field(
+        None,
+        description=(
+            "The kind of version held: `revised` (changes are applied to the text, as the site"
+            " tracks them), `final` (as made or as enacted: later changes are not applied), ..."
+            " It is not whether the item is in force: see `document.in_force`."
+        ),
+    )
     score: float | None = Field(None, description="Orders this list only; not comparable.")
     provisions: list[ProvisionHit] = Field(
         default_factory=list, description="The best matching provisions, for a content search."
+    )
+
+
+class PowerProvision(BaseModel):
+    """A provision of the enabling legislation that an instrument names."""
+
+    text: str = Field(description="As the enacting text names it: `section 108(1)`.")
+    uri: str = Field(description="The top-level provision that holds it, which `made_under` takes.")
+    url: str | None = Field(None, description="That provision on legislation.gov.uk.")
+
+
+class MadeUnder(BaseModel):
+    """An Act or instrument that an instrument says it is made under."""
+
+    item: str = Field(description="The path of the Act or instrument, such as `ukpga/2017/30`.")
+    title: str | None = Field(None, description="Its title, if the index holds it.")
+    url: str = Field(description="The Act or instrument on legislation.gov.uk.")
+    provisions: list[PowerProvision] = Field(
+        description="The provisions that the enacting text names; none if it names only the item."
+    )
+    text: str = Field(description="The sentence of the enacting text that names it.")
+    via: Literal["link", "title", "chapter", "back_reference"] = Field(
+        description=(
+            "How the item was identified: by a link or note in the text (`link`), by its title"
+            " (`title`), by a chapter citation in a footnote (`chapter`), or as `that Act`"
+            " (`back_reference`)."
+        )
     )
 
 
@@ -227,23 +361,110 @@ class Node(BaseModel):
     number: str | None = None
     heading: str | None = None
     extent: list[str] | None = None
-    status: list[str] = Field(default_factory=list)
+    variant: str | None = Field(
+        None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "For one of several concurrent versions of a provision, which differ by extent and"
+            " share a URI: the address suffix of this one on legislation.gov.uk, such as"
+            " `scotland` or `england+wales`, which `uri=` and `item=` accept after the URI."
+            " Absent for a node that has no variants."
+        ),
+    )
+    status: list[str] = Field(default_factory=list, description=_STATUS)
+    in_force: bool | None = Field(None, description=_IN_FORCE.format(dots=_DOTS))
     children: list[Node] = Field(default_factory=list)
 
 
+class Currency(BaseModel):
+    """Whether an item as a whole is in force, and how that is known."""
+
+    in_force: bool | None = Field(
+        None,
+        description=(
+            "False if the item has ended or is not yet in force; true if any of it is in force,"
+            " which is so of an item that is repealed in part (see the counts); null if that is"
+            " not known, as for an item that is as made or as enacted, or a copy of a PDF, whose"
+            " later changes the site does not track and the title does not show."
+        ),
+    )
+    ended: dt.date | None = Field(
+        None,
+        description=(
+            "When an item that is not in force ended: the `end` of the whole text, or the date of"
+            " the repeal that the title gives, or the latest date on which its last provision"
+            " ended. Null if that is not known, or if the item is in force."
+        ),
+    )
+    basis: Literal["item", "title", "provisions"] | None = Field(
+        None,
+        description=(
+            "Where `in_force` is read from: `item`, the status or `end` that the source gives the"
+            " whole text; `title`, the `(repealed ...)`, `(revoked)` or `(expired)` that the site"
+            " adds to the title of an item that it knows has ended; `provisions`, the provisions"
+            " themselves. Null if `in_force` is null."
+        ),
+    )
+    provisions: int = Field(
+        0,
+        description="The numbered provisions that were counted: sections, articles, rules and the"
+        " paragraphs of schedules.",
+    )
+    provisions_not_in_force: int = Field(
+        0,
+        description=(
+            "How many of them are known not to be in force today: with a status, ended, not yet"
+            " started, or only the dots of a repeal."
+        ),
+    )
+
+
+class ItemMetadata(LegislationMetadata):
+    """Everything about an item except its text, with whether it is in force.
+
+    Its unapplied effects are given only on request, and for secondary legislation it has the
+    powers it is made under.
+    """
+
+    unapplied_effects: list[Effect] | None = Field(  # type: ignore[assignment]
+        None,
+        description="The effects not yet applied to the text, if `effects=true` was asked for.",
+    )
+    unapplied_effects_count: int = Field(
+        0, description="How many unapplied effects the item has; `effects=true` lists them."
+    )
+    made_under: list[MadeUnder] = Field(
+        default_factory=list,
+        description=(
+            "For secondary legislation: the Acts and instruments that the enacting text names as"
+            " the source of its powers, read from the text when asked for. Empty if it names none,"
+            " if the site blanks the preamble of an instrument revoked in whole, or if the item has"
+            " none."
+        ),
+    )
+    currency: Currency
+
+
 class Contents(BaseModel):
-    """The structure of a document."""
+    """The structure of a document, or of one provision of it."""
 
     document: Summary
     contents: list[Node]
+    detail: str | None = Field(
+        None, description="Says that the item has no text here and where to read it."
+    )
 
 
 class Text(BaseModel):
-    """The text of a document."""
+    """The text of a document, or of one provision of it."""
 
     document: Summary
+    uri: str | None = Field(None, description="The provision, if the request named one.")
     format: Literal["text", "markdown", "html"] = "text"
     text: str
+    detail: str | None = Field(
+        None, description="Says that the item has no text here and where to read it."
+    )
 
 
 class ChildRef(BaseModel):
@@ -252,6 +473,64 @@ class ChildRef(BaseModel):
     uri: str | None = None
     number: str | None = None
     heading: str | None = None
+
+
+class Citation(BaseModel):
+    """An item or a provision that a note cites, as the note's markup identifies it."""
+
+    text: str = Field(description="The citation as the note words it, such as `s. 142(1)`.")
+    uri: str | None = Field(
+        None,
+        description=(
+            "The `/id/` URI of the cited provision, or of the cited item if the citation names"
+            " only that, as the markup gives it. Null if the markup gives no URI. A provision's"
+            " URI is as `GET /legislation/provisions` takes it."
+        ),
+    )
+    item: str | None = Field(
+        None, description="The path of the cited item, such as `ukpga/2025/18`, from `uri`."
+    )
+    operative: bool = Field(
+        False,
+        description=(
+            "The markup marks it as the provision of an amending item that makes the change, as"
+            " opposed to one that brings it into force or only gives it a context."
+        ),
+    )
+
+
+class Commentary(BaseModel):
+    """A note that legislation.gov.uk prints with a provision: an amendment, a commencement..."""
+
+    id: str = Field(description="The note's identity in the item. It is the same in every format.")
+    label: str = Field(
+        description=(
+            "Its type and its number among the notes of that type in this response, such as"
+            " `F3`, which is how the Markdown and HTML renderings of the same response label it."
+            " The site numbers the notes of a whole item, so its numbers differ."
+        )
+    )
+    type: str | None = Field(
+        None,
+        description=(
+            "`F` textual amendment (words inserted, substituted or omitted, or the provision"
+            " repealed), by an enactment that the note cites; `C` modification, application or"
+            " exclusion that leaves the text as it is; `I` commencement: when, and by what, the"
+            " provision came into force; `M` marginal citation, the year and number of an Act or"
+            " instrument that the text names (not an amendment); `E` extent information; `P`"
+            " subordinate legislation made under the provision; `X` editorial information, such"
+            " as a caveat that the text is not up to date. Null if the source gives none."
+        ),
+    )
+    text: str = Field(description="The note as plain text, with its dates and citations.")
+    citations: list[Citation] = Field(
+        default_factory=list,
+        description=(
+            "What the note cites, in order. For an `F` or `C` note that is the provision that is"
+            " affected, then the amending item, its provisions and the instrument that brought"
+            " the change into force."
+        ),
+    )
 
 
 class Provision(BaseModel):
@@ -267,14 +546,31 @@ class Provision(BaseModel):
     page: int | None = Field(None, description="In a copy made from a PDF: its page there.")
     breadcrumb: list[str] = Field(default_factory=list)
     extent: list[str] | None = None
-    status: list[str] = Field(default_factory=list)
-    start: dt.date | None = None
-    end: dt.date | None = None
+    variant: str | None = Field(
+        None,
+        description=(
+            "For one of several concurrent versions of a provision, which differ by extent and"
+            " share a URI: the suffix that selects it, such as `scotland` or `england+wales`."
+            " `url` ends with it, and `uri=` accepts it after the URI."
+        ),
+    )
+    status: list[str] = Field(default_factory=list, description=_STATUS)
+    start: dt.date | None = Field(None, description=_START)
+    end: dt.date | None = Field(None, description=_END)
+    in_force: bool | None = Field(None, description=_IN_FORCE.format(dots=_DOTS))
     confers_power: bool = False
     format: Literal["text", "markdown", "html"] = Field(
         "text", description="The format of `text`: plain text, Markdown or an HTML fragment."
     )
     text: str | None = None
+    commentaries: list[Commentary] | None = Field(
+        None,
+        description=(
+            "The notes that the provision's text cites, which are its amendments, commencement,"
+            " modifications and the like, in the order they appear: those of its sub-provisions"
+            " too, unless `children` is false. Null if `commentaries` is false in the request."
+        ),
+    )
     children: list[ChildRef] = Field(default_factory=list)
 
 
@@ -288,11 +584,38 @@ class Definition(BaseModel):
     heading: str | None = None
 
 
+class InterpretationRef(BaseModel):
+    """A provision that is headed as interpretation, definitions or an index of defined terms."""
+
+    uri: str | None = None
+    number: str | None = None
+    heading: str | None = None
+
+
 class Definitions(BaseModel):
     """The terms that a document defines in its markup."""
 
     document: Summary
+    term: str | None = Field(None, description="The term asked for.")
+    match: Literal["exact", "partial"] | None = Field(
+        None,
+        description=(
+            "With `term`: `exact` if some entries define the term itself, `partial` if only"
+            " longer terms that contain it are listed, and nothing if none is."
+        ),
+    )
+    total: int = Field(description="How many entries match, before `limit`.")
     definitions: list[Definition]
+    interpretation: list[InterpretationRef] = Field(
+        default_factory=list,
+        description=(
+            "Where the item's own interpretation provisions and indexes of defined terms are,"
+            " given when the term asked for is not listed as such, or the list is empty."
+        ),
+    )
+    detail: str | None = Field(
+        None, description="Says that the item has no text here and where to read it."
+    )
 
 
 class ExplanatoryNoteFilters(Filters):

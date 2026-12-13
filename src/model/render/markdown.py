@@ -11,7 +11,8 @@ The output is CommonMark with GitHub tables and footnotes:
   header, because Markdown has no table without one.
 * An applied amendment is in square brackets, with a footnote reference to its commentary, and
   repealed text is dots. The notes that the text cites are footnotes at the end.
-* A variant of a provision for other extents follows it under an italic line naming its extent.
+* A provision that has variants for other extents, and each of them, is under an italic line
+  naming its extent.
 
 Characters that Markdown reads as markup are escaped. A mathematical expression is its text.
 """
@@ -126,7 +127,7 @@ class _Writer:
         """Writes a provision, and its variants if they are shown, as blocks."""
         out: list[str] = []
         for version in fmt.shown(provision, self.options):
-            if version is not provision and version.extent and version.extent.raw:
+            if provision.concurrent and version.extent and version.extent.raw:
                 out.append(f"*Extent: {_escape(version.extent.raw)}*")
             out += self._one(version, depth)
         return out

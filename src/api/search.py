@@ -6,7 +6,7 @@ from typing import Any
 
 from api import schemas
 from api.explanatory_notes import ExplanatoryNotes, explains, link, ref
-from api.outline import site_url
+from api.outline import in_force, site_url, title_ended
 from index.reader import Filters, Hit, Searcher
 
 # A search result holds at most this many characters of text, and lists at most this many of the
@@ -26,6 +26,7 @@ def summary(payload: dict[str, Any]) -> schemas.Summary:
         number=payload.get("number"),
         category=payload.get("category"),
         source=payload.get("source_kind"),
+        in_force=False if title_ended(payload.get("title"))[0] else None,
         url=f"https://www.legislation.gov.uk/{item}",
     )
 
@@ -49,6 +50,12 @@ def provision_hit(hit: Hit) -> schemas.ProvisionHit:
         status=payload.get("status", []),
         start=payload.get("start"),
         end=payload.get("end"),
+        in_force=in_force(
+            payload.get("status", []),
+            payload.get("start"),
+            payload.get("end"),
+            tracked=payload.get("source_kind") == "clml" and payload.get("doc_status") == "revised",
+        ),
         text=text[:_TEXT_LIMIT] if text else None,
         truncated=truncated,
         score=hit.score,

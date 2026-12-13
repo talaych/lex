@@ -17,7 +17,9 @@ ranking, and a request for more than the pool holds is refused (`RankDepthError`
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 from collections import OrderedDict
+from collections.abc import Collection
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -27,6 +29,7 @@ from index.embed import Embedder
 from index.records import Kind
 from index.spec import EmbeddingSpec
 from index.writer import DENSE, SPARSE
+from model.provision import Status
 
 Fusion = Literal["dbsf", "rrf"]
 Mode = Literal["hybrid", "sparse"]
@@ -53,6 +56,39 @@ _LEGISLATURES = {
 _RESCORE = models.SearchParams(quantization=models.QuantizationSearchParams(rescore=True))
 
 
+def today() -> dt.date:
+    """Returns the current date in UTC, the date that "in force today" means."""
+    return dt.datetime.now(dt.UTC).date()
+
+
+def _day(value: dt.date | str | None) -> dt.date | None:
+    """Returns the date of a date, a date-time or an ISO string, or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    return dt.date.fromisoformat(value[:10])
+
+
+def out_of_force(
+    status: Collection[str],
+    start: dt.date | str | None,
+    end: dt.date | str | None,
+    on: dt.date,
+) -> bool:
+    """Returns whether a record is known not to be in force on a date.
+
+    That is so if it has a status (`Prospective`, `Repealed`, `Dead` or `Discarded`), or has an
+    end date that is not after the date, or has a start date that is after it. A record with none
+    of these is not known to be out of force: a record with no dates is not known to be in force
+    either. This is the condition that `Filters.in_force` puts to the index.
+    """
+    begun, ended = _day(start), _day(end)
+    return bool(status) or (ended is not None and ended <= on) or (begun is not None and begun > on)
+
+
 class RankDepthError(ValueError):
     """A request asks for records beyond the ones that a hybrid search ranks."""
 
@@ -68,6 +104,10 @@ class Filters(BaseModel):
     categories: list[str] | None = None
     legislatures: list[str] | None = None
     source_kinds: list[str] | None = None  # what the model was made from: `clml`, `pdf_text`, ...
+    # Instruments made under any of these: an item path, which an instrument that names any of
+    # its provisions matches, or the URI of a top-level provision, which one that names that
+    # provision matches.
+    made_under: list[str] | None = None
     year_from: int | None = None
     year_to: int | None = None
     # Provisions that extend to at least one of these regions (`E`, `W`, `S`, `N.I.`): those whose
@@ -75,6 +115,11 @@ class Filters(BaseModel):
     # for it.
     extent: list[str] | None = None
     exclude_status: list[str] | None = None  # leaves out provisions with any of these statuses
+    # Whether a provision is in force on a date, `in_force_on` (today if absent). `True` keeps the
+    # provisions that are not known to be out of force (see `out_of_force`), and so those with no
+    # dates; `False` keeps the ones that are known to be. `in_force_on` alone is `in_force=True`.
+    in_force: bool | None = None
+    in_force_on: dt.date | None = None
     confers_power: bool | None = None
     commentary_types: list[str] | None = None  # provisions with a note of any of these types
     parts: list[str] | None = None  # `body`, `schedule`, ...
@@ -114,6 +159,15 @@ class Filters(BaseModel):
         ):
             if values:
                 must.append(models.FieldCondition(key=key, match=models.MatchAny(any=values)))
+        if self.made_under:
+            must.append(
+                models.Filter(
+                    should=[
+                        models.FieldCondition(key=key, match=models.MatchAny(any=self.made_under))
+                        for key in ("made_under", "made_under_provisions")
+                    ]
+                )
+            )
         if self.extent:
             legislatures = sorted(
                 {b for region in self.extent for b in _LEGISLATURES.get(region, ())}
@@ -143,6 +197,12 @@ class Filters(BaseModel):
             must_not.append(
                 models.FieldCondition(key="status", match=models.MatchAny(any=self.exclude_status))
             )
+        if self.in_force is not None or self.in_force_on is not None:
+            known = self._out_of_force()
+            if self.in_force is False:
+                must.append(known)
+            else:
+                must_not.append(known)
         if self.confers_power is not None:
             must.append(
                 models.FieldCondition(
@@ -169,6 +229,19 @@ class Filters(BaseModel):
                 models.FieldCondition(key="ancestors", match=models.MatchValue(value=self.ancestor))
             )
         return models.Filter(must=must, must_not=must_not) if must or must_not else None
+
+    def _out_of_force(self) -> models.Filter:
+        """Returns the condition that a record is known not to be in force on the date."""
+        on = dt.datetime.combine(self.in_force_on or today(), dt.time(), dt.UTC)
+        return models.Filter(
+            should=[
+                models.FieldCondition(
+                    key="status", match=models.MatchAny(any=[s.value for s in Status])
+                ),
+                models.FieldCondition(key="end", range=models.DatetimeRange(lte=on)),
+                models.FieldCondition(key="start", range=models.DatetimeRange(gt=on)),
+            ]
+        )
 
 
 class Hit(BaseModel):

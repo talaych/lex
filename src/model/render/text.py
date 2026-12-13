@@ -9,7 +9,8 @@ reader sees that something was there. Text quoted in an amendment is in the quot
 the source calls for, the closing mark followed by the text that runs on after the quotation.
 Markup and note references are left out, and so is a table of contents (`Contents*` blocks),
 which repeats headings that the provisions hold. A concurrent variant of a provision follows the
-provision that it varies, so that no text is lost.
+provision that it varies, so that no text is lost, and a provision that has variants, and each of
+them, starts with a line that names its extent, as `[Extent: E+W]`.
 """
 
 from __future__ import annotations
@@ -289,9 +290,15 @@ def _item(item: Content, lines: _Lines) -> None:
         _walk(item, lines)
 
 
-def _provision(provision: Provision, lines: _Lines) -> None:
-    """Appends a provision: its number and title, its content, then its variants."""
+def _provision(provision: Provision, lines: _Lines, *, variant: bool = False) -> None:
+    """Appends a provision: its number and title, its content, then its variants.
+
+    A provision with variants, and each variant, starts with a line that names its extent.
+    """
     lines.flush()
+    if (variant or provision.concurrent) and provision.extent and provision.extent.raw:
+        lines.add(f"[Extent: {provision.extent.raw}]")
+        lines.flush()
     label = number_label(provision)
     title = inline_text(provision.title) if lines.include_titles else ""
     if title:
@@ -304,5 +311,5 @@ def _provision(provision: Provision, lines: _Lines) -> None:
         _item(item, lines)
     lines.flush()
     lines.clear_lead()
-    for variant in provision.concurrent:
-        _provision(variant, lines)
+    for other in provision.concurrent:
+        _provision(other, lines, variant=True)

@@ -27,12 +27,12 @@ from index.build_explanatory_notes import (
 from index.records import (
     BOOKKEEPING_FIELDS,
     DOCUMENT_FIELDS,
+    MADE_UNDER_FIELDS,
     RECORD_FIELDS,
     Built,
     Field,
 )
 from index.spec import AUX_TEXT_VERSION, TEXT_VERSION, item_token
-from index.tokens import Tokeniser
 from model.fingerprint import fingerprint
 
 
@@ -47,10 +47,12 @@ class Schema:
     # an item by it.
     document_fields: tuple[Field, ...]
     record_fields: tuple[Field, ...]  # the fields of one record, which the builder sets
-    # Makes the records of one source: (source, tokeniser, max tokens, model hash).
-    build: Callable[[Any, Tokeniser, int, str | None], Built]
+    # Makes the records of one source: (source, tokeniser, max tokens, model hash), and for a
+    # schema that `needs_catalogue`, a function that gives the catalogue of the index.
+    build: Callable[..., Built]
     path: Callable[[Any], str]  # the path of the item that a source is of
     token: Callable[[Any], str]  # the digest that names the version of a source
+    needs_catalogue: bool = False  # whether the builder resolves titles against the index's items
 
     @property
     def fields(self) -> tuple[Field, ...]:
@@ -63,11 +65,12 @@ class Schema:
 PROVISIONS = Schema(
     name="lex_provisions",
     text_version=TEXT_VERSION,
-    document_fields=DOCUMENT_FIELDS,
+    document_fields=DOCUMENT_FIELDS + MADE_UNDER_FIELDS,
     record_fields=RECORD_FIELDS,
     build=build_records,
     path=lambda legislation: legislation.id.path,
     token=lambda legislation: item_token(fingerprint(legislation).digest),
+    needs_catalogue=True,
 )
 
 # The auxiliary collection: the explanatory notes of an item, linked to its parsed model. The

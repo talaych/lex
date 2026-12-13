@@ -199,6 +199,45 @@ def _path(value: str) -> str:
         raise HTTPException(422, f"not a legislation identifier: {value!r}") from None
 
 
+def _address(value: str) -> outline.Address:
+    """Reads an item, or a provision of one, from an address; see `outline.parse_address`."""
+    try:
+        return outline.parse_address(value)
+    except ValueError:
+        raise HTTPException(422, f"not a legislation identifier: {value!r}") from None
+
+
+def _no_text(document: Legislation) -> str | None:
+    """Says that an item has no text here and where to read it, or None if it has some."""
+    if document.has_text:
+        return None
+    return (
+        f"{document.id.path} has no text here: the source holds its metadata only. Read it at"
+        f" https://www.legislation.gov.uk/{document.id.path}"
+    )
+
+
+def _not_found(
+    document: Legislation, uri: str | None, regions: tuple[str, ...] = ()
+) -> HTTPException:
+    """Returns the 404 for a provision that the item does not have, or for why it has no text."""
+    if (detail := _no_text(document)) is not None:
+        return HTTPException(404, detail)
+    if uri is None:
+        return HTTPException(404, "no such provision")
+    where = f" that extends to {'+'.join(regions)}" if regions else ""
+    return HTTPException(404, f"no provision {uri}{where}")
+
+
+def _named(document: Legislation, value: str, address: outline.Address) -> list[outline.Located]:
+    """Returns the provisions that an address names, or raises the 404 for why there are none."""
+    uri = _rebased(address.uri, value, document)
+    found = outline.find(document, uri=uri, regions=address.regions)
+    if not found:
+        raise _not_found(document, uri, address.regions)
+    return found
+
+
 async def _load(documents: Documents, item: str) -> Legislation:
     """Returns an item's parsed document, or raises the HTTP error for why there is none."""
     path = _path(item)
@@ -292,7 +331,9 @@ def _routes(app: FastAPI) -> None:
         A search by meaning and by words together. Each result is a numbered provision with the
         text of what is below it, or a schedule, preamble or other unit. The filters narrow by
         document (type, year, legislature), and by what the provision is (where it extends,
-        whether it is repealed, whether it confers a power).
+        whether it is in force, whether it confers a power). `in_force` leaves out what has a
+        status such as `Repealed` or `Prospective`, has ended or has not started; `exclude_status`
+        tests the status alone, which the source often does not give a repealed provision.
         """
         return await search_provisions(searcher, request)
 
@@ -370,11 +411,46 @@ def _routes(app: FastAPI) -> None:
         return await resolve.resolve(q, catalogue, searcher, documents, limit=limit)
 
     @app.get("/legislation", tags=["legislation"])
-    async def legislation(item: _ITEM, documents: _DOCUMENTS) -> LegislationMetadata:
-        """Returns everything about an item except its text: metadata, dates, extent, status."""
+    async def legislation(
+        item: _ITEM,
+        documents: _DOCUMENTS,
+        catalogue: _CATALOGUE,
+        effects: Annotated[
+            bool,
+            Query(
+                description=(
+                    "List the unapplied effects. They can make the response several hundred"
+                    " kilobytes, so by default only `unapplied_effects_count` is given."
+                )
+            ),
+        ] = False,
+    ) -> schemas.ItemMetadata:
+        """Returns everything about an item except its text: metadata, dates, extent, status.
+
+        `currency` says whether the item as a whole is in force, and how that is known: from the
+        status or end date of the whole text, from the `(repealed ...)` or `(revoked)` that the
+        site adds to the title of an item that has ended, or from its provisions. Its `in_force` is
+        null for an item as made or as enacted, or a copy of a PDF, unless the title shows that it
+        has ended: the later changes of those are not known.
+
+        For secondary legislation it also says which Acts and instruments, and which of their
+        provisions, the enacting text names as the source of its powers (`made_under`).
+
+        The effects that have not yet been applied to the text (amendments by other legislation)
+        are counted in `unapplied_effects_count` and listed in `unapplied_effects` only with
+        `effects=true`: an Act that has been amended a lot has hundreds of them.
+        """
         document = await _load(documents, item)
         values = {name: getattr(document, name) for name in LegislationMetadata.model_fields}
-        return LegislationMetadata.model_construct(**values)
+        count = len(document.unapplied_effects)
+        values["unapplied_effects"] = document.unapplied_effects if effects else None
+        snapshot = await catalogue.snapshot()
+        return schemas.ItemMetadata.model_construct(
+            **values,
+            unapplied_effects_count=count,
+            currency=outline.item_currency(document),
+            made_under=await asyncio.to_thread(outline.made_under, document, snapshot),
+        )
 
     @app.get(
         "/legislation/original",
@@ -387,7 +463,8 @@ def _routes(app: FastAPI) -> None:
 
         That is the CLML (`application/xml`) of an item that has text, and the PDF
         (`application/pdf`) of one that has none, whose text is then read from the PDF. The
-        `source` of the metadata says which, and a provision's `page` is its page in the PDF.
+        `source` of the metadata says which, and a provision's `page` is its page in the PDF. The
+        file is untrusted data, served so that it is never run or sniffed.
         """
         path = _path(item)
         try:
@@ -402,6 +479,8 @@ def _routes(app: FastAPI) -> None:
             headers={
                 "Content-Disposition": f'inline; filename="{found.filename}"',
                 "ETag": f'"{found.digest}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
 
@@ -412,63 +491,148 @@ def _routes(app: FastAPI) -> None:
         """Returns the structure of an item: its parts, chapters, schedules and provisions.
 
         `level` is the deepest numbered provision shown: 1 gives sections or articles, 0 only the
-        containers.
+        containers. A large Act's structure is hundreds of kilobytes, so for one part of it give
+        that part's URI as `item` (`.../part/2`, `.../schedule/1`): the structure below it is
+        returned. A provision that has concurrent variants for other extents, which share a URI,
+        is listed once for each, with its `extent` and the `variant` suffix that selects it
+        (`.../section/34/scotland`).
         """
         document = await _load(documents, item)
+        address = _address(item)
+        within = _named(document, item, address) if address.uri else None
         return schemas.Contents(
             document=summary(_summary_fields(document)),
-            contents=outline.contents(document, level),
+            contents=outline.contents(document, level, within=within),
+            detail=_no_text(document),
         )
 
     @app.get("/legislation/text", tags=["legislation"])
     async def text(item: _ITEM, documents: _DOCUMENTS, format: _FORMAT = "text") -> schemas.Text:
-        """Returns the whole text of an item. A long Act is several megabytes."""
+        """Returns the whole text of an item. A long Act is several megabytes.
+
+        If `item` is the URI of a provision, a part or a schedule, only its text is returned, with
+        that of everything below it, as `/legislation/provisions?uri=` has it. A provision with
+        concurrent variants for other extents gives all of them, each under its extent; a suffix
+        (`.../section/34/scotland`) chooses one.
+        """
         document = await _load(documents, item)
+        address = _address(item)
+        if address.uri is None:
+            return schemas.Text(
+                document=summary(_summary_fields(document)),
+                format=format,
+                text=outline.render(document, format, legislation=document),
+                detail=_no_text(document),
+            )
+        found = _named(document, item, address)
         return schemas.Text(
             document=summary(_summary_fields(document)),
+            uri=found[0].provision.uri,
             format=format,
-            text=outline.render(document, format, legislation=document),
+            text=outline.render(
+                found[0].provision,
+                format,
+                legislation=document,
+                variants=[located.provision for located in found[1:]],
+            ),
         )
 
     @app.get("/legislation/provisions", tags=["legislation"])
     async def provisions(
         documents: _DOCUMENTS,
-        item: Annotated[str | None, Query(description="Needed with `number`.")] = None,
+        item: Annotated[
+            str | None,
+            Query(description="Needed with `number`. A provision's URI is read as `uri`."),
+        ] = None,
         uri: Annotated[
             str | None,
-            Query(description="A provision's URI, such as `.../id/ukpga/2018/12/section/3`."),
+            Query(
+                description=(
+                    "A provision's URI, such as `.../id/ukpga/2018/12/section/3`. A version,"
+                    " language or format suffix (`/enacted`, `/2020-01-01`, `/welsh`,"
+                    " `/data.xml`) is ignored: the latest version is returned. A suffix of"
+                    " regions (`/scotland`, `/england+wales`) chooses between concurrent"
+                    " variants."
+                )
+            ),
         ] = None,
         number: Annotated[
-            str | None, Query(description="A provision number, such as `3A`.")
+            str | None,
+            Query(
+                description=(
+                    "A provision number, such as `3A`, or a label such as `Schedule 2` or `Part 3`."
+                )
+            ),
         ] = None,
         level: Annotated[int | None, Query(ge=1, le=7, description="With `number`.")] = None,
+        part: Annotated[
+            schemas.PartName | None,
+            Query(
+                description=(
+                    "With `number`: only provisions in this part of the document. `body` leaves"
+                    " out the schedules, where `3` also finds paragraph 3 of each."
+                )
+            ),
+        ] = None,
         children: Annotated[bool, Query(description="Include the text of sub-provisions.")] = True,
+        commentaries: Annotated[
+            bool, Query(description="List the notes that the text cites (amendments and so on).")
+        ] = True,
         format: _FORMAT = "text",
     ) -> list[schemas.Provision]:
         """Returns provisions of an item by URI, or by number.
 
         A number can match more than one provision (section 3, and paragraph 3 of a schedule), so
-        a list is returned, in document order, each with the headings above it. A number does not
-        match the paragraphs of a note that the instrument prints (its explanatory note, or its
-        note as to earlier commencement orders), which are notes and not provisions; a URI does.
+        a list is returned, in document order, each with the headings above it. `part=body` asks
+        for the sections only, and `part=schedule` for the paragraphs. A container is found by
+        its label, `Schedule 2` or `Part 3`, and comes with everything below it: `children=false`
+        gives only its heading. A sub-provision is read by its URI (`.../section/3/2`). The
+        introduction of an item, which is its preamble or the enabling powers of an instrument,
+        is at `<item URI>/introduction`. A number does not match the paragraphs of a note that
+        the instrument prints (its explanatory note, or its note as to earlier commencement
+        orders), which are notes and not provisions; a URI does. Provisions that have concurrent
+        variants for other extents share a URI, and are all returned, each with its `extent` and
+        `variant`.
+
+        `in_force` says whether a provision is in force today, from its `status`, `start` and
+        `end`. `commentaries` lists the notes that its text cites, which are how and by what it
+        was amended, commenced or modified: the plain-text format shows none of them.
         """
+        if uri is None and number is None and item is not None and _address(item).uri:
+            uri = item
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")
-        if uri is not None:
-            uri = outline.canonical_uri(uri)
         if item is None:
             if uri is None:
                 raise HTTPException(422, "a `number` needs an `item`")
             item = uri
+        elif number is not None and _address(item).uri:
+            raise HTTPException(422, "`item` names a provision: give the item alone with `number`")
+        address = _address(uri) if uri is not None else None
+        if address is not None and address.uri is None and number is None:
+            raise HTTPException(422, f"`uri` is the item {address.item}, not a provision of it")
         document = await _load(documents, item)
-        uri = _rebased(uri, item, document)
-        found = outline.find(document, uri=uri, number=number, level=level)
+        found = outline.find(
+            document,
+            uri=_rebased(address.uri, item, document) if address else None,
+            number=number,
+            level=level,
+            part=part,
+            regions=address.regions if address else (),
+        )
         if not found:
-            raise HTTPException(404, "no such provision")
+            raise _not_found(
+                document, address.uri if address else None, address.regions if address else ()
+            )
         about = summary(_summary_fields(document))
         return [
             outline.provision_out(
-                about, located, legislation=document, form=format, children=children
+                about,
+                located,
+                legislation=document,
+                form=format,
+                children=children,
+                with_commentaries=commentaries,
             )
             for located in found
         ]
@@ -533,15 +697,19 @@ def _routes(app: FastAPI) -> None:
         """
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")
-        if uri is not None:
-            uri = outline.canonical_uri(uri)
+        address = _address(uri) if uri is not None else None
         if item is None:
             if uri is None:
                 raise HTTPException(422, "a `number` needs an `item`")
             item = uri
         document = await _load(documents, item)
-        uri = _rebased(uri, item, document)
-        found = outline.find(document, uri=uri, number=number, level=level)
+        found = outline.find(
+            document,
+            uri=_rebased(address.uri, item, document) if address else None,
+            number=number,
+            level=level,
+            regions=address.regions if address else (),
+        )
         if not found:
             raise HTTPException(404, "no such provision")
         about = summary(_summary_fields(document))
@@ -671,18 +839,53 @@ def _routes(app: FastAPI) -> None:
         )
 
     @app.get("/legislation/definitions", tags=["legislation"])
-    async def definitions(item: _ITEM, documents: _DOCUMENTS) -> schemas.Definitions:
+    async def definitions(
+        item: _ITEM,
+        documents: _DOCUMENTS,
+        term: Annotated[
+            str | None,
+            Query(
+                description=(
+                    "Only the entries that define this term: the term itself, then longer terms"
+                    " that contain it, compared without case or quotation marks."
+                ),
+                min_length=1,
+            ),
+        ] = None,
+        limit: Annotated[
+            int | None, Query(ge=1, le=1000, description="The most entries to return.")
+        ] = None,
+    ) -> schemas.Definitions:
         """Returns the terms that an item defines, where its markup marks them.
 
-        Only terms that the source marks up are listed, and how much it marks varies: Acts of the
-        Scottish Parliament mark nearly all of their definitions, while many other items mark few
-        or none. An empty list does not mean there are no definitions, so read the text of the
-        interpretation provisions too. Each entry gives the paragraph that holds the term and the
-        provision it is in.
+        Only terms that the source marks up are listed, and how much it marks varies. Acts of the
+        Scottish Parliament mark nearly all of their definitions, UK Acts mark many (the Equality
+        Act 2010 has 187 entries, the Data Protection Act 2018 299, the Companies Act 2006 467),
+        and many statutory instruments mark few or none. Some definitions are not marked, and a
+        term that an item inserts into another Act in a quoted amendment is not listed. So a term
+        that is not listed may still be defined: `interpretation` says where the item's
+        interpretation provisions are, including a schedule that indexes the defined expressions
+        (such as Schedule 8 of the Companies Act 2006). Each entry gives the paragraph that holds
+        the term, and the provision it is in; a definition that goes on in sub-paragraphs has
+        those in the provision's text. A term defined for several purposes has an entry for each.
+        Whole lists are large (up to 124 KB), so ask for the `term` that is wanted.
         """
         document = await _load(documents, item)
+        found = outline.definitions(document)
+        match = None
+        if term is not None:
+            found, match = outline.matching(found, term)
+        total = len(found)
         return schemas.Definitions(
-            document=summary(_summary_fields(document)), definitions=outline.definitions(document)
+            document=summary(_summary_fields(document)),
+            term=term,
+            match=match,
+            total=total,
+            definitions=found[:limit],
+            interpretation=outline.interpretation(document)
+            if (term is None and not found) or (term is not None and match != "exact")
+            else [],
+            detail=_no_text(document),
         )
 
 

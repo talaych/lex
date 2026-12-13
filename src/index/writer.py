@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,8 @@ from typing import Any
 
 from qdrant_client import QdrantClient, models
 
+from index.catalogue import Snapshot
+from index.catalogue import read as read_catalogue
 from index.embed import Embedder, EmbeddingCache, EmbeddingError
 from index.records import BOOKKEEPING_FIELDS, Built, Indexed, Record
 from index.schema import PROVISIONS, Schema
@@ -137,6 +139,8 @@ class Index:
         self._embedder = embedder
         self._cache = cache
         self._workers = workers
+        self._catalogue: Snapshot | None = None
+        self._catalogue_lock = threading.Lock()
         self._tokeniser: Tokeniser = (
             embedder.tokeniser if embedder else tokeniser(self.spec.tokeniser)
         )
@@ -188,8 +192,13 @@ class Index:
         return f"{self.name}__{self.spec.id}"
 
     def ensure(self) -> None:
-        """Creates the collection and its payload indexes if the collection does not exist."""
+        """Creates the collection and its payload indexes if the collection does not exist.
+
+        A collection that exists gets the payload indexes that it lacks.
+        """
         if self.client.collection_exists(self.collection):
+            held = self.client.get_collection(self.collection).payload_schema
+            self._create_indexes(name for name in _indexed(self.schema) if name not in held)
             return
         dense = {}
         if self.spec.dense_model is not None:
@@ -209,14 +218,38 @@ class Index:
             sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
             metadata={"spec": self.spec.model_dump(mode="json")},
         )
+        self._create_indexes(_indexed(self.schema))
+
+    def _create_indexes(self, names: Iterable[str]) -> None:
+        """Creates the payload indexes of the schema's fields with these names."""
+        wanted = set(names)
         for payload_field in self.schema.fields:
-            if payload_field.index is not None:
+            if payload_field.index is not None and payload_field.name in wanted:
                 self.client.create_payload_index(
                     self.collection,
                     payload_field.name,
                     _INDEX_TYPES[payload_field.index],
                     wait=True,
                 )
+
+    def catalogue(self) -> Snapshot:
+        """Returns the items of the index, read when first wanted and then kept.
+
+        They are read from the alias, which is complete while a new collection is being filled,
+        or else from this collection. An index that holds nothing has an empty catalogue.
+        """
+        with self._catalogue_lock:
+            if self._catalogue is None:
+                source = next(
+                    (
+                        name
+                        for name in (self.name, self.collection)
+                        if self.client.collection_exists(name)
+                    ),
+                    None,
+                )
+                self._catalogue = read_catalogue(self.client, source) if source else Snapshot([])
+            return self._catalogue
 
     def publish(self) -> None:
         """Points the alias at this collection, replacing where it pointed before."""
@@ -243,7 +276,8 @@ class Index:
             model: The hash of the stored parsed model, which the document record carries so that
                 a reader can find the model.
         """
-        built = self.schema.build(source, self._tokeniser, self.spec.max_tokens, model)
+        extra = {"catalogue": self.catalogue} if self.schema.needs_catalogue else {}
+        built = self.schema.build(source, self._tokeniser, self.spec.max_tokens, model, **extra)
         token = token or self.schema.token(source)
         item = self.schema.path(source)
         stored = self._stored(item) if self.client.collection_exists(self.collection) else {}
@@ -450,6 +484,11 @@ class Index:
                 if self._cache:
                     self._cache.put(spec_id, text_hash, vector)
         return vectors
+
+
+def _indexed(schema: Schema) -> list[str]:
+    """Returns the names of the fields of a schema that Qdrant indexes."""
+    return [f.name for f in schema.fields if f.index is not None]
 
 
 def _match(key: str, value: str) -> models.FieldCondition:

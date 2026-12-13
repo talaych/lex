@@ -98,6 +98,9 @@ class _Writer:
         self.options = options
         self.document = document
         self.annotations = fmt.Annotations(document)
+        # How many concurrent variants of a provision are being written; what is inside one has
+        # no `id`, as the first version of the provision has it.
+        self.variants = 0
 
     # ---- structure --------------------------------------------------------------------------
 
@@ -130,10 +133,13 @@ class _Writer:
 
     def provision(self, provision: Provision, depth: int) -> str:
         """Writes a provision, and its variants if they are shown."""
-        return "".join(
-            self._one(version, depth, variant=version is not provision)
-            for version in fmt.shown(provision, self.options)
-        )
+        out = []
+        for version in fmt.shown(provision, self.options):
+            variant = version is not provision
+            self.variants += int(variant)
+            out.append(self._one(version, depth, variant=variant))
+            self.variants -= int(variant)
+        return "".join(out)
 
     def _one(self, provision: Provision, depth: int, *, variant: bool) -> str:
         label = fmt.number_label(provision)
@@ -146,7 +152,7 @@ class _Writer:
         if variant:
             classes.append("variant")
         attrs = [f'class="{" ".join(classes)}"']
-        if provision.id and not variant:
+        if provision.id and not self.variants:
             attrs.append(f'id="{escape(provision.id)}"')
         for name, value in (
             ("data-uri", provision.uri),

@@ -12,6 +12,8 @@ Qdrant point:
                                  does
     records.py                   `Record`, `Built`, the payload fields and their indexes, and the
                                  point id
+    catalogue.py                 `Snapshot`: the identity and title of every item, which resolves
+                                 titles and citations to items
     chunking.py                  cuts the text of a record into chunks that fit the model's input
     build.py                     `build_records`: a `Legislation` into a document record and
                                  provision records

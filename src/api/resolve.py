@@ -24,17 +24,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import sys
 import time
-import unicodedata
-from collections import defaultdict
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
-from qdrant_client import AsyncQdrantClient, models
+from qdrant_client import AsyncQdrantClient
 
 from api import outline
+from index.catalogue import (
+    DOCUMENTS,
+    FIELDS,
+    PAGE,
+    SI_SERIES,
+    Entry,
+    Snapshot,
+    regnal_words,
+    title_key,
+    words,
+)
 from index.reader import Filters, Searcher
 from model.identity import LegislationId
 from model.registry import REGISTRY
@@ -46,111 +53,6 @@ logger = logging.getLogger(__name__)
 
 # How old the catalogue may be before it is read again.
 _MAX_AGE = 3600.0
-_PAGE = 5000
-_FIELDS = ["item", "title", "year", "category", "source_kind", "alt_numbers"]
-
-# Serial-numbered types that share the S.I. number series: a UK, Welsh or Northern Ireland
-# instrument is one S.I. number, and the site redirects between them.
-_SI_SERIES = ("uksi", "wsi", "nisi")
-
-
-class Entry(NamedTuple):
-    """What the catalogue holds of an item."""
-
-    item: str  # the path, such as `ukpga/2006/46`
-    title: str | None
-    year: int | None  # a calendar year, also for a regnal Act
-    category: str | None
-    source: str | None
-    alts: tuple[str, ...]  # `W:2`, `NI:3`: numbers in other series
-
-    @property
-    def type(self) -> str:
-        """The type code, such as `ukpga`."""
-        return self.item.split("/", 1)[0]
-
-    @property
-    def number(self) -> str:
-        """The chapter or registered number."""
-        return self.item.rsplit("/", 1)[-1]
-
-
-# ----------------------------------------------------------------------------------------------
-# Normalising titles and regnal citations
-
-
-_NOT_WORD = re.compile(r"[^a-z0-9]+")
-
-
-def _words(text: str) -> list[str]:
-    """Returns the lower-case words of a text: no accents, apostrophes or punctuation."""
-    text = text.casefold().replace("&", " and ")
-    if not text.isascii():
-        text = unicodedata.normalize("NFKD", text)
-        text = "".join(c for c in text if not unicodedata.combining(c))
-    return _NOT_WORD.sub(" ", text.replace("'", "").replace("\u2019", "").replace("`", "")).split()
-
-
-_SUFFIX = re.compile(r"(?:\s*\((?:repealed|revoked|expired|spent)[^)]*\))+\s*$", re.IGNORECASE)
-_TITLE_YEAR = re.compile(r"^[12]\d{3}$")
-
-
-def _title_key(title: str) -> tuple[str, int | None]:
-    """Returns a title's key, and the year that it ends with.
-
-    The key is the title's words without a leading `the`, a trailing year and the suffix that the
-    site adds to an item that is repealed or revoked.
-    """
-    words = _words(_SUFFIX.sub("", title))
-    if words and words[0] == "the":
-        words = words[1:]
-    year = None
-    if len(words) > 1 and _TITLE_YEAR.match(words[-1]):
-        year = int(words.pop())
-    return " ".join(words), year
-
-
-# The first letters of each monarch's name as the paths and the citations write it.
-_MONARCHS = (
-    ("geo", "geo"),
-    ("vic", "vict"),
-    ("edw", "edw"),
-    ("wil", "will"),
-    ("eli", "eliz"),
-    ("ann", "ann"),
-    ("hen", "hen"),
-    ("cha", "cha"),
-    ("ja", "ja"),
-    ("mar", "mar"),
-    ("ric", "ric"),
-    ("sess", "sess"),
-)
-
-
-def _regnal_words(words: Iterable[str]) -> tuple[str, ...]:
-    """Returns the words of a regnal citation in the form of an item path's.
-
-    `22 and 23 Geo. 5` and the path `Geo5/22-23` both give `22 23 geo 5`: the joining `and`s are
-    dropped and a monarch's name is cut to the letters that the path uses.
-    """
-    out = []
-    for word in words:
-        if word == "and":
-            continue
-        for start, name in _MONARCHS:
-            if word.startswith(start) and word.isalpha():
-                word = name
-                break
-        out.append(word)
-    return tuple(out)
-
-
-def _path_regnal(path: str) -> tuple[str, ...] | None:
-    """Returns the regnal words of an item path, such as `Geo4and1Will4/11/39`, or None."""
-    parts = path.split("/")
-    if len(parts) != 4:
-        return None
-    return _regnal_words([*parts[2].split("-"), *re.findall(r"[A-Za-z]+|\d+", parts[1].lower())])
 
 
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
@@ -166,84 +68,6 @@ def _roman(text: str) -> int:
 
 # ----------------------------------------------------------------------------------------------
 # The catalogue
-
-
-class Snapshot:
-    """The items of the index, with the lookups that answer a citation or a title."""
-
-    def __init__(self, rows: Iterable[dict[str, Any]]) -> None:
-        self.items: dict[str, Entry] = {}
-        self._titles: dict[str, list[Entry]] = defaultdict(list)
-        # Regnal-era items by their type, calendar year and number, which is how a citation such
-        # as `1931 c. 4` names them, and by their regnal citation and number.
-        self._calendar: dict[tuple[str, int, str], list[Entry]] = defaultdict(list)
-        self._regnal: dict[tuple[tuple[str, ...], str], list[Entry]] = defaultdict(list)
-        for row in rows:
-            alts = tuple(a for a in row.get("alt_numbers", ()) if a[:2] in ("W:", "NI"))
-            entry = Entry(
-                row["item"],
-                row.get("title"),
-                row.get("year"),
-                sys.intern(row["category"]) if row.get("category") else None,
-                sys.intern(row["source_kind"]) if row.get("source_kind") else None,
-                alts,
-            )
-            self.items[entry.item] = entry
-            if entry.title:
-                self._titles[_title_key(entry.title)[0]].append(entry)
-            regnal = _path_regnal(entry.item)
-            if regnal is not None:
-                self._regnal[(regnal, entry.number)].append(entry)
-                if entry.year is not None:
-                    self._calendar[(entry.type, entry.year, entry.number)].append(entry)
-
-    def cited(self, types: Iterable[str], year: int, number: str) -> list[Entry]:
-        """Returns the items of the types with this year and number, in the order of the types."""
-        found = []
-        for type_ in types:
-            entry = self.items.get(f"{type_}/{year}/{number}")
-            if entry:
-                found.append(entry)
-            found.extend(self._calendar.get((type_, year, number), ()))
-        return found
-
-    def regnal(self, words: tuple[str, ...], number: str) -> list[Entry]:
-        """Returns the items cited by regnal year and chapter."""
-        return list(self._regnal.get((words, number), ()))
-
-    def titled(self, text: str, *, any_year: bool = False) -> list[Entry]:
-        """Returns the items whose title is the text, latest first.
-
-        A title may be given without its year, which gives every year. With `any_year` a year in
-        the text is ignored.
-        """
-        key, year = _title_key(text)
-        found = self._titles.get(key, [])
-        if year is not None and not any_year:
-            found = [e for e in found if _title_key(e.title or "")[1] == year]
-            if not found:  # a title that has digits at its end but no year
-                found = [e for e in self._titles.get(f"{key} {year}", [])]
-        return sorted(found, key=lambda e: (-(e.year or 0), e.item))
-
-    def aliases(self, path: str) -> list[Entry]:
-        """Returns the items that a path that names no item stands for.
-
-        The site redirects the calendar year of a regnal-era Act (`ukpga/1931/4` for
-        `ukpga/Geo5/22-23/4`) and the number of a UK, Welsh or Northern Ireland instrument
-        under a type that does not hold it (`uksi/2020/16` for `wsi/2020/16`).
-        """
-        try:
-            identity = LegislationId.parse(path)
-        except ValueError:
-            return []
-        year = identity.calendar_year
-        if identity.path in self.items or year is None:
-            return []
-        found = list(self._calendar.get((identity.type, year, identity.number), ()))
-        if identity.type in _SI_SERIES:
-            others = [t for t in _SI_SERIES if t != identity.type]
-            found.extend(self.cited(others, year, identity.number))
-        return found
 
 
 class Ambiguous(Exception):
@@ -302,16 +126,13 @@ class Catalogue:
         started = time.monotonic()
         rows: list[dict[str, Any]] = []
         position = None
-        documents = models.Filter(
-            must=[models.FieldCondition(key="kind", match=models.MatchValue(value="document"))]
-        )
         while True:
             points, position = await self._client.scroll(
                 self._name,
-                scroll_filter=documents,
-                limit=_PAGE,
+                scroll_filter=DOCUMENTS,
+                limit=PAGE,
                 offset=position,
-                with_payload=_FIELDS,
+                with_payload=FIELDS,
                 with_vectors=False,
             )
             rows.extend(p.payload for p in points if p.payload)
@@ -383,7 +204,7 @@ class Provision(NamedTuple):
 
 # The types that a serial series is.
 _SERIES = {
-    "si": _SI_SERIES,
+    "si": SI_SERIES,
     "uksi": ("uksi",),
     "ssi": ("ssi",),
     "wsi": ("wsi",),
@@ -564,9 +385,9 @@ def _read_chapter(found: Snapshot, match: re.Match[str], northern: bool) -> Read
             _label(types, before, number),
             unresolved=f"{before} {match['marker']}. {numeral}",
         )
-    words = re.findall(r"[a-z]+|\d+", before)
-    if words and words[0].isdigit() and not all(w.isdigit() for w in words):
-        regnal = _regnal_words(words)
+    parts = re.findall(r"[a-z]+|\d+", before)
+    if parts and parts[0].isdigit() and not all(w.isdigit() for w in parts):
+        regnal = regnal_words(parts)
         entries = [e for e in found.regnal(regnal, number) if e.type in types]
         return Reading(
             entries,
@@ -585,7 +406,7 @@ def _read_title(text: str, found: Snapshot) -> Reading | None:
         entries = [e for e in found.titled(tail["before"]) if e.number == number]
         text = tail["before"]
     if entries:
-        return Reading(entries, "title", f"title {_title_key(text)[0]!r}")
+        return Reading(entries, "title", f"title {title_key(text)[0]!r}")
     return None
 
 
@@ -681,7 +502,7 @@ _SEARCH_LIMIT = 5
 def _related(query_words: list[str], title: str | None) -> bool:
     """Returns whether a title shares a significant word, or the start of one, with the query."""
     wanted = [w for w in query_words if w not in _STOP and not w.isdigit()]
-    have = _words(title or "")
+    have = words(title or "")
     return any(
         w == h or len(w) >= 5 and len(h) >= 5 and w[:5] == h[:5] for w in wanted for h in have
     )
@@ -785,16 +606,16 @@ async def resolve(
     other_years = [
         candidate(e, "search", note="the title without the year asked for")
         for e in found.titled(main, any_year=True)
-        if _title_key(main)[1] is not None
+        if title_key(main)[1] is not None
     ][:_SEARCH_LIMIT]
     hits = await searcher.search(main, Filters(kinds=["document"]), limit=10)
-    words = _words(main)
+    query_words = words(main)
     similar = (
         other_years
         + [
             candidate(found.items.get(h.payload["item"]) or _entry(h.payload), "search", h.score)
             for h in hits
-            if _related(words, h.payload.get("title"))
+            if _related(query_words, h.payload.get("title"))
         ][:_SEARCH_LIMIT]
     )
     return Resolution(
