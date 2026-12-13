@@ -15,9 +15,9 @@ status for documents that are not legislation text:
 * An HTML error page, or a 404: nothing is stored.
 
 The XML and the PDF are stored only after both have been fetched, so a failed fetch leaves no
-orphan files. `fetch_item` never deletes: the caller deletes the files that the new ones replace.
+orphan files. `fetch_item` never deletes: the caller retires the files that the new ones replace.
 A transcript of the PDF is dropped from the record when the PDF changes or goes, and the caller
-deletes its file too.
+retires its file too.
 
 The metadata is also read for the explanatory notes that it lists, whose marker
 (`scraper.source.explanatory_notes_marker`) is set on the record. That costs no request: the notes

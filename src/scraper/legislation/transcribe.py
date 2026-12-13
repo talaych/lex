@@ -47,7 +47,7 @@ class TranscribeResult(BaseModel):
     # The pages sent to the model, or that would be in a dry run. Zero if the PDF is read from its
     # text layer, or already has its transcript.
     pages: int = 0
-    # The hash of the transcript that a redo replaces. The caller deletes the file once the state
+    # The hash of the transcript that a redo replaces. The caller retires the file once the state
     # refers to the new one.
     superseded: str | None = None
 

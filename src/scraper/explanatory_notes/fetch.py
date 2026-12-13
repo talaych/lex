@@ -31,7 +31,7 @@ log names the note or a sweep revisits it, and then every file is requested.
 
 The raw files are stored only after every request for the item has succeeded, so a failed fetch
 leaves no orphan files. The stage never deletes. The files that the result replaces are listed in
-`ExplanatoryNotesFetchResult.superseded`, and the caller deletes them once the state refers to the
+`ExplanatoryNotesFetchResult.superseded`, and the caller retires them once the state refers to the
 new ones.
 """
 
@@ -79,7 +79,7 @@ class ExplanatoryNotesFetchResult(BaseModel):
         default_factory=list
     )  # every document the item has now
     # The hashes of the raw files and parsed models that the fetch replaces or drops. The caller
-    # deletes them once the state refers to the new ones.
+    # retires them once the state refers to the new ones.
     superseded: list[str] = Field(default_factory=list)
     fetched: int = 0  # documents that are new, or whose content changed
     unchanged: int = 0  # documents whose content is the same as stored

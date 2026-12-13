@@ -18,6 +18,8 @@ entry that has been released is never edited.
     notes_indexed  what an explanatory notes index target holds of an item's notes
                    (`ExplanatoryNotesIndexedRecord`): the item's `notes_parsed_key` that it was
                    written for, and the embedding spec
+    retired   stored files that a stage replaced while an index target may still point at them,
+              kept until every target of their area holds the item as it now is
 
 The explanatory notes of an item have their own state, so that a failing or slow explanatory notes
 fetch never touches the item's legislation stages: columns of `item` that start `notes_` (what the
@@ -216,5 +218,16 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS item_parse_unparsed ON item (failures, fetched_at, path)
         WHERE source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)
             AND parsed_hash IS DISTINCT FROM source_hash;
+    """,
+    """
+    -- `area` is 'legislation' for the item's raw files, transcript and parsed model, or 'notes'
+    -- for the files and models of its explanatory notes.
+    CREATE TABLE retired (
+        path text NOT NULL REFERENCES item (path) ON DELETE CASCADE,
+        area text NOT NULL,
+        digest text NOT NULL,
+        retired_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (path, area, digest)
+    );
     """,
 )

@@ -6,6 +6,10 @@ read and has a vision model transcribe those that need it, `parse` converts the 
 one item is in `scraper.legislation.fetch`, `transcribe` and `parse`; the methods here claim the
 pending items, run that work in the pool, and record what it did in the state.
 
+A stored file that a stage replaces is not deleted while the index may point at it: a reader
+that follows a record of the index to the item's parsed model, and on to its raw files, finds them
+until the index stage has written the item again (`LegislationStages._retire`).
+
 Nothing here imports `scraper.explanatory_notes`.
 """
 
@@ -129,8 +133,7 @@ class LegislationStages(Runner):
                 if dry_run:
                     return False  # stays claimed until the pass ends
                 self._state.record_transcribe(result.record)
-                if result.superseded is not None:
-                    self._raw.delete(result.superseded)
+                self._retire(record, [result.superseded])
                 return True
 
             self._drain(
@@ -232,6 +235,8 @@ class LegislationStages(Runner):
                                 indexed_at=_now(),
                             )
                         )
+                        for digest in self._state.release_retired(record.id):
+                            self._raw.delete(digest)
                         run.record_indexed(items=1, records=result.embedded, tokens=result.tokens)
                         flags.append(True)
                 return flags
@@ -252,7 +257,7 @@ class LegislationStages(Runner):
     ) -> ItemRecord | None:
         """Fetches one item and stores the result.
 
-        A file that the new fetch replaces is deleted once the state refers to the new one.
+        A file that the new fetch replaces is retired once the state refers to the new one.
 
         Returns:
             The record as stored, or None if the fetch did not yield an item.
@@ -273,13 +278,18 @@ class LegislationStages(Runner):
         # A redirect to another id means the requested id is an alias of the one fetched.
         aliases = [record.id] if fetched.id != record.id else []
         self._state.record_fetch(fetched, aliases=aliases)
-        for before, after in (
-            (record.xml_hash, fetched.xml_hash),
-            (record.pdf_hash, fetched.pdf_hash),
-            (record.transcript_hash, fetched.transcript_hash),
-        ):
-            if before is not None and before != after:
-                self._raw.delete(before)
+        self._retire(
+            fetched,
+            [
+                before
+                for before, after in (
+                    (record.xml_hash, fetched.xml_hash),
+                    (record.pdf_hash, fetched.pdf_hash),
+                    (record.transcript_hash, fetched.transcript_hash),
+                )
+                if before != after
+            ],
+        )
         if fetched.xml_hash == record.xml_hash and fetched.pdf_hash == record.pdf_hash:
             run.record(ItemChange(id=fetched.id, kind=ChangeKind.UNCHANGED))
         return fetched
@@ -287,11 +297,21 @@ class LegislationStages(Runner):
     def _parse_one(self, run: _RunContext, record: ItemRecord) -> None:
         """Parses one item and stores the result.
 
-        The model file that the new parse replaces is deleted once the state refers to the new
+        The model file that the new parse replaces is retired once the state refers to the new
         one.
         """
         result = parse_item(self._raw, record)
         self._state.record_parse(result.record)
-        if result.superseded is not None:
-            self._raw.delete(result.superseded)
+        self._retire(record, [result.superseded])
         run.record(result.change)
+
+    def _retire(self, record: ItemRecord, digests: list[str | None]) -> None:
+        """Deletes the files of an item that a stage replaced, or keeps them while it is indexed.
+
+        An index target that holds the item points at its parsed model, and through it at the raw
+        files, until the index stage writes the item again. So the files are kept in the store
+        until every target holds the item as it now is (`LegislationState.release_retired`, after
+        the index stage has written the item), and deleted at once if no target holds it.
+        """
+        for digest in self._state.retire(record.id, digests):
+            self._raw.delete(digest)

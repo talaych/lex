@@ -19,7 +19,7 @@ convert, so its parse only records its key, and its model is not loaded.
 A PDF that has no usable text layer is an `ExplanatoryNote` with no text
 (`ExplanatoryNoteForm.PDF_RAW`), which records that the file exists. The stored document is updated
 to say so. `parse_explanatory_notes_item` never deletes. The models of an earlier parse are listed
-in `ExplanatoryNotesParseResult.superseded`, and the caller deletes them once the state refers to
+in `ExplanatoryNotesParseResult.superseded`, and the caller retires them once the state refers to
 the new ones.
 """
 
@@ -51,7 +51,7 @@ class ExplanatoryNotesParseResult(BaseModel):
     explanatory_notes: list[
         ExplanatoryNoteRecord
     ]  # with `form`, `kind`, `has_text` and `model_hash` set
-    # The hashes of the models that this parse replaces. The caller deletes them after the state
+    # The hashes of the models that this parse replaces. The caller retires them after the state
     # has been updated.
     superseded: list[str] = Field(default_factory=list)
 

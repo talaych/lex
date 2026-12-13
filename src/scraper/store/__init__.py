@@ -20,5 +20,7 @@ content hash, is `utils.blobs`. It is kept apart from the state database because
 differently: the raw store is large and written once, and the state is small and updated
 constantly. A file is written to the raw store before the state row that refers to it is
 committed, and a superseded file is deleted after, so a crash leaves at worst an unreferenced file
-or a file to fetch again, never a record that points at nothing.
+or a file to fetch again, never a record that points at nothing. While an index target may still
+point at a superseded file, it is listed in `retired` instead, and deleted once every target holds
+the item as it now is.
 """

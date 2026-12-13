@@ -6,7 +6,7 @@ compares the fingerprint with the one stored from the last parse. It also writes
 model, as gzipped JSON, to the raw store. The index stage and the API read that, so nothing is
 parsed again after this stage. The stage does not touch the network, so a parser change is applied
 to every item by parsing again. `parse_item` never deletes: the model file of an earlier parse is
-named in `ParseResult.superseded`, for the caller to delete once the state refers to the new one.
+named in `ParseResult.superseded`, for the caller to retire once the state refers to the new one.
 
 An item with no CLML text has a PDF as its source, and its body is built from that, on the item's
 CLML metadata (`model.legislation.pdf`). The body is read from the transcript that the transcribe
@@ -54,7 +54,7 @@ class ParseResult(BaseModel):
     record: ItemRecord
     change: ItemChange
     # The hash of the model file that this parse replaces, if there was one and it differs. The
-    # caller deletes it after the state has been updated.
+    # caller retires it after the state has been updated.
     superseded: str | None = None
 
 

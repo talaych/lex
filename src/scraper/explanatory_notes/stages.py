@@ -7,7 +7,9 @@ the notes collection. The update discovery of notes reads the log of associated 
 
 The work on one item's notes is in `scraper.explanatory_notes.fetch` and `parse`. The methods here
 claim the pending items, run that work in the pool, and record the result in the notes columns of
-the state database, which have a lease and failure count of their own.
+the state database, which have a lease and failure count of their own. A stored file that a stage
+replaces is kept while the notes index may point at it
+(`ExplanatoryNoteStages._retire_explanatory_notes_files`).
 
 Nothing here imports `scraper.legislation`.
 """
@@ -111,8 +113,7 @@ class ExplanatoryNoteStages(Runner):
                     run.record_explanatory_notes(planned=result.planned)
                     return False  # stays claimed until the pass ends
                 self._state.record_explanatory_notes_fetch(result.record, result.explanatory_notes)
-                for digest in result.superseded:
-                    self._raw.delete(digest)
+                self._retire_explanatory_notes_files(record.id, result.superseded)
                 run.record_explanatory_notes(fetched=result.fetched, removed=result.removed)
                 return True
 
@@ -156,8 +157,7 @@ class ExplanatoryNoteStages(Runner):
                     return False  # stays claimed until the pass ends
                 result = parse_explanatory_notes_item(self._raw, record, stored)
                 self._state.record_explanatory_notes_parse(result.record, result.explanatory_notes)
-                for digest in result.superseded:
-                    self._raw.delete(digest)
+                self._retire_explanatory_notes_files(record.id, result.superseded)
                 run.record_explanatory_notes(parsed=len(result.explanatory_notes))
                 return True
 
@@ -258,6 +258,10 @@ class ExplanatoryNoteStages(Runner):
                             indexed_at=_now(),
                         )
                     )
+                    for stored in self._state.release_retired_explanatory_notes(
+                        record.id, EXPLANATORY_NOTES_PARSE_VERSION
+                    ):
+                        self._raw.delete(stored)
                     run.record_explanatory_notes_indexed(
                         items=1, records=result.embedded, tokens=result.tokens
                     )
@@ -275,6 +279,18 @@ class ExplanatoryNoteStages(Runner):
                 explanatory_notes=True,
             )
         return run.report()
+
+    def _retire_explanatory_notes_files(self, id: LegislationId, digests: list[str]) -> None:
+        """Deletes the notes files of an item that a stage replaced, or keeps them while indexed.
+
+        A notes target that holds the item's notes points at their parsed models and raw files
+        until the notes index stage writes the item again. So the files are kept in the store until
+        every target holds the notes as they now are
+        (`ExplanatoryNoteState.release_retired_explanatory_notes`, after the notes index stage has
+        written the item), and deleted at once if no target holds them.
+        """
+        for stored in self._state.retire_explanatory_notes_files(id, digests):
+            self._raw.delete(stored)
 
     def _discover_explanatory_note_updates(
         self, scope: Scope, started: dt.datetime

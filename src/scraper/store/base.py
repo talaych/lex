@@ -149,6 +149,61 @@ class StateBase:
             ).fetchall()
         return [_record(row) for row in rows]
 
+    def _retire(
+        self, id: LegislationId, area: str, digests: Iterable[str | None], served: str
+    ) -> list[str]:
+        """Keeps the stored files that a stage replaced while an index target may point at them.
+
+        Args:
+            id: The item.
+            area: The area of the files, `legislation` or `notes`.
+            digests: The files; None is skipped.
+            served: A SQL query, with the item's path as its one placeholder, that returns a row
+                if an index target of the area holds anything of the item.
+
+        Returns:
+            The files to delete now, which is all of them if no target holds the item, and none
+            otherwise.
+        """
+        files = sorted({d for d in digests if d})
+        if not files:
+            return []
+        with self._pool.connection() as conn:
+            if conn.execute(served, (id.path,)).fetchone() is None:
+                return files
+            conn.execute(
+                "INSERT INTO retired (path, area, digest)"
+                " SELECT %s, %s, d FROM unnest(%s::text[]) AS u(d) ON CONFLICT DO NOTHING",
+                (id.path, area, files),
+            )
+        return []
+
+    def _release_retired(
+        self, id: LegislationId, area: str, settled: str, params: list[Any], in_use: str
+    ) -> list[str]:
+        """Drops an item's retired files of an area if no index target can point at them any more.
+
+        Args:
+            id: The item.
+            area: The area of the files.
+            settled: A SQL condition on the item (`i`) that holds once every target of the area
+                holds the item as it now is; its placeholders are filled from `params`.
+            params: The values of the placeholders in `settled`.
+            in_use: A SQL expression on the item (`i`) and the retired file (`r`) that is true if
+                the item uses the file again, which is then dropped without being deleted.
+
+        Returns:
+            The files to delete.
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "DELETE FROM retired r USING item i"
+                f" WHERE r.path = %s AND r.area = %s AND i.path = r.path AND {settled}"
+                f" RETURNING r.digest, coalesce({in_use}, false) AS in_use",
+                [id.path, area, *params],
+            ).fetchall()
+        return sorted(row["digest"] for row in rows if not row["in_use"])
+
 
 def _scope_sql(scope: Scope) -> tuple[str, list[Any]]:
     """Expresses a scope as a SQL condition on `item`.

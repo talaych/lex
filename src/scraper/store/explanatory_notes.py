@@ -319,6 +319,54 @@ class ExplanatoryNoteState(StateBase):
                 (indexed.id.path,),
             )
 
+    def retire_explanatory_notes_files(
+        self, id: LegislationId, digests: Iterable[str | None]
+    ) -> list[str]:
+        """Sets aside the stored files of an item's notes that a stage replaced.
+
+        A notes target's records point at the parsed notes and at their raw files, so while a
+        target holds the item's notes the files that it may point at are kept, until
+        `release_retired_explanatory_notes` finds every target holding the notes as they now are.
+
+        Args:
+            id: The item.
+            digests: The replaced raw files or parsed notes; None is skipped.
+
+        Returns:
+            The files to delete now: all of them if no target holds the item's notes, otherwise
+            none.
+        """
+        return self._retire(
+            id, "notes", digests, "SELECT 1 FROM notes_indexed WHERE path = %s LIMIT 1"
+        )
+
+    def release_retired_explanatory_notes(self, id: LegislationId, parse_version: str) -> list[str]:
+        """Drops an item's retired notes files once no notes target can point at them.
+
+        That is once the notes are parsed as they now are (the condition of the notes index stage)
+        and every target holds that parse.
+
+        Args:
+            id: The item.
+            parse_version: The current notes parse version.
+
+        Returns:
+            The files to delete. A retired file that one of the item's notes uses again is
+            dropped from the retired files and kept in the store.
+        """
+        return self._release_retired(
+            id,
+            "notes",
+            "i.model_hash IS NOT NULL"
+            " AND i.notes_parsed_key = coalesce(i.notes_hash, '') || '+' || i.model_hash || '+' || %s"
+            " AND NOT EXISTS (SELECT 1 FROM note n WHERE n.path = i.path AND n.model_hash IS NULL)"
+            " AND NOT EXISTS (SELECT 1 FROM notes_indexed x WHERE x.path = i.path"
+            " AND x.digest IS DISTINCT FROM i.notes_parsed_key)",
+            [parse_version],
+            "EXISTS (SELECT 1 FROM note n WHERE n.path = i.path"
+            " AND (n.model_hash = r.digest OR r.digest = ANY(n.raw_hashes)))",
+        )
+
     def record_explanatory_notes_failure(self, id: LegislationId, error: str) -> None:
         """Records that a notes stage failed on an item, leaving it pending.
 

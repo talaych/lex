@@ -342,6 +342,46 @@ class LegislationState(StateBase):
                 (indexed.id.path,),
             )
 
+    def retire(self, id: LegislationId, digests: Iterable[str | None]) -> list[str]:
+        """Sets aside the stored files of an item's legislation that a stage replaced.
+
+        An index target's records of the item point at its parsed model, and the model at the raw
+        files that it was parsed from, so while a target holds the item the files that it may point
+        at are kept, until `release_retired` finds every target holding the item as it now is.
+
+        Args:
+            id: The item.
+            digests: The replaced raw files, transcripts or parsed models; None is skipped.
+
+        Returns:
+            The files to delete now: all of them if no target holds the item, otherwise none.
+        """
+        return self._retire(
+            id, "legislation", digests, "SELECT 1 FROM indexed WHERE path = %s LIMIT 1"
+        )
+
+    def release_retired(self, id: LegislationId) -> list[str]:
+        """Drops an item's retired legislation files once no index target can point at them.
+
+        That is once the item's model is parsed from its current source and every target holds
+        that model.
+
+        Args:
+            id: The item.
+
+        Returns:
+            The files to delete. A retired file that the item uses again is dropped from the
+            retired files and kept in the store.
+        """
+        return self._release_retired(
+            id,
+            "legislation",
+            "i.parsed_hash IS NOT DISTINCT FROM i.source_hash AND NOT EXISTS (SELECT 1 FROM"
+            " indexed x WHERE x.path = i.path AND x.model_hash IS DISTINCT FROM i.model_hash)",
+            [],
+            "r.digest IN (i.xml_hash, i.pdf_hash, i.transcript_hash, i.model_hash)",
+        )
+
     def record_failure(self, id: LegislationId, error: str) -> None:
         """Records that a stage failed on an item, leaving it pending.
 
