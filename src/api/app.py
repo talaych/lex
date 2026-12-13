@@ -65,7 +65,12 @@ _COVERAGE_TTL = 600
 
 _FORMAT = Annotated[
     outline.Format,
-    Query(description="The format of the text: `text`, `markdown`, or `html` (a fragment)."),
+    Query(
+        description=(
+            "`text` (default) has no amendment notes or footnotes; `markdown` has them: use it when"
+            " amendments matter. `html` is a fragment, the largest."
+        )
+    ),
 ]
 _NOTE = Annotated[
     str,
@@ -74,9 +79,60 @@ _NOTE = Annotated[
 _ITEM = Annotated[
     str,
     Query(
-        description="The item: `ukpga/2018/12`, or a legislation.gov.uk URI of it or a provision."
+        description=(
+            "The item's path from `/legislation/resolve` (`ukpga/2018/12`), or a legislation.gov.uk"
+            " URI of the item or a provision. A date or `/enacted` suffix is ignored."
+        )
     ),
 ]
+
+_DESCRIPTION = """\
+UK legislation as published on legislation.gov.uk: Acts, statutory instruments and other items,
+with EU-derived items being added. Not case law, guidance, bills or Welsh-language text. Only the
+latest version of each item is held: there is no text as at a past date, so answer "currently"
+and point to legislation.gov.uk for earlier versions.
+
+## Workflow
+
+1. A citation, title or path: `GET /legislation/resolve?q=` (`2006 c. 46`, `S.I. 2015/1810`,
+   `Children Act 1989`). Search does not resolve citations. Its `item` path (`ukpga/2018/12`;
+   `ukpga/Geo5/22-23/4` for an Act before 1963) is the `item` of the other endpoints.
+2. Search: `/legislation/search` finds items by name or subject; `/legislation/search/content`
+   which items deal with a topic; `/provisions/search` provisions; `/notes/search` explanatory
+   notes. `filters.made_under` finds instruments made under an Act or provision (about 90% of
+   instruments). A search returns the nearest matches even when nothing answers: check that the
+   item or provision does, and that it is UK law and in force.
+3. Read: `/legislation/contents` first, then `/legislation/provisions?uri=` for the provisions
+   wanted. `/legislation/text` of a whole Act is megabytes: avoid it. `/legislation/definitions`
+   with `term=`. `/legislation/notes/passages` for the notes on a provision. `GET /legislation`
+   for metadata, `currency` and, for an instrument, the powers it is made under.
+
+## Reading results
+
+- In force: a provision's `in_force` is for today; null means not known, not out of force. `start`
+  is when the current text took effect, not commencement. The `in_force` filter keeps provisions
+  that are not known to be out of force, null ones included. `GET /legislation` has `currency`
+  for the whole item; `revised` false means text as made, with no changes applied.
+- Amendments: format `text` (the default) leaves out the notes. Use `markdown`, or the
+  `commentaries` of a provision, for how, when and by what it changed. Types: `F` textual
+  amendment, `C` modification, `I` commencement, `M` marginal citation, `E` extent, `P`
+  subordinate legislation made, `X` editorial.
+- Extent: null means unknown, not UK-wide. It is where the provision extends, not where it
+  applies. England and Wales are one jurisdiction.
+- Source: `clml` is the site's own data. `pdf_text` and `pdf_vision` (a model's transcription)
+  are limited copies: no extent, dates, status or notes, and possible errors or text of a
+  neighbouring item. Check amounts, dates and numbers in `/legislation/original` at the
+  provision's `page`, and say so when quoting transcribed text.
+- Explanatory notes are not law and describe the item as enacted. No notes found is not evidence
+  that there is no explanation.
+
+## Errors
+
+The body is JSON with `detail`. 404: not held, no such provision, or a path that fits several
+items (the message lists them): use `/legislation/resolve` or `/legislation/coverage`. 422: the
+request is wrong (a value not allowed, an unknown field, a filter outside `filters`): the message
+says what to change. 503: retry after a few seconds. 409: a note with no text. 500: unexpected.
+"""
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -117,6 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Lex",
         summary="Search and read UK legislation, as published on legislation.gov.uk.",
+        description=_DESCRIPTION,
         lifespan=lifespan,
     )
 
@@ -166,6 +223,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": str(error)}, status_code=404)
 
     _routes(app)
+    build_schema = app.openapi
+
+    def openapi() -> dict:
+        """Returns the OpenAPI schema without the models that no endpoint uses."""
+        schema = build_schema()
+        models = schema["components"]["schemas"]
+        used: set[str] = set()
+        pending = [schema["paths"]]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict):
+                name = node.get("$ref", "").removeprefix("#/components/schemas/")
+                if name and name not in used:
+                    used.add(name)
+                    pending.append(models[name])
+                pending.extend(node.values())
+            elif isinstance(node, list):
+                pending.extend(node)
+        for name in set(models) - used:
+            del models[name]
+        return schema
+
+    app.openapi = openapi
     return app
 
 
@@ -312,9 +392,9 @@ def _routes(app: FastAPI) -> None:
     async def coverage(searcher: _SEARCHER) -> schemas.Coverage:
         """Says what the index holds: the number of items by type and year, and by source of text.
 
-        The index does not hold every item on legislation.gov.uk. An item that is not here is
-        answered with `404`, and this is the way to tell whether its type and year are held at all.
-        The counts are kept for ten minutes.
+        Use it when an item is a 404, to see whether its type and year are held at all (the index
+        may not hold all of legislation.gov.uk, and EU-derived items are still being added). The
+        counts are kept for ten minutes.
         """
         async with coverage_lock:
             held = coverage_held.get("value")
@@ -326,14 +406,16 @@ def _routes(app: FastAPI) -> None:
     async def provisions_search(
         request: schemas.ProvisionSearch, searcher: _SEARCHER
     ) -> list[schemas.ProvisionHit]:
-        """Finds provisions: sections, articles, rules, schedule paragraphs and the like.
+        """Finds provisions (sections, articles, rules, schedule paragraphs) by meaning and words.
 
-        A search by meaning and by words together. Each result is a numbered provision with the
-        text of what is below it, or a schedule, preamble or other unit. The filters narrow by
-        document (type, year, legislature), and by what the provision is (where it extends,
-        whether it is in force, whether it confers a power). `in_force` leaves out what has a
-        status such as `Repealed` or `Prospective`, has ended or has not started; `exclude_status`
-        tests the status alone, which the source often does not give a repealed provision.
+        Use it for "what does the law say about X". To find an item by name use
+        `/legislation/search`; for "which Acts deal with X", `/legislation/search/content`. It
+        returns the nearest provisions even when none is relevant, and includes repealed and
+        EU-derived items unless filtered (`in_force`, `categories`): check each against the
+        question. `text` is plain text without amendment notes and cut at 2,000 characters: read the
+        provision with `GET /legislation/provisions?uri=`, in `markdown` where amendments matter.
+        Put filters inside `filters`. `in_force` of a hit is null when not known (an item as made,
+        or from a PDF).
         """
         return await search_provisions(searcher, request)
 
@@ -341,12 +423,14 @@ def _routes(app: FastAPI) -> None:
     async def legislation_search(
         request: schemas.LegislationSearch, searcher: _SEARCHER
     ) -> list[schemas.LegislationHit]:
-        """Finds an Act, statutory instrument or other item by its title, long title or subjects.
+        """Finds items by title, long title and subjects.
 
-        Use this to find an item that you can name, in full or in part, or to list the items on a
-        subject. It searches what the item is called and described as, not what its provisions
-        say: for that use `/legislation/search/content`. Use the `sparse` mode for an exact
-        phrase or a citation.
+        Use it for an item you can name only in part, or to list the items on a subject; put the
+        year in the query if known. It does not resolve a citation or an exact title (use
+        `/legislation/resolve`) and does not look at provisions (use `/legislation/search/content`).
+        It returns near matches even when no item fits: check each `document.title`, `type` and
+        `year`. It includes repealed items (see `document.in_force`) and EU-derived ones unless
+        filtered.
         """
         return await search_legislation(searcher, request)
 
@@ -354,11 +438,13 @@ def _routes(app: FastAPI) -> None:
     async def legislation_search_content(
         request: schemas.ContentSearch, searcher: _SEARCHER
     ) -> list[schemas.LegislationHit]:
-        """Finds the items whose provisions best match a question or topic.
+        """Finds items by what their provisions say, with their best provisions.
 
-        Use this to find which Acts and instruments deal with something. Items are ranked by their
-        best matching provision, and the best provisions of each are returned. It is not the way
-        to find an item by name: use `/legislation/search` for that.
+        Use it for "which Acts or instruments deal with X"; not to find an item by name. An item
+        ranks by its best provision. It returns the nearest items even when none is relevant: read
+        the provisions returned to check. The list is grouped from the best 1,000 provisions, so it
+        can end before `offset` plus `limit`. It includes repealed and EU-derived items unless
+        filtered.
         """
         return await search_content(searcher, request)
 
@@ -366,15 +452,14 @@ def _routes(app: FastAPI) -> None:
     async def explanatory_notes_search(
         request: schemas.ExplanatoryNoteSearch, explanatory_notes: _EXPLANATORY_NOTES
     ) -> list[schemas.ExplanatoryNoteHit]:
-        """Finds the passages of explanatory notes, memoranda and policy notes.
+        """Finds passages of explanatory notes, memoranda and policy notes, by what they say.
 
-        That includes the notes that a statutory instrument prints after its own text (form
-        `instrument`). Use this to find what a note says about something, in the notes' own words. A result is
-        either a passage (the text under one heading) or a note found by its title, such as a PDF
-        that has no text. A passage comes with its note, its item and the provisions that its
-        heading names. It searches the notes only: for the provisions themselves use
-        `/provisions/search`. Notes describe an Act as enacted. The filters narrow by item (type,
-        year, legislature), and by kind and form of note.
+        Use it for the intent or policy background of an Act or instrument, including the note an
+        instrument prints after its text (form `instrument`). Notes are not law and describe the
+        item as enacted, so check the provision itself; not every item has notes, and no hit is not
+        evidence that there is no explanation. A result is a passage (`passage_url` reads it whole)
+        or, for a PDF note with no text, the note found by its title. For the notes on one provision
+        use `GET /legislation/notes/passages`; to search the provisions use `/provisions/search`.
         """
         return await search_explanatory_notes(explanatory_notes, request)
 
@@ -398,15 +483,14 @@ def _routes(app: FastAPI) -> None:
     ) -> resolve.Resolution:
         """Finds the item that a citation, a title or a path names.
 
-        Use this when you have a name and need the `item` path that the other endpoints take. It
-        reads citations of every kind (`2006 c. 46`, `22 & 23 Geo. 5 c. 4`, `S.I. 2015/1810`,
-        `S.S.I. 2002/59`, `S.I. 2020/16 (W. 7)`, `S.R. 1997 No. 12`, `2018 asp 8`), titles, with
-        or without the year, and paths and addresses of legislation.gov.uk, and a provision
-        before them (`section 3 of`, `reg. 4 of`) or after. It does not search: `candidates`
-        are items that have that citation or title, and `ambiguous` says that there are several
-        (a title without a year, or a citation that fits several types). If none has it,
-        `resolved` is false and any candidates are `search` matches from the title search, which
-        are not what was asked for.
+        Use it, not a search, when you have a citation or exact title and need the `item` path that
+        the other endpoints take: `2006 c. 46`, `22 & 23 Geo. 5 c. 4`, `S.I. 2015/1810`, `S.S.I.
+        2002/59`, `S.I. 2020/16 (W. 7)`, `S.R. 1997 No. 12`, `2018 asp 8`, `Children Act 1989`, or
+        an address, optionally with a provision (`section 3 of ...`). `candidates` have that
+        citation or title; `ambiguous` means that several do (a title without a year, a citation
+        that fits several types): choose by `year` and `type`. If none has it, `resolved` is false,
+        and candidates with `how` `search` are near matches, not what was asked for. Pre-1963 Acts
+        have regnal paths (`ukpga/Geo5/22-23/4`).
         """
         return await resolve.resolve(q, catalogue, searcher, documents, limit=limit)
 
@@ -425,20 +509,16 @@ def _routes(app: FastAPI) -> None:
             ),
         ] = False,
     ) -> schemas.ItemMetadata:
-        """Returns everything about an item except its text: metadata, dates, extent, status.
+        """Returns everything about an item except its text.
 
-        `currency` says whether the item as a whole is in force, and how that is known: from the
-        status or end date of the whole text, from the `(repealed ...)` or `(revoked)` that the
-        site adds to the title of an item that has ended, or from its provisions. Its `in_force` is
-        null for an item as made or as enacted, or a copy of a PDF, unless the title shows that it
-        has ended: the later changes of those are not known.
-
-        For secondary legislation it also says which Acts and instruments, and which of their
-        provisions, the enacting text names as the source of its powers (`made_under`).
-
-        The effects that have not yet been applied to the text (amendments by other legislation)
-        are counted in `unapplied_effects_count` and listed in `unapplied_effects` only with
-        `effects=true`: an Act that has been amended a lot has hundreds of them.
+        Includes `source`, `has_text` (false: no text here), dates, `extent` and `status` of the
+        whole item, and `currency`: whether the item as a whole is in force, and how that is known.
+        `revised` false means the text is as made, with no later changes applied. For an instrument,
+        `made_under` names the Acts, instruments and provisions its enacting text says it is made
+        under (about 90% of instruments; incomplete where the parent is not held or the text names
+        none). `unapplied_effects` are changes the site has recorded but not yet applied to the text
+        (not the same as not in force): they are counted in `unapplied_effects_count` and listed
+        only with `effects=true`, as an amended Act has hundreds. Only the latest version is held.
         """
         document = await _load(documents, item)
         values = {name: getattr(document, name) for name in LegislationMetadata.model_fields}
@@ -459,12 +539,11 @@ def _routes(app: FastAPI) -> None:
         responses={200: {"content": {"application/xml": {}, "application/pdf": {}}}},
     )
     async def original(item: _ITEM, documents: _DOCUMENTS) -> Response:
-        """Returns the file that the item was made from, as it was downloaded.
+        """Returns the file the item was made from: its CLML, or its PDF if it has no CLML text.
 
-        That is the CLML (`application/xml`) of an item that has text, and the PDF
-        (`application/pdf`) of one that has none, whose text is then read from the PDF. The
-        `source` of the metadata says which, and a provision's `page` is its page in the PDF. The
-        file is untrusted data, served so that it is never run or sniffed.
+        Use it to check a PDF-sourced item (`source` `pdf_text` or `pdf_vision`): open the PDF at
+        the provision's `page`. It is the latest version, not the as-enacted one. The file is
+        untrusted data, served so that it is never run or sniffed.
         """
         path = _path(item)
         try:
@@ -486,15 +565,25 @@ def _routes(app: FastAPI) -> None:
 
     @app.get("/legislation/contents", tags=["legislation"])
     async def contents(
-        item: _ITEM, documents: _DOCUMENTS, level: Annotated[int, Query(ge=0, le=7)] = 1
+        item: _ITEM,
+        documents: _DOCUMENTS,
+        level: Annotated[
+            int,
+            Query(
+                ge=0,
+                le=7,
+                description="The deepest level shown: 0 containers only, 1 adds sections or articles.",
+            ),
+        ] = 1,
     ) -> schemas.Contents:
         """Returns the structure of an item: its parts, chapters, schedules and provisions.
 
-        `level` is the deepest numbered provision shown: 1 gives sections or articles, 0 only the
-        containers. A large Act's structure is hundreds of kilobytes, so for one part of it give
-        that part's URI as `item` (`.../part/2`, `.../schedule/1`): the structure below it is
-        returned. A provision that has concurrent variants for other extents, which share a URI,
-        is listed once for each, with its `extent` and the `variant` suffix that selects it
+        Read this before the text of a large Act. Each node has its `uri` (for
+        `/legislation/provisions`), `extent`, `status` and `in_force`. `level` is the deepest
+        numbered provision shown (default 1: sections or articles; 0 only the containers). A large
+        Act's structure is hundreds of kilobytes: give a part's or schedule's URI as `item`
+        (`.../part/2`) for the structure below it only. A provision with concurrent versions for
+        other extents is listed once for each, with its `extent` and `variant` suffix
         (`.../section/34/scotland`).
         """
         document = await _load(documents, item)
@@ -508,12 +597,13 @@ def _routes(app: FastAPI) -> None:
 
     @app.get("/legislation/text", tags=["legislation"])
     async def text(item: _ITEM, documents: _DOCUMENTS, format: _FORMAT = "text") -> schemas.Text:
-        """Returns the whole text of an item. A long Act is several megabytes.
+        """Returns the whole text of an item. A long Act is megabytes.
 
-        If `item` is the URI of a provision, a part or a schedule, only its text is returned, with
-        that of everything below it, as `/legislation/provisions?uri=` has it. A provision with
-        concurrent variants for other extents gives all of them, each under its extent; a suffix
-        (`.../section/34/scotland`) chooses one.
+        Do not use it to answer a question about a section: find it with `/provisions/search`, list
+        the structure with `/legislation/contents`, and read it with `/legislation/provisions`. If
+        `item` is the URI of a provision, part or schedule, only that text is returned, as
+        `/legislation/provisions?uri=` has it. A provision with concurrent versions gives all of
+        them, each under its extent; a suffix (`.../section/34/scotland`) chooses one. See `format`.
         """
         document = await _load(documents, item)
         address = _address(item)
@@ -542,7 +632,7 @@ def _routes(app: FastAPI) -> None:
         documents: _DOCUMENTS,
         item: Annotated[
             str | None,
-            Query(description="Needed with `number`. A provision's URI is read as `uri`."),
+            Query(description="The item, with `number`. A provision's URI here is read as `uri`."),
         ] = None,
         uri: Annotated[
             str | None,
@@ -551,8 +641,7 @@ def _routes(app: FastAPI) -> None:
                     "A provision's URI, such as `.../id/ukpga/2018/12/section/3`. A version,"
                     " language or format suffix (`/enacted`, `/2020-01-01`, `/welsh`,"
                     " `/data.xml`) is ignored: the latest version is returned. A suffix of"
-                    " regions (`/scotland`, `/england+wales`) chooses between concurrent"
-                    " variants."
+                    " regions (`/scotland`, `/england+wales`) chooses a concurrent variant."
                 )
             ),
         ] = None,
@@ -560,43 +649,53 @@ def _routes(app: FastAPI) -> None:
             str | None,
             Query(
                 description=(
-                    "A provision number, such as `3A`, or a label such as `Schedule 2` or `Part 3`."
+                    "A provision number such as `3A`, or a label such as `Schedule 2` or `Part 3`."
+                    " A bare number also matches the paragraph of every schedule: add `part=body`."
                 )
             ),
         ] = None,
-        level: Annotated[int | None, Query(ge=1, le=7, description="With `number`.")] = None,
+        level: Annotated[
+            int | None,
+            Query(
+                ge=1,
+                le=7,
+                description="With `number`: the level (1 sections, 2 sub-sections) across the item.",
+            ),
+        ] = None,
         part: Annotated[
             schemas.PartName | None,
+            Query(description="With `number`: only provisions in this part of the document."),
+        ] = None,
+        children: Annotated[
+            bool, Query(description="Include the sub-provisions, with their text and notes.")
+        ] = True,
+        commentaries: Annotated[
+            bool,
             Query(
                 description=(
-                    "With `number`: only provisions in this part of the document. `body` leaves"
-                    " out the schedules, where `3` also finds paragraph 3 of each."
+                    "List the notes that the text cites (amendments, commencement, modifications)."
+                    " `false` makes the response much smaller."
                 )
             ),
-        ] = None,
-        children: Annotated[bool, Query(description="Include the text of sub-provisions.")] = True,
-        commentaries: Annotated[
-            bool, Query(description="List the notes that the text cites (amendments and so on).")
         ] = True,
         format: _FORMAT = "text",
     ) -> list[schemas.Provision]:
-        """Returns provisions of an item by URI, or by number.
+        """Returns provisions of an item, by URI or by number, with their text.
 
-        A number can match more than one provision (section 3, and paragraph 3 of a schedule), so
-        a list is returned, in document order, each with the headings above it. `part=body` asks
-        for the sections only, and `part=schedule` for the paragraphs. A container is found by
-        its label, `Schedule 2` or `Part 3`, and comes with everything below it: `children=false`
-        gives only its heading. A sub-provision is read by its URI (`.../section/3/2`). The
-        introduction of an item, which is its preamble or the enabling powers of an instrument,
-        is at `<item URI>/introduction`. A number does not match the paragraphs of a note that
-        the instrument prints (its explanatory note, or its note as to earlier commencement
-        orders), which are notes and not provisions; a URI does. Provisions that have concurrent
-        variants for other extents share a URI, and are all returned, each with its `extent` and
-        `variant`.
+        Use `uri=` (`.../id/ukpga/2018/12/section/3`, `.../section/3/2`,
+        `.../schedule/2/paragraph/4`) for one provision. `number=` can match several (section 3, and
+        paragraph 3 of every schedule), so a list comes back in document order: `part=body` asks for
+        the sections only; `level=2` returns that level of the whole item, which can be hundreds of
+        kilobytes. A container is found by its label, `Schedule 2` or `Part 3`, and comes with
+        everything below it: `children=false` gives its heading only. The preamble or enabling
+        powers of an item are at `<item URI>/introduction`. A number does not match the paragraphs
+        of a note that an instrument prints (those are notes, not provisions); a URI does.
+        Provisions with concurrent versions for other extents share a URI and are all returned, each
+        with its `extent` and `variant`.
 
-        `in_force` says whether a provision is in force today, from its `status`, `start` and
-        `end`. `commentaries` lists the notes that its text cites, which are how and by what it
-        was amended, commenced or modified: the plain-text format shows none of them.
+        `in_force` says whether a provision is in force today. `commentaries` are the notes that its
+        text cites, which say how, when and by what it was amended, commenced or modified: plain
+        text shows none of them. Check `source` before relying on a PDF copy.
         """
         if uri is None and number is None and item is not None and _address(item).uri:
             uri = item
@@ -646,11 +745,11 @@ def _routes(app: FastAPI) -> None:
     ) -> schemas.ExplanatoryNotes:
         """Lists the notes of an item: explanatory notes, memoranda, policy or executive notes.
 
-        They are the notes published apart from the item, and the notes that an instrument prints
-        after its own text (form `instrument`: its explanatory note, and a note as to earlier
-        commencement orders). An item has none, one or several. Each says what it was read from, whether it has text,
-        how many of its passages are linked to a provision of the item, and where to read it. An
-        item that is not in the index is a `404`; one that has no notes has an empty list.
+        They are published apart from the item, or printed by an instrument after its text (form
+        `instrument`). An item has none, one or several. Each says what it was read from, whether it
+        has text, how many passages are linked to a provision, and where to read it. Notes are not
+        law and describe the item as enacted. 404 if the item is not in the index; an empty list if
+        it has no notes, which does not show that nothing explains it.
         """
         path = await catalogue.canonical(_path(item))
         records = await explanatory_notes.of_item(path)
@@ -674,7 +773,8 @@ def _routes(app: FastAPI) -> None:
             Query(description="A provision's URI, such as `.../id/ukpga/2018/12/section/3`."),
         ] = None,
         number: Annotated[
-            str | None, Query(description="A provision number, such as `3A`.")
+            str | None,
+            Query(description="A provision number, such as `3A`; it also matches schedules."),
         ] = None,
         level: Annotated[int | None, Query(ge=1, le=7, description="With `number`.")] = None,
         mentions: Annotated[
@@ -684,16 +784,16 @@ def _routes(app: FastAPI) -> None:
     ) -> list[schemas.ProvisionExplanatoryNotes]:
         """Returns the passages of the item's notes that explain a provision.
 
-        The provision is chosen as for `/legislation/provisions`. A passage explains it if its
-        heading names it (`title`), or names the part, chapter or schedule that holds it
-        (`container`); with `mentions` the passages whose text cites it are included too
-        (`mention`). Passages are grouped by note. Notes describe the Act as enacted, and a
-        passage is linked to a provision only where the note cites or names it. An empty result
-        is therefore not evidence that the provision is unexplained: the response says if the item
-        has notes that are not linked to it. It also gives the provision's `status`, `start`,
-        `end` and the amendments that change it as a whole (`changes`), and `hint` says if the
-        provision has been repealed, omitted, inserted, substituted or amended since, in which
-        case the notes do not describe it as it is now.
+        The provision is chosen as for `/legislation/provisions`; prefer `uri=`, as `number=` also
+        matches schedule paragraphs. A passage explains it if its heading names it (`title`) or the
+        part, chapter or schedule that holds it (`container`); with `mentions` the passages whose
+        text cites it are included (`mention`). Notes describe the Act as enacted and are linked to
+        a provision only where they name or cite it, so an empty result is not evidence that the
+        provision is unexplained: `hint` says if the item has notes that are not linked to it (those
+        of instruments are not linked to provisions: read them with `/legislation/notes/text`).
+        `hint` also says if the provision has been repealed, omitted, inserted, substituted or
+        amended since, so that the notes do not describe it as it is now; `status`, `start`, `end`
+        and `changes` give the details.
         """
         if uri is None and number is None:
             raise HTTPException(422, "give a `uri` or a `number`")
@@ -762,7 +862,7 @@ def _routes(app: FastAPI) -> None:
     async def legislation_explanatory_notes_text(
         note: _NOTE, explanatory_notes: _EXPLANATORY_NOTES, format: _FORMAT = "text"
     ) -> schemas.ExplanatoryNoteText:
-        """Returns the whole text of a note, rendered from its parsed form.
+        """Returns the whole text of a note, which can be hundreds of KB: a passage is cheaper.
 
         A PDF that has no usable text layer has no text and gets a 409: read its file from
         `/legislation/notes/original`, or the addresses in `urls`.
@@ -804,12 +904,11 @@ def _routes(app: FastAPI) -> None:
     async def legislation_explanatory_notes_original(
         note: _NOTE, explanatory_notes: _EXPLANATORY_NOTES
     ) -> Response:
-        """Returns the file that a note was read from, as it was downloaded.
+        """Returns the file that a note was read from, as downloaded: XML or PDF.
 
-        That is the XML (`application/xml`) or the PDF (`application/pdf`). A note that the
-        instrument prints was read from the item's own file, which is returned, as for
-        `/legislation/original`. An HTML note is several pages, which are not served: the response is JSON that lists their addresses on
-        legislation.gov.uk. The PDF is untrusted data, served so that it is never run or sniffed.
+        For a note an instrument prints it is the item's own file. An HTML note is several pages,
+        which are not served: the response is JSON listing their addresses on legislation.gov.uk.
+        The file is untrusted data, served so that it is never run or sniffed.
         """
         record = await explanatory_notes.record(note)
         if record is None:
@@ -858,17 +957,13 @@ def _routes(app: FastAPI) -> None:
     ) -> schemas.Definitions:
         """Returns the terms that an item defines, where its markup marks them.
 
-        Only terms that the source marks up are listed, and how much it marks varies. Acts of the
-        Scottish Parliament mark nearly all of their definitions, UK Acts mark many (the Equality
-        Act 2010 has 187 entries, the Data Protection Act 2018 299, the Companies Act 2006 467),
-        and many statutory instruments mark few or none. Some definitions are not marked, and a
-        term that an item inserts into another Act in a quoted amendment is not listed. So a term
-        that is not listed may still be defined: `interpretation` says where the item's
-        interpretation provisions are, including a schedule that indexes the defined expressions
-        (such as Schedule 8 of the Companies Act 2006). Each entry gives the paragraph that holds
-        the term, and the provision it is in; a definition that goes on in sub-paragraphs has
-        those in the provision's text. A term defined for several purposes has an entry for each.
-        Whole lists are large (up to 124 KB), so ask for the `term` that is wanted.
+        Use `term=` to ask for one: whole lists are large (up to 124 KB). Only terms that the source
+        marks up are listed, and how much it marks varies: Scottish Acts mark nearly all, UK Acts
+        many, and many instruments few or none; a term inserted by an amendment is not listed. So a
+        term that is not listed may still be defined: `interpretation` says where the item's
+        interpretation provisions are, including a schedule that indexes the defined expressions.
+        Each entry has the paragraph that holds the term; a definition that goes on in
+        sub-paragraphs has those in the provision's text.
         """
         document = await _load(documents, item)
         found = outline.definitions(document)

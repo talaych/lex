@@ -489,31 +489,64 @@ class LegislationMetadata(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: LegislationId
-    classification: Classification
+    classification: Classification = Field(
+        description=(
+            "`category` (`primary`, `secondary`, `euretained`) and `status`: `final` is the"
+            " item as made or enacted, `revised` has the site's later changes applied."
+        )
+    )
     # The year in the metadata, which for an item with a regnal-year id is still a calendar year.
     # None when the metadata gives none that is valid and the id has none either.
-    year: int | None = None
+    year: int | None = Field(None, description="The calendar year, also for a regnal-era Act.")
     number: str
-    alt_numbers: list[AlternativeNumber] = Field(default_factory=list)
+    alt_numbers: list[AlternativeNumber] = Field(
+        default_factory=list, description="Numbers in other series, such as `W. 2` or `S. 59`."
+    )
     isbn: str | None = None
     # CLML `DepartmentCode`: the department's domestic serial number, printed on the first page
     # of secondary legislation.
     department_code: str | None = None
 
     title: str
-    description: str | None = None  # the long title
+    description: str | None = Field(None, description="The long title.")
     subjects: list[str] = Field(default_factory=list)
     language: str = "en"
 
-    version: VersionInfo
-    dates: Dates = Field(default_factory=Dates)
-    extent: Extent | None = None  # the document's overall extent
+    version: VersionInfo = Field(
+        description=(
+            "The version held, which is the latest: `label` is `enacted`, `made` or `adopted` for"
+            " the original, else the date the current text is valid from."
+        )
+    )
+    dates: Dates = Field(
+        default_factory=Dates,
+        description="`enacted` or `made`, `laid` and `coming_into_force`, as the source has them.",
+    )
+    # The document's overall extent.
+    extent: Extent | None = Field(
+        None,
+        description=(
+            "Where the item as a whole extends, the union of its provisions' extents: read a"
+            " provision's own `extent`. Null is unknown, not UK-wide."
+        ),
+    )
     # CLML root `Status`: why the document as a whole is not in force, e.g. repealed. Empty when
     # the root states none. It is not the `DocumentStatus` of the classification. Written to JSON
     # in sorted order.
-    status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = frozenset()
-    territorial_application: Extent | None = None  # the territories it applies in, if stated
-    modified: dt.date | None = None  # when legislation.gov.uk last changed the record
+    status: Annotated[frozenset[Status], PlainSerializer(sorted, when_used="json")] = Field(
+        frozenset(),
+        description=(
+            "Why the whole text is not in force (`Repealed`...), if the source says: empty does"
+            " not show that it is in force. See `currency`."
+        ),
+    )
+    # The territories it applies in, if stated.
+    territorial_application: Extent | None = Field(
+        None, description="Where the item applies, if stated: not the same as `extent`."
+    )
+    modified: dt.date | None = Field(
+        None, description="When legislation.gov.uk last changed its record."
+    )
     related: list[Related] = Field(default_factory=list)
     associated: list[AssociatedDocument] = Field(default_factory=list)
     unapplied_effects: list[Effect] = Field(default_factory=list)
@@ -535,8 +568,18 @@ class LegislationMetadata(BaseModel):
     # have the name of the element in front, such as `Primary.id` or `Footnotes.lang`.
     attrs: dict[str, str] = Field(default_factory=dict)
 
-    source: Source
-    has_text: bool  # false when the source holds metadata only (e.g. a PDF-only item)
+    source: Source = Field(
+        description=(
+            "What the text was made from: `kind` `clml`, `pdf_text` or `pdf_vision` (a model's"
+            " transcription; `transcriber`), `retrieved_at`, and for a PDF `ocr_layer`, whether"
+            " its text is recognition over scanned images. A PDF copy has no extent, dates,"
+            " status or notes and may contain errors."
+        )
+    )
+    # False when the source holds metadata only (e.g. a PDF-only item).
+    has_text: bool = Field(
+        description="False if the source holds metadata only: the item has no text here."
+    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
