@@ -38,7 +38,7 @@ _ROMAN_SECTION = re.compile(
     r"\s*[—–-]*\s*(?=\S|$)"
 )
 _ROMAN = {"i": 1, "v": 5, "x": 10}
-_CAPITAL_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500}
+_CAPITAL_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
 
 def read_label(text: str, *, roman: bool = False) -> Label | None:
