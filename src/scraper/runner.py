@@ -37,8 +37,11 @@ from utils.blobs import RawStore
 
 log = logging.getLogger(__name__)
 
-# Items claimed for each worker at a time.
+# Items claimed for each worker at a time, and the fewest items claimed at a time. A claim has to
+# pass over the items that are not pending, and that can take far longer than the work on a few
+# dozen items, so a batch is large enough to make the wait for a claim small next to the work.
 _BATCH_PER_WORKER = 8
+_MIN_BATCH = 480
 
 
 class _RunContext:
@@ -254,7 +257,7 @@ class Runner:
         try:
             with ThreadPoolExecutor(workers) as pool:
                 while limit is None or done < limit:
-                    size = _BATCH_PER_WORKER * workers
+                    size = max(_BATCH_PER_WORKER * workers, _MIN_BATCH)
                     batch = claim(size if limit is None else min(size, limit - done))
                     if not batch:
                         break
