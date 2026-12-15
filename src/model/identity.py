@@ -24,6 +24,9 @@ _YEAR = re.compile(r"^\d{4}$")
 # `12-13-14` for a session that spanned three regnal years).
 _REIGN = re.compile(r"^[A-Za-z][A-Za-z0-9&]*$")
 _REGNAL_YEARS = re.compile(r"^\d+(?:-\d+)*$")
+# An Act of the Old Scottish Parliament carries a session between its calendar year and its number
+# (`aosp/1540/SessDec3/10`): the word `Sess`, the month and the day the session began.
+_SESSION = re.compile(r"^Sess[A-Za-z]+\d+$")
 # A number is letters and digits (`12`, `xxvii`, `011079768X`). A name is a word that starts with a
 # letter and may be hyphenated (`teu`, `eea-agreement`).
 _NUMBER = re.compile(r"^[A-Za-z0-9]+$")
@@ -43,8 +46,8 @@ class LegislationId(BaseModel):
     It is the same for every version and language of the item.
 
     `year` is the path segment or segments as they appear in the `/id/` URI. It is a calendar
-    year (`2018`), or for early Acts a regnal form (`Geo5/22-23`). `number` is the chapter or
-    registered number.
+    year (`2018`), a calendar year and a session (`1540/SessDec3`), or for early Acts a regnal
+    form (`Geo5/22-23`). `number` is the chapter or registered number.
 
     An item of a type that the registry marks as identified by name (the EU treaties) has no year
     and no number. Its `year` is empty and its `number` holds the name, as in `eut/teu`.
@@ -62,8 +65,8 @@ class LegislationId(BaseModel):
 
         Any host, version, language, format or provision suffix is ignored, as are a query string
         and a fragment. The first segment must be a registered type code. What follows is a
-        calendar year and a number, a reign, a regnal-year range and a number, or (for a type
-        identified by name) a name.
+        calendar year and a number, a calendar year, a session and a number, a reign, a
+        regnal-year range and a number, or (for a type identified by name) a name.
 
         Args:
             value: A URI or path such as `http://www.legislation.gov.uk/id/ukpga/2018/12`,
@@ -83,7 +86,19 @@ class LegislationId(BaseModel):
             code, rest = parts[0], parts[1:]
             if REGISTRY[code].slug_id and rest and _NAME.match(rest[0]):
                 return cls(type=code, number=rest[0])
-            if len(rest) >= 2 and _YEAR.match(rest[0]) and _NUMBER.match(rest[1]):
+            if (
+                len(rest) >= 3
+                and _YEAR.match(rest[0])
+                and _SESSION.match(rest[1])
+                and _NUMBER.match(rest[2])
+            ):
+                return cls(type=code, year=f"{rest[0]}/{rest[1]}", number=rest[2])
+            if (
+                len(rest) >= 2
+                and _YEAR.match(rest[0])
+                and _NUMBER.match(rest[1])
+                and not _SESSION.match(rest[1])
+            ):
                 return cls(type=code, year=rest[0], number=rest[1])
             if (
                 len(rest) >= 3

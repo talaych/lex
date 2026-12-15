@@ -716,20 +716,22 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Purpose**: Accept the identity of every real item, including pre-1963 regnal ones, and refuse paths that are not items. A failure rejects the whole document (M-01).
 - **The rule**: The host, a leading `id/`, a query and a fragment are removed and the path is split on `/`. The first segment must be a registered type (D-41). The rest is tested by position.
   - For a type identified by name, a name is the identity (M-44).
-  - A four-digit second segment and an alphanumeric third segment give `type/YYYY/number`.
+  - A four-digit second segment and an alphanumeric third segment that is not a session word give `type/YYYY/number`.
+  - A four-digit second segment, a session word (`Sess`, then letters and digits) and an alphanumeric number give `type/YYYY/session/number`. `year` is `YYYY/session`, as in `aosp/1540/SessDec3/10`.
   - Otherwise three more segments give `type/reign/years/number`. The reign is any word that starts with a letter and holds letters and digits. The years are a number or two joined by a hyphen. The number is alphanumeric. `year` is `reign/years`.
 
   Segments after the number (a provision path, a version, `made`) are ignored. Nothing else parses.
 - **Basis**: B for the shapes, which follow the guide's identifier section and the data. D for the reign test, which accepts any letter-initial word instead of a list of monarchs.
 - **Premises**:
-  1. An item identifier has one of the three shapes (Observed: every item-shaped `/id/` reference in the downloaded data parses, apart from five `eud` references that fail the type check in D-41. The data holds 180,659 distinct references, most of them effect ids and listing paths).
+  1. An item identifier has one of the four shapes (Observed: every item-shaped `/id/` reference in the downloaded data parses, apart from five `eud` references that fail the type check in D-41. The data holds 180,659 distinct references, most of them effect ids and listing paths).
   2. A reign is a letter-initial alphanumeric word (Observed: `Geo5`, `Edw8and1Geo6`, `Cha2Sess4`, `Anne`).
   3. A number is letters and digits (Observed in the references above, including roman numerals and ISBNs such as `011079768X`).
   4. The input is an item identifier and no other path whose type is registered and whose shape fits (Unverified).
+  5. A session after a calendar year is the word `Sess` followed by letters and digits (Observed: `SessDec3` and `SessMar14`, the sessions of the three Acts that the `aosp` feed for 1540 lists; no other calendar year is followed by a session).
 - **Necessity**: **Yes.** Some test is necessary to tell `ukpga/Geo5/22-23/4` from a non-item. A positional test needs no vocabulary, so it covers reigns that have not been seen. The type check (D-41) and the number pattern keep it from accepting arbitrary paths.
-- **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds, and the rule is looser than the schema in three ways. Every observed item identity is read, including the two Acts of the Irish Parliament with a session in the reign (`aip/Cha2Sess4/14-15/3`). Paths that are not items are refused: `ukpga/2018/data.feed`, `changes/2018/12`, `ukpga/2018`. `ukpga/Foo/1/2` is accepted as a regnal identity. `\d` matches non-ASCII digits, so `ukpga/٢٠١٨/12` is accepted with the year `٢٠١٨`. The `$` anchor admits a trailing newline, so a year of `2018` followed by a newline is accepted. None of these occurs in the data.
+- **Sufficiency**: **Qualified yes.** It holds only if premises 4 and 5 hold, and the rule is looser than the schema in three ways. Every observed item identity is read, including the two Acts of the Irish Parliament with a session in the reign (`aip/Cha2Sess4/14-15/3`) and the three Acts of the Old Scottish Parliament of 1540 with a session after the year (`aosp/1540/SessDec3/10`). Paths that are not items are refused: `ukpga/2018/data.feed`, `changes/2018/12`, `ukpga/2018`. `ukpga/Foo/1/2` is accepted as a regnal identity. `\d` matches non-ASCII digits, so `ukpga/٢٠١٨/12` is accepted with the year `٢٠١٨`. The `$` anchor admits a trailing newline, so a year of `2018` followed by a newline is accepted. None of these occurs in the data.
 - **Evidence**: Direct calls give the results above. The two `aip` documents and all five `eut` documents of the sample convert.
-- **Rating**: Conditional (premise 4).
+- **Rating**: Conditional (premises 4 and 5).
 - **Status**: **Open.** The calendar-year pattern in `identity` is `^\d{4}$`, and `[0-9]{4}` with an end-of-string anchor is not used.
 
 #### M-04 Which root attributes are read, kept, left out and reported
