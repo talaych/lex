@@ -209,4 +209,12 @@ MIGRATIONS: tuple[str, ...] = (
         ADD COLUMN notes_records_embedded integer,
         ADD COLUMN notes_tokens_embedded bigint;
     """,
+    """
+    -- The items whose parse is pending because their source or transcript is not the one that was
+    -- parsed, which are few next to the items that have been parsed: a claim reads this index and
+    -- not the whole of `item_parse_pending`.
+    CREATE INDEX IF NOT EXISTS item_parse_unparsed ON item (failures, fetched_at, path)
+        WHERE source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)
+            AND parsed_hash IS DISTINCT FROM source_hash;
+    """,
 )

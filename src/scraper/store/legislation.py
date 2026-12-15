@@ -64,7 +64,9 @@ class LegislationState(StateBase):
 
         An item is pending if its `source_hash` is not the one that was parsed, or it was parsed
         with another version. An item with a PDF waits until the transcribe stage has decided how
-        the PDF is read. The items are leased until `release`, or until the lease runs out.
+        the PDF is read. The items whose source is new are claimed first, from a small index, and
+        those that only need the new version after them. The items are leased until `release`, or
+        until the lease runs out.
 
         Args:
             scope: Only items in scope.
@@ -72,16 +74,27 @@ class LegislationState(StateBase):
             limit: The most items to claim.
 
         Returns:
-            The claimed records, those that have failed least first and then the oldest fetched.
+            The claimed records, in each of the two groups those that have failed least first and
+            then the oldest fetched.
         """
-        return self._claim(
-            "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
-            " AND (parsed_hash IS DISTINCT FROM source_hash OR parsed_with IS DISTINCT FROM %s)",
-            [parse_version],
+        ready = "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
+        claimed = self._claim(
+            f"{ready} AND parsed_hash IS DISTINCT FROM source_hash",
+            [],
             "fetched_at",
             scope,
             limit,
         )
+        if len(claimed) < limit:
+            claimed += self._claim(
+                f"{ready} AND parsed_hash IS NOT DISTINCT FROM source_hash"
+                " AND parsed_with IS DISTINCT FROM %s",
+                [parse_version],
+                "fetched_at",
+                scope,
+                limit - len(claimed),
+            )
+        return claimed
 
     def claim_transcribe(
         self, scope: Scope, policy: str, limit: int, *, redo_for: str | None = None
