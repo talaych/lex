@@ -10,13 +10,15 @@ A query is read as one of these, in order:
 * a path or a legislation.gov.uk address, such as `ukpga/2006/46` (`path`);
 * a citation (`citation`): a chapter (`2006 c. 46`, `22 & 23 Geo. 5 c. 4`, `c. 46 of 2006`,
   `2016 c. 5 (N.I.)`), a serial number (`S.I. 2015/1810`, `SSI 2002 No. 59`, `S.I. 2020/16 (W. 7)`,
-  `S.R. 1997 No. 12`), or a type code (`2018 asp 8`, `2014 anaw 5`);
+  `S.R. 1997 No. 12`), a type code (`2018 asp 8`, `2014 anaw 5`), or an EU act (`Regulation (EU)
+  2016/679`, `Regulation (EC) No 1907/2006`, `Directive 2000/78/EC`);
 * a title (`title`), compared without case, punctuation, a leading `the` or the suffix that the
   site adds to a repealed or revoked item, and with or without its year.
 
 Any of these can start with the provision it names (`section 3 of`, `reg. 4 of`) or end with it
 (`Children Act 1989 s. 17`). If nothing matches exactly, the title search is run and its results
-are returned as `search` matches, which are not a resolution.
+are returned as `search` matches, which are not a resolution. A candidate of which the index holds
+no provision text says so in its `note`.
 """
 
 from __future__ import annotations
@@ -233,6 +235,15 @@ _CODED = re.compile(
     rf"|(?P<code2>{_CODES})\s*(?P<year2>{_YEAR})\s*/?\s*(?P<number2>\d+)"
     rf"|(?P<code3>{_CODES})\s*(?P<number3>\d+)\s*of\s*(?P<year3>{_YEAR}))$"
 )
+# An EU act: the kind, perhaps the body that made it, and a number and a year in either order.
+_EU_TYPES = {"regulation": ("eur",), "directive": ("eudr",), "decision": ("eudn",)}
+_EU_CITATION = re.compile(
+    r"^(?:(?:council|commission|european parliament and (?:of )?(?:the )?council)\s+)*"
+    r"(?:(?:delegated|implementing)\s+)?(?P<kind>regulation|directive|decision)\s*"
+    r"(?:\(\s*(?:eu|ec|eec|euratom|eaec|ecsc)\s*\)\s*)?(?:no\s*)?"
+    r"(?P<first>\d{1,4})\s*/\s*(?P<second>\d{1,4})(?:\s*/\s*(?:eu|ec|eec|euratom|eaec))?$"
+)
+_EEA_RELEVANCE = re.compile(r"\(text with eea relevance\)")
 _CHAPTER = r"(?P<marker>c|ch|chapter|cap|no)(?:\s+|(?=\d))"
 _NUMERAL = r"(?P<number>\d+|(?<=\s)[ivxlc]+)"
 _CHAPTER_LAST = re.compile(rf"^(?P<before>.+?)\s*\b{_CHAPTER}{_NUMERAL}$")
@@ -315,6 +326,8 @@ def _read_citation(text: str, found: Snapshot) -> Reading | None:
     serial = _SERIAL.match(t) or _SERIAL_OF.match(t)
     if serial and (serial.re is _SERIAL_OF or serial["series"] or serial["sep"]):
         return _read_serial(found, serial, welsh, irish, northern)
+    if eu := _read_eu(t, found):
+        return eu
     if match := _CODED.match(t):
         code = match["code"] or match["code2"] or match["code3"]
         year = match["year"] or match["year2"] or match["year3"]
@@ -327,6 +340,36 @@ def _read_citation(text: str, found: Snapshot) -> Reading | None:
     if chapter := _CHAPTER_LAST.match(t) or _CHAPTER_FIRST.match(t):
         return _read_chapter(found, chapter, northern)
     return None
+
+
+def _is_year(digits: str) -> bool:
+    """Tells whether digits can be the year of an EU act: four digits of the 1900s or 2000s, or two."""
+    return len(digits) == 2 or len(digits) == 4 and digits[:2] in ("19", "20")
+
+
+def _read_eu(t: str, found: Snapshot) -> Reading | None:
+    """Reads the citation of an EU act, or returns None if the text is not one.
+
+    The year is first in a directive, a decision and a regulation of 2015 or later, and last in a
+    regulation before that, where an old one has a year of two digits. As either order can be
+    written, both are looked up and the items that exist are the reading.
+    """
+    match = _EU_CITATION.match(_EEA_RELEVANCE.sub("", t).strip())
+    if not match:
+        return None
+    types = _EU_TYPES[match["kind"]]
+    first, second = match["first"], match["second"]
+    entries: list[Entry] = []
+    for year, number in ((first, second), (second, first)):
+        years = [int(year)] if len(year) == 4 else [1900 + int(year)] if len(year) == 2 else []
+        for y in years:
+            entries += [e for e in found.cited(types, y, str(int(number))) if e not in entries]
+    year_first = match["kind"] != "regulation" or (_is_year(first) and not _is_year(second))
+    year, number = (first, second) if year_first else (second, first)
+    year = year if len(year) == 4 else str(1900 + int(year))
+    return Reading(
+        entries, "citation", _label(types, year, number), unresolved=f"{types[0]}/{year}/{number}"
+    )
 
 
 def _read_serial(
@@ -553,6 +596,26 @@ def _exact(query: str, found: Snapshot) -> tuple[Reading | None, Provision | Non
     return None, provision, main
 
 
+_NO_TEXT = (
+    "the index holds no provision text for this item: its latest version is repealed or revoked "
+    "in full, or its source is metadata only; `GET /legislation/text?item=` says which"
+)
+
+
+async def _annotate(searcher: Searcher, candidates: list[Candidate]) -> list[Candidate]:
+    """Adds a note to each candidate of which the index holds no provision records."""
+    items = list({c.item for c in candidates})
+    if not items:
+        return candidates
+    held = await searcher.counts(
+        "item", Filters(items=items, kinds=["provision"]), limit=len(items)
+    )
+    for c in candidates:
+        if c.item not in held:
+            c.note = f"{c.note}; {_NO_TEXT}" if c.note else _NO_TEXT
+    return candidates
+
+
 async def resolve(
     query: str,
     catalogue: Catalogue,
@@ -584,7 +647,9 @@ async def resolve(
             resolved=True,
             ambiguous=len(entries) > 1,
             total=len(entries),
-            candidates=[candidate(e, reading.how) for e in entries[:limit]],
+            candidates=await _annotate(
+                searcher, [candidate(e, reading.how) for e in entries[:limit]]
+            ),
             provision=ref,
             detail=detail,
         )
@@ -624,7 +689,7 @@ async def resolve(
         resolved=False,
         ambiguous=False,
         total=0,
-        candidates=similar,
+        candidates=await _annotate(searcher, similar),
         provision=ref,
         detail="no item in the index has this title"
         + (
