@@ -130,7 +130,7 @@ class Filters(BaseModel):
     # `uri` and its `ancestors` to find the passages that explain it.
     notes: list[str] | None = None  # by note identity
     note_kinds: list[str] | None = None  # `explanatory_note`, `explanatory_memorandum`, ...
-    forms: list[str] | None = None  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`
+    forms: list[str] | None = None  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `no_english`
     has_text: bool | None = None  # note records: whether the note has text
     refs_title: list[str] | None = None  # passages whose heading names one of these record roots
     refs_inline: list[str] | None = None  # passages whose text cites one of these record roots

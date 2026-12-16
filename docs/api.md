@@ -212,6 +212,7 @@ A note is read from one of these forms, and `form` says which:
 - `en_xml`: the XML of the notes (Acts to about 2015, the Acts of the devolved legislatures and of Northern Ireland, and some Orders).
 - `en_html`: the pages of the notes (Acts from about 2016), one for each division.
 - `instrument`: the note an instrument prints after its text, from the item's own CLML or PDF. Its `note` is the URI of the note in the item (such as `.../id/uksi/2020/350/note`), and its one file is the item's own.
+- `no_english`: a note that the site has only in Welsh. It is kept as a record (`has_text` false) with no passages and no text, is found by its title, and `GET /legislation/notes/text` for it is 409.
 - `pdf_text` and `pdf_raw`: a PDF (the memoranda of statutory instruments, Scottish policy and executive notes, and the PDF of an Act's notes when the Act has no other form). A PDF with a text layer is read to text (`pdf_text`). One with no usable text layer is only held as a file (`pdf_raw`, `has_text` false): it has no passages and no text, is found by its title, and `GET /legislation/notes/text` for it is 409.
 
 A passage is the text under one heading, with its numbered paragraphs: the notes on one section, or one heading of an HTML note or of a PDF. The notes of a provision are found by the links that the passages hold, which are made best effort and differ by form (the full rules are in `index.md`):

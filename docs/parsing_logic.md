@@ -3461,11 +3461,11 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Rating**: Conditional.
 - **Status**: **Open.** Titles with no link are not recovered from their text. In the sample the titles of Northern Ireland Orders' memoranda are plain text (`Part II: ...`) with no link except on schedules, of which 1 of 5 resolved against the parent (it names the first schedule `schedule/n1`), and a few units have a title and no markup (11 of 828 in `ukpga/2006/46`). These were counted on the source documents, not on the output of the converter.
 
-#### N-11 A note in Welsh is refused
+#### N-11 A note in Welsh is kept as a record only
 
-- **Where**: `xml:_welsh`, `explanatory_notes.fetch:_find`.
+- **Where**: `xml:_welsh`, `explanatory_notes.fetch:_find`, `explanatory_notes.parse:_no_english`.
 - **Purpose**: Keep to the English text, and never merge two notes that share an identity.
-- **The rule**: The English route never returns Welsh. The Welsh variant is at `notes/welsh/data.xml` and has the `IdURI` of the English note, so a note is never keyed by its `IdURI` alone. The route is never requested, and a note whose `xml:lang` or `dc:language` is `cy` is refused. Welsh and bilingual PDFs are N-01.
+- **The rule**: The English route never returns Welsh. The Welsh variant is at `notes/welsh/data.xml` and has the `IdURI` of the English note, so a note is never keyed by its `IdURI` alone. The route is never requested, and a note whose `xml:lang` or `dc:language` is `cy` is not read: `xml:parse_xml` raises `WelshExplanatoryNoteError`. The parse stage catches it and keeps the note as a record with form `no_english`, `has_text` false and no body, with the address and hash of the file, as a PDF with no text layer is kept (N-01). It is an outcome and not a failure. Welsh and bilingual PDFs are N-01.
 - **Basis**: C.
 - **Evidence**: For `anaw/2019/1` the Welsh variant is 200, `xml:lang="cy"`, with the same `IdURI` as the English. `?language=cy` is ignored.
 - **Rating**: Sound.

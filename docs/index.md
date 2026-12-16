@@ -132,7 +132,7 @@ The record fields of the collection are the tuple `EXPLANATORY_NOTE_RECORD_FIELD
 | `kind` | keyword | both | `note` or `passage` |
 | `note` | keyword | both | the identity of the note: its address on the site, or of its PDF |
 | `note_kind` | keyword | both | `explanatory_note`, `explanatory_memorandum`, `policy_note`, `executive_note` or `earlier_orders_note` |
-| `form` | keyword | both | `en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument` (printed in the item) |
+| `form` | keyword | both | `en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `no_english` or `instrument` (printed in the item) |
 | `has_text` | bool | note | false for a file with no usable text |
 | `model`, `raw`, `urls` | | note | the hash of the stored parsed note, the hashes of its raw files, their addresses; a note of form `instrument` has no `model` and no `raw` |
 | `note_date`, `note_ocr_layer` | | note | the date of the note as the source gives it; whether a PDF's text is a recognition layer |

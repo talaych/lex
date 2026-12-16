@@ -63,7 +63,9 @@ EXPLANATORY_NOTE_RECORD_FIELDS: tuple[Field, ...] = (
     Field("kind", Indexed.KEYWORD),  # `note` or `passage`
     Field("note", Indexed.KEYWORD),  # the identity of the note: its address on the site
     Field("note_kind", Indexed.KEYWORD),  # `explanatory_note`, `explanatory_memorandum`, ...
-    Field("form", Indexed.KEYWORD),  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument`
+    Field(
+        "form", Indexed.KEYWORD
+    ),  # `en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `no_english`, `instrument`
     Field("has_text", Indexed.BOOL),  # note record: false for a file that has no usable text
     # Note record: the hash of the stored parsed note, and of the raw files it was made from. A
     # note of form `instrument` has neither.

@@ -671,8 +671,9 @@ class ExplanatoryNoteFilters(Filters):
         None,
         description=(
             "What the note was read from: `en_xml`, `en_html`, `pdf_text`, `pdf_raw` (a PDF"
-            " with no usable text layer, found by its title only), or `instrument` (printed in"
-            " the instrument itself)."
+            " with no usable text layer, found by its title only), `no_english` (a note the site"
+            " has only in Welsh, found by its title only), or `instrument` (printed in the"
+            " instrument itself)."
         ),
     )
     has_text: bool | None = Field(
@@ -698,7 +699,8 @@ class ExplanatoryNoteRef(BaseModel):
     note: str = Field(description="The identity of the note, which the other endpoints take.")
     kind: str | None = Field(None, description="`explanatory_note`, `explanatory_memorandum`...")
     form: str | None = Field(
-        None, description="`en_xml`, `en_html`, `pdf_text`, `pdf_raw` or `instrument`."
+        None,
+        description="`en_xml`, `en_html`, `pdf_text`, `pdf_raw`, `no_english` or `instrument`.",
     )
     title: str | None = None
 
@@ -709,7 +711,9 @@ class ExplanatoryNoteInfo(ExplanatoryNoteRef):
     date: dt.date | None = Field(
         None, description="The date the source gives; not reliably the publication date."
     )
-    has_text: bool = Field(description="False for a PDF with no usable text layer: a file only.")
+    has_text: bool = Field(
+        description="False for a note with no text: a PDF with no text layer or a Welsh note."
+    )
     ocr_layer: bool | None = Field(
         None, description="For a PDF: whether its text is a recognition layer over page images."
     )

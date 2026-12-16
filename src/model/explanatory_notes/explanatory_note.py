@@ -19,7 +19,8 @@ it came from:
   the provision of the item that it resolves to, if the item has one.
 
 An explanatory note is of the English text only. A note in Welsh, or a bilingual PDF, is not
-modelled.
+modelled. A note that the site has only in Welsh is a record with no text
+(`ExplanatoryNoteForm.NO_ENGLISH`), as a PDF with no text layer is.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ class ExplanatoryNoteForm(StrEnum):
     EN_HTML = "en_html"  # the static pages of the notes, one for each division
     PDF_TEXT = "pdf_text"  # a PDF, from its text layer
     PDF_RAW = "pdf_raw"  # a PDF that has no usable text layer, kept as a file with no text
+    # A note that the site serves only in Welsh, kept as a record with no text.
+    NO_ENGLISH = "no_english"
     # Printed in the instrument itself, after its text, and read with it from the item's own
     # source (its CLML or its PDF): see `model.explanatory_notes.instrument`.
     INSTRUMENT = "instrument"
@@ -136,9 +139,9 @@ class ExplanatoryNote(BaseModel):
     The keys of `refs` are passage keys (see `model.explanatory_notes.passages`, which defines
     them once).
 
-    `has_text` is false for a PDF with no usable text layer (`ExplanatoryNoteForm.PDF_RAW`), which
-    has an empty `body`. Such a note is a record that the file exists, with its address and hash,
-    and nothing else.
+    `has_text` is false for a PDF with no usable text layer (`ExplanatoryNoteForm.PDF_RAW`) and for
+    a note that has no English text (`ExplanatoryNoteForm.NO_ENGLISH`). Each has an empty `body`.
+    Such a note is a record that the file exists, with its address and hash, and nothing else.
     """
 
     model_config = ConfigDict(frozen=True)
