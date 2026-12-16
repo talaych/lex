@@ -88,20 +88,21 @@ _ITEM = Annotated[
 
 _DESCRIPTION = """\
 UK legislation as published on legislation.gov.uk: Acts, statutory instruments and other items,
-with EU-derived items being added. Not case law, guidance, bills or Welsh-language text. Only the
+and the EU-derived items that the UK retained. Not case law, guidance, bills or Welsh-language text. Only the
 latest version of each item is held: there is no text as at a past date, so answer "currently"
 and point to legislation.gov.uk for earlier versions.
 
 ## Workflow
 
 1. A citation, title or path: `GET /legislation/resolve?q=` (`2006 c. 46`, `S.I. 2015/1810`,
-   `Children Act 1989`). Search does not resolve citations. Its `item` path (`ukpga/2018/12`;
+   `Children Act 1989`, `Regulation (EU) 2016/679`). Search does not resolve citations. Its `item` path (`ukpga/2018/12`;
    `ukpga/Geo5/22-23/4` for an Act before 1963) is the `item` of the other endpoints.
 2. Search: `/legislation/search` finds items by name or subject; `/legislation/search/content`
    which items deal with a topic; `/provisions/search` provisions; `/notes/search` explanatory
    notes. `filters.made_under` finds instruments made under an Act or provision (about 90% of
    instruments). A search returns the nearest matches even when nothing answers: check that the
-   item or provision does, and that it is UK law and in force.
+   item or provision does, and that it is UK law and in force. Instruments of one subject
+   crowd each other out, so resolve the item first and search with `filters.items`.
 3. Read: `/legislation/contents` first, then `/legislation/provisions?uri=` for the provisions
    wanted. `/legislation/text` of a whole Act is megabytes: avoid it. `/legislation/definitions`
    with `term=`. `/legislation/notes/passages` for the notes on a provision. `GET /legislation`
@@ -123,6 +124,15 @@ and point to legislation.gov.uk for earlier versions.
   are limited copies: no extent, dates, status or notes, and possible errors or text of a
   neighbouring item. Check amounts, dates and numbers in `/legislation/original` at the
   provision's `page`, and say so when quoting transcribed text.
+- EU items (`eur` regulations, `eudr` directives, `eudn` decisions, `eut` treaties, which have no
+  year, so a year filter drops them) are the texts on legislation.gov.uk as the UK revised them:
+  `eur/2016/679` is the UK GDPR, which is not the EU text and has different articles in places.
+  Cite them as the EU does (`Regulation (EC) No 1907/2006`, `Directive 2000/78/EC`), in either
+  order of year and number; nicknames (GDPR, REACH) are not citations. Items from before about
+  2005 are mostly PDF copies, which have no `in_force`: use `source_kinds: ["clml"]` with
+  `in_force` to leave them out.
+- An item that has no provision text, because its latest version is repealed or revoked in full,
+  says so in the `note` of its resolve candidate and in the `detail` of `/legislation/text`.
 - Explanatory notes are not law and describe the item as enacted. No notes found is not evidence
   that there is no explanation.
 
@@ -289,12 +299,18 @@ def _address(value: str) -> outline.Address:
 
 def _no_text(document: Legislation) -> str | None:
     """Says that an item has no text here and where to read it, or None if it has some."""
-    if document.has_text:
-        return None
-    return (
-        f"{document.id.path} has no text here: the source holds its metadata only. Read it at"
-        f" https://www.legislation.gov.uk/{document.id.path}"
-    )
+    path = document.id.path
+    if not document.has_text:
+        return (
+            f"{path} has no text here: the source holds its metadata only. Read it at"
+            f" https://www.legislation.gov.uk/{path}"
+        )
+    if all(p.is_repealed for p in document.walk()):
+        return (
+            f"{path} has no text in its latest version: every provision is repealed or revoked."
+            f" Earlier versions are at https://www.legislation.gov.uk/{path}"
+        )
+    return None
 
 
 def _not_found(
@@ -469,8 +485,8 @@ def _routes(app: FastAPI) -> None:
             str,
             Query(
                 description=(
-                    "A citation (`2006 c. 46`, `S.I. 2015/1810`), a title (`Children Act 1989`) or"
-                    " a path or address, optionally with a provision (`section 3 of ...`)."
+                    "A citation (`2006 c. 46`, `S.I. 2015/1810`, `Regulation (EU) 2016/679`), a title"
+                    " (`Children Act 1989`) or a path or address, optionally with a provision (`section 3 of ...`)."
                 ),
                 min_length=1,
                 max_length=300,
@@ -485,8 +501,8 @@ def _routes(app: FastAPI) -> None:
 
         Use it, not a search, when you have a citation or exact title and need the `item` path that
         the other endpoints take: `2006 c. 46`, `22 & 23 Geo. 5 c. 4`, `S.I. 2015/1810`, `S.S.I.
-        2002/59`, `S.I. 2020/16 (W. 7)`, `S.R. 1997 No. 12`, `2018 asp 8`, `Children Act 1989`, or
-        an address, optionally with a provision (`section 3 of ...`). `candidates` have that
+        2002/59`, `S.I. 2020/16 (W. 7)`, `S.R. 1997 No. 12`, `2018 asp 8`, `Regulation (EC) No 1907/2006`, `Directive 2000/78/EC`,
+        `Children Act 1989`, or an address, optionally with a provision (`section 3 of ...`). `candidates` have that
         citation or title; `ambiguous` means that several do (a title without a year, a citation
         that fits several types): choose by `year` and `type`. If none has it, `resolved` is false,
         and candidates with `how` `search` are near matches, not what was asked for. Pre-1963 Acts
