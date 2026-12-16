@@ -10,7 +10,9 @@ pool of `Settings.workers` threads. `Runner._drain` works on one item at a time 
 `Runner._loop` works on a batch. Fetching is limited by the HTTP client's rate, so threads serve
 to keep requests in flight. Parsing shares the interpreter's lock, so it gains only where it
 overlaps with waiting. An item that fails is recorded and left pending. It keeps its claim until
-its stage's pass ends, so the pass does not take it again, and the next pass tries it afresh.
+its stage's pass ends, so the pass does not take it again, and the next pass tries it afresh. A
+failure that the register of known failures (`scraper.known_failures`) lists is counted in the
+run as known, not as failed, and a listed item whose stage succeeds is reported in the run.
 
 The stages themselves are in `scraper.legislation.stages` and `scraper.explanatory_notes.stages`,
 which derive from `Runner`; this module imports neither.
@@ -31,6 +33,8 @@ from model.identity import LegislationId
 from model.legislation import SourceKind
 from scraper.config import Mode, Scope, Settings
 from scraper.http import Fetcher
+from scraper.known_failures import KnownFailures
+from scraper.known_failures import load as known_failures_load
 from scraper.report import ChangeKind, ItemChange, RunReport
 from scraper.store.state import ItemRecord, State
 from utils.blobs import RawStore
@@ -70,6 +74,7 @@ class _RunContext:
         self._transcribed = 0
         self._transcribed_pages = 0
         self._explanatory_notes = Counter[str]()
+        self._fixed: list[str] = []
 
     def record(self, change: ItemChange) -> None:
         """Counts a change and stores it, unless the item was unchanged."""
@@ -111,6 +116,11 @@ class _RunContext:
                 fetched=fetched, parsed=parsed, removed=removed, planned=planned
             )
 
+    def record_fixed(self, id: LegislationId) -> None:
+        """Notes an item that the register lists, and whose stage has now succeeded."""
+        with self._lock:
+            self._fixed.append(id.path)
+
     def report(self) -> RunReport:
         """Returns what the run has done so far."""
         with self._lock:
@@ -134,6 +144,7 @@ class _RunContext:
                 notes_records_embedded=self._notes_records_embedded,
                 notes_tokens_embedded=self._notes_tokens_embedded,
                 unknown_types=self.unknown_types,
+                known_fixed=list(self._fixed),
             )
 
 
@@ -144,7 +155,15 @@ class Runner:
     claim its pending items and work on them in the pool. A runner runs one stage at a time.
     """
 
-    def __init__(self, settings: Settings, state: State, raw: RawStore, fetcher: Fetcher) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        state: State,
+        raw: RawStore,
+        fetcher: Fetcher,
+        known_failures: KnownFailures | None = None,
+    ) -> None:
+        self._known = known_failures if known_failures is not None else known_failures_load()
         self._settings = settings
         self._state = state
         self._raw = raw
@@ -178,25 +197,38 @@ class Runner:
         explanatory_notes: bool = False,
     ) -> None:
         """Logs a failure of a stage on an item, and records it in the state and the run."""
-        log.error("%s of %s failed: %s", stage, record.id.path, error, exc_info=error)
-        self._record_failure(
-            run, record, f"{type(error).__name__}: {error}", explanatory_notes=explanatory_notes
-        )
+        note = f"{type(error).__name__}: {error}"
+        if self._known.match(record.id, stage, note) is None:
+            log.error("%s of %s failed: %s", stage, record.id.path, error, exc_info=error)
+        self._record_failure(run, record, stage, note, explanatory_notes=explanatory_notes)
 
     def _record_failure(
-        self, run: _RunContext, record: ItemRecord, note: str, *, explanatory_notes: bool = False
+        self,
+        run: _RunContext,
+        record: ItemRecord,
+        stage: str,
+        note: str,
+        *,
+        explanatory_notes: bool = False,
     ) -> None:
         """Records a failure in the state and the run.
 
         A failure of a notes stage raises the item's notes failure count and not its `failures`,
-        and its note in the run's changes says that it is of the notes.
+        and its note in the run's changes says that it is of the notes. A failure that the
+        register of known failures lists is recorded in the state as any is, and is counted in the
+        run as `ChangeKind.KNOWN`, which does not fail the run.
         """
+        known = self._known.match(record.id, stage, note)
         if explanatory_notes:
             self._state.record_explanatory_notes_failure(record.id, note)
             note = f"notes: {note}"
         else:
             self._state.record_failure(record.id, note)
-        run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=note))
+        if known is None:
+            run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=note))
+            return
+        log.warning("%s of %s failed, as known: %s", stage, record.id.path, known.reason)
+        run.record(ItemChange(id=record.id, kind=ChangeKind.KNOWN, note=note))
 
     def _drain(
         self,
@@ -264,6 +296,13 @@ class Runner:
                     finished = []
                     for record, ok in zip(batch, handle(batch, pool), strict=True):
                         (finished if ok else held).append(record.id)
+                        if ok and self._known.has(record.id, stage):
+                            log.warning(
+                                "%s of %s succeeded: remove it from the register of known failures",
+                                stage,
+                                record.id.path,
+                            )
+                            run.record_fixed(record.id)
                     self._state.release(finished, explanatory_notes=explanatory_notes)
                     done += len(batch)
                     log.info(

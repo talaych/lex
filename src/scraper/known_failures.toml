@@ -1,0 +1,46 @@
+# Items that a stage fails on because of their source, so that a run does not count the failure.
+# `scraper.known_failures` describes the register. A run only reports on it; a person edits it.
+#
+# item:   the path of the item.
+# stage:  fetch, transcribe, parse, index, "fetch notes", "parse notes" or "index notes".
+# error:  text that the recorded error holds. A different error on the item is a failure.
+# reason: what is wrong at the source.
+# reported: optional: where or when the defect was reported.
+#
+# An entry whose stage now succeeds is reported by the run, and is to be removed.
+
+[[failure]]
+item = "uksi/1997/1953"
+stage = "fetch"
+error = "the item has no text and lists no PDF"
+reason = "The site has no XML for the item and its metadata lists no PDF."
+
+[[failure]]
+item = "ukla/Edw7/9/112"
+stage = "fetch"
+error = "HTTP 500"
+reason = "The site answers its XML with a server error."
+
+[[failure]]
+item = "nisro/1933/131"
+stage = "transcribe"
+error = "cannot read the PDF"
+reason = "The PDF on the site is corrupt."
+
+[[failure]]
+item = "eur/1972/2813"
+stage = "fetch"
+error = "the item has no text and lists no PDF"
+reason = "The site has no XML for the item and its metadata lists no PDF."
+
+[[failure]]
+item = "ukpga/Geo5Sess2/13/3"
+stage = "fetch"
+error = "status 300"
+reason = "The site answers every address of the item with a choice between it and ukpga/Geo5/13/3, which it cannot tell apart. The text is held as ukpga/Geo5/13/3."
+
+[[failure]]
+item = "ukpga/Geo5Sess2/13/4"
+stage = "fetch"
+error = "status 300"
+reason = "The site answers every address of the item with a choice between it and ukpga/Geo5/13/4, which it cannot tell apart. The text is held as ukpga/Geo5/13/4."

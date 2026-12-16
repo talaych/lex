@@ -107,7 +107,9 @@ class ExplanatoryNoteStages(Runner):
                     force=force,
                 )
                 if result.error is not None:
-                    self._record_failure(run, record, result.error, explanatory_notes=True)
+                    self._record_failure(
+                        run, record, "fetch notes", result.error, explanatory_notes=True
+                    )
                     return False
                 if dry_run:
                     run.record_explanatory_notes(planned=result.planned)

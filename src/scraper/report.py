@@ -24,6 +24,7 @@ class ChangeKind(StrEnum):
     UNCHANGED = "unchanged"  # fetched or parsed again, and the fingerprint is the same
     UPGRADED = "upgraded"  # the source went from a PDF to CLML; the delta covers the whole item
     FAILED = "failed"  # a stage failed on the item, which stays pending
+    KNOWN = "known"  # a stage failed on the item as the register of known failures says it does
     GONE = "gone"  # the site has no legislation at the item's address
 
 
@@ -66,6 +67,8 @@ class RunReport(BaseModel):
     records_embedded: int = 0  # records the index stage wrote with new text
     tokens_embedded: int = 0  # the tokens of those records' texts
     unknown_types: list[str] = Field(default_factory=list)  # listed types not in the registry
+    # Items on the register of known failures whose stage succeeded in the run.
+    known_fixed: list[str] = Field(default_factory=list)
 
     def summary(self) -> str:
         """Returns the counts as one line, leaving out those that are zero.
@@ -75,8 +78,8 @@ class RunReport(BaseModel):
             marked, the provisions to embed, the items parsed from a PDF, the items transcribed
             with their pages, the note documents fetched, parsed and removed (or, in a dry run, to
             be worked on), the items indexed with the records and tokens embedded, the same for the
-            items whose notes were indexed, and the types not in the registry, separated by
-            semicolons.
+            items whose notes were indexed, the types not in the registry, and the items of the
+            register of known failures that have been fixed, separated by semicolons.
         """
         counts = ", ".join(f"{kind.value} {n}" for kind, n in sorted(self.counts.items()))
         parts = [counts or "nothing done"]
@@ -120,4 +123,6 @@ class RunReport(BaseModel):
             )
         if self.unknown_types:
             parts.append(f"types not in the registry: {', '.join(self.unknown_types)}")
+        if self.known_fixed:
+            parts.append(f"fixed, to remove from known failures: {', '.join(self.known_fixed)}")
         return "; ".join(parts)

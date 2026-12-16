@@ -88,7 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments, without the program name. Defaults to `sys.argv[1:]`.
 
     Returns:
-        The exit status: 0 on success, 1 if any item failed, 2 for a usage error.
+        The exit status: 0 on success, 1 if any item failed (a failure that the register of
+            known failures lists does not count), 2 for a usage error.
     """
     parser = _parser()
     try:

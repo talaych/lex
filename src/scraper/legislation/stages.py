@@ -264,8 +264,7 @@ class LegislationStages(Runner):
         """
         result = fetch_item(self._fetcher, self._raw, record, refresh_pdf=refresh_pdf)
         if result.outcome is Outcome.FAILED:
-            self._state.record_failure(record.id, result.error or "fetch failed")
-            run.record(ItemChange(id=record.id, kind=ChangeKind.FAILED, note=result.error))
+            self._record_failure(run, record, "fetch", result.error or "fetch failed")
             return None
 
         fetched = result.record
