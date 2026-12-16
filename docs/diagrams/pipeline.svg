@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2300" height="1117" viewBox="0 0 2300 1117" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="13">
+  <title>Lex scraper: data pipeline</title>
+  <desc>Outline-only data pipeline diagram for the Lex scraper. An update pass, python -m scraper run --mode update --index, reads legislation.gov.uk (its publication log, CLML XML, PDFs and explanatory notes) in six stages: discover, fetch, transcribe, parse, notes and index. It uses four stores. A Postgres state database holds cursors and per-item state. A raw store, a directory or an Azure Blob container, holds the raw and parsed copy and is the system of record. Azure OpenAI embeds text and reads scanned PDFs. Qdrant holds the search index behind the lex_provisions and lex_auxiliary aliases. The API reads Qdrant, the parsed models in the raw store and Azure OpenAI for query embeddings, and never reads the state database. A register of known failures keeps items that fail because of their source from failing the run.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M2,1.5 L8,5 L2,8.5" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="butt"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="100%" height="100%" fill="#fff"/>
+  <g fill="none" stroke="#000">
+    <rect x="30" y="72" width="1580" height="224" stroke-width="1"/>
+    <rect x="1630" y="72" width="640" height="224" stroke-width="1"/>
+    <rect x="1640" y="103" width="34" height="12" stroke-width="1.5"/>
+    <rect x="1640" y="122" width="34" height="12" stroke-width="3"/>
+    <path d="M1640,147 H1674" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M1640,166 H1674" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="30" y="324" width="475" height="118" stroke-width="3"/>
+    <rect x="520" y="324" width="1210" height="118" stroke-width="3"/>
+    <rect x="1880" y="324" width="390" height="68" stroke-width="1.5"/>
+    <rect x="240" y="468" width="1520" height="201" stroke-width="1.5"/>
+    <rect x="275" y="500" width="230" height="147" stroke-width="1.5"/>
+    <rect x="520" y="500" width="230" height="147" stroke-width="1.5"/>
+    <rect x="765" y="500" width="230" height="147" stroke-width="1.5"/>
+    <rect x="1010" y="500" width="230" height="147" stroke-width="1.5"/>
+    <rect x="1255" y="500" width="230" height="147" stroke-width="1.5"/>
+    <rect x="1500" y="500" width="230" height="147" stroke-width="1.5"/>
+    <path d="M505,573.0 H520" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M750,573.0 H765" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M995,573.0 H1010" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M1240,573.0 H1255" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M1485,573.0 H1500" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M390,442.0 V500.0" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M635,442.0 V500.0" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M1370,442.0 V500.0" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="20" y="699" width="1725" height="84" stroke-width="1"/>
+    <rect x="20" y="791" width="1725" height="84" stroke-width="1"/>
+    <rect x="20" y="883" width="1725" height="84" stroke-width="1"/>
+    <rect x="20" y="975" width="1725" height="84" stroke-width="1"/>
+    <path d="M285,647.0 V741.0" stroke-width="1.5"/>
+    <rect x="309" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M285,741.0 H309" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M530,647.0 V833.0" stroke-width="1.5"/>
+    <rect x="554" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M530,741.0 H554" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="554" y="800" width="196" height="66" stroke-width="1.5"/>
+    <path d="M530,833.0 H554" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M775,647.0 V925.0" stroke-width="1.5"/>
+    <rect x="799" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M775,741.0 H799" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="799" y="800" width="196" height="66" stroke-width="1.5"/>
+    <path d="M775,833.0 H799" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="799" y="892" width="196" height="66" stroke-width="1.5"/>
+    <path d="M775,925.0 H799" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M1020,647.0 V833.0" stroke-width="1.5"/>
+    <rect x="1044" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1020,741.0 H1044" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="1044" y="800" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1020,833.0 H1044" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M1265,647.0 V833.0" stroke-width="1.5"/>
+    <rect x="1289" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1265,741.0 H1289" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="1289" y="800" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1265,833.0 H1289" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M1510,647.0 V1017.0" stroke-width="1.5"/>
+    <rect x="1534" y="708" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1510,741.0 H1534" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="1534" y="800" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1534,833.0 H1510" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="1534" y="892" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1510,925.0 H1534" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="1534" y="984" width="196" height="66" stroke-width="1.5"/>
+    <path d="M1510,1017.0 H1534" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <rect x="1880" y="699" width="390" height="360" stroke-width="1.5"/>
+    <path d="M2075,392.0 V699.0" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M1745,833.0 H1880" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M1745,925.0 H1880" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M1745,1017.0 H1880" stroke-width="1.5" marker-end="url(#arrow)"/>
+  </g>
+  <g fill="#000" stroke="none">
+    <text x="30" y="34" font-size="18" font-weight="bold">Lex scraper: data pipeline</text>
+    <text x="30" y="54" font-size="12">An update pass from legislation.gov.uk into the state database, raw store and Qdrant, read by the API</text>
+    <text x="40" y="92" font-size="12" font-weight="bold">Notes</text>
+    <text x="40" y="112" font-size="11">1.</text>
+    <text x="58" y="112" font-size="11" xml:space="preserve">The update pass reads the publication log and the log of associated documents, each from a cursor of its own for the scope, less a lookback of 7 days by default (<tspan font-family="DejaVu Sans Mono, monospace" font-size="10">update_lookback_days</tspan>). The cursors move forward only when discovery has finished. The scope is the UK types, and</text>
+    <text x="58" y="127" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--include-eu</tspan> adds the EU-derived types.</text>
+    <text x="40" y="146" font-size="11">2.</text>
+    <text x="58" y="146" font-size="11">Every stage works on whatever is pending, found by comparing stored hashes and fingerprints. A run that stops is resumed by the next one, and an item that fails stays pending.</text>
+    <text x="40" y="165" font-size="11">3.</text>
+    <text x="58" y="165" font-size="11">The transcribe stage reads the first 3 pages of a PDF and uses a vision model if they hold under 100 characters of text, if the text does not match the item’s title, or if any of them is a scan. Otherwise it uses the text layer.</text>
+    <text x="40" y="184" font-size="11">4.</text>
+    <text x="58" y="184" font-size="11" xml:space="preserve">A page that neither model can read is supplied by hand in <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">src/scraper/legislation/supplied_pages.toml</tspan>, keyed by the SHA-256 of the PDF and the page number. The file is read from the installed package, so a deployment needs the new version, and the next run then picks up</text>
+    <text x="58" y="199" font-size="11" xml:space="preserve">the item, which stays pending after its failed transcription. An item already transcribed is read again with <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">transcribe --redo</tspan>.</text>
+    <text x="40" y="218" font-size="11">5.</text>
+    <text x="58" y="218" font-size="11">Explanatory notes are a separate track with their own lease and failure count, so a failing notes fetch never holds back the item. A note that the site has only in Welsh is kept as a record with no text.</text>
+    <text x="40" y="237" font-size="11">6.</text>
+    <text x="58" y="237" font-size="11">Files are named by content hash and only the latest of each kind is kept. A replaced file is listed as retired and deleted once the index holds the item as it now is, because the API follows an index record to the parsed model.</text>
+    <text x="40" y="256" font-size="11">7.</text>
+    <text x="58" y="256" font-size="11" xml:space="preserve">The register of known failures (<tspan font-family="DejaVu Sans Mono, monospace" font-size="10">known_failures.toml</tspan>) is kept by hand and lists items that fail because of their source, such as a site error or a corrupt PDF. The job still tries them and counts a matching failure as known. It exits 1 only if another item failed.</text>
+    <text x="40" y="275" font-size="11">8.</text>
+    <text x="58" y="275" font-size="11" xml:space="preserve">Initial loads and re-runs of a scope use <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--mode full</tspan> or <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--mode listing</tspan> against the same stores. <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">docker compose up -d</tspan> runs Postgres and Qdrant locally, on ports 5440 and 6340, and <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">LEX_EMBEDDING_CACHE</tspan> names an optional directory that keeps embedded vectors by text hash.</text>
+    <text x="1640" y="92" font-size="12" font-weight="bold">Legend</text>
+    <text x="1686" y="113" font-size="11">Automated stage</text>
+    <text x="1686" y="132" font-size="11">External source or service (not ours)</text>
+    <text x="1686" y="151" font-size="11">Read and write. In a store lane one head at the store = write, one head at the stage line = read</text>
+    <text x="1686" y="170" font-size="11">Data flow between components</text>
+    <text x="40" y="344" font-size="12" font-weight="bold">legislation.gov.uk: feeds</text>
+    <text x="40" y="363" font-size="11" xml:space="preserve">Publication log <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/update/legislation/data.feed</tspan> and log of associated documents</text>
+    <text x="40" y="378" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/update/associated-documents/data.feed</tspan>, both read with</text>
+    <text x="40" y="393" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">?sort=date&amp;sortorder=descending&amp;page=N</tspan>.</text>
+    <text x="40" y="413" font-size="11">A bulk load reads the listing feeds</text>
+    <text x="40" y="428" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/{type}/{year}/data.feed?results-count=1000&amp;page=N</tspan>.</text>
+    <text x="530" y="344" font-size="12" font-weight="bold">legislation.gov.uk: item files</text>
+    <text x="530" y="363" font-size="11" xml:space="preserve">Item <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/{type}/{year}/{number}/data.xml</tspan> (CLML, or metadata only for an item with no CLML text). Its PDF is at the address that the metadata names.</text>
+    <text x="530" y="383" font-size="11" xml:space="preserve">Explanatory notes <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/{type}/{year}/{number}/notes/data.xml</tspan>, then <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/{type}/{year}/{number}/notes/division/1/index.htm</tspan> and the divisions after it, or the PDF that the metadata names.</text>
+    <text x="1890" y="344" font-size="12" font-weight="bold">HTTP clients</text>
+    <text x="1890" y="363" font-size="11" xml:space="preserve">OpenAPI schema at <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/openapi.json</tspan></text>
+    <text x="1890" y="378" font-size="11" xml:space="preserve">Interactive description at <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">/docs</tspan></text>
+    <text x="660" y="487" font-size="12" font-weight="bold" xml:space="preserve">Command <tspan font-family="DejaVu Sans Mono, monospace" font-size="11">python -m scraper run --mode update --index</tspan></text>
+    <text x="1038.83" y="487" font-size="11" xml:space="preserve">(other modes: <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--mode full</tspan> and <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--mode listing</tspan>, note 8)</text>
+    <text x="285" y="522" font-size="13" font-weight="bold">1 discover</text>
+    <text x="285" y="543" font-size="11">Reads the publication log from the</text>
+    <text x="285" y="558" font-size="11">stored cursor, less a 7-day lookback,</text>
+    <text x="285" y="573" font-size="11">for the UK types (and EU-derived</text>
+    <text x="285" y="588" font-size="11" xml:space="preserve">ones with <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">--include-eu</tspan>), and marks</text>
+    <text x="285" y="603" font-size="11">the items it names for a fetch</text>
+    <text x="285" y="618" font-size="11">(note 1).</text>
+    <text x="530" y="522" font-size="13" font-weight="bold">2 fetch</text>
+    <text x="530" y="543" font-size="11">Downloads the CLML XML and PDFs</text>
+    <text x="530" y="558" font-size="11">of marked items, at most 4 requests</text>
+    <text x="530" y="573" font-size="11">a second by default. A changed</text>
+    <text x="530" y="588" font-size="11">content hash decides, then the item</text>
+    <text x="530" y="603" font-size="11">is parsed (note 2).</text>
+    <text x="775" y="522" font-size="13" font-weight="bold">3 transcribe</text>
+    <text x="775" y="543" font-size="11">PDF-only items are read from the text</text>
+    <text x="775" y="558" font-size="11">layer or by a vision model, one</text>
+    <text x="775" y="573" font-size="11">request per page, as the first 3 pages</text>
+    <text x="775" y="588" font-size="11">decide (note 3). A page no model can</text>
+    <text x="775" y="603" font-size="11">read comes from</text>
+    <text x="775" y="618" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">supplied_pages.toml</tspan> in the package</text>
+    <text x="775" y="633" font-size="11">(note 4).</text>
+    <text x="1020" y="522" font-size="13" font-weight="bold">4 parse</text>
+    <text x="1020" y="543" font-size="11">Turns the XML (or transcript) into the</text>
+    <text x="1020" y="558" font-size="11">Legislation model: all provisions,</text>
+    <text x="1020" y="573" font-size="11">extent and effects, latest version</text>
+    <text x="1020" y="588" font-size="11">only.</text>
+    <text x="1265" y="522" font-size="13" font-weight="bold">5 notes</text>
+    <text x="1265" y="543" font-size="11">Fetches the notes the log names (and</text>
+    <text x="1265" y="558" font-size="11">withdrawn ones), parses them and</text>
+    <text x="1265" y="573" font-size="11">links them to the item’s provisions. A</text>
+    <text x="1265" y="588" font-size="11">Welsh-only note is kept as a record</text>
+    <text x="1265" y="603" font-size="11">with no text (note 5).</text>
+    <text x="1510" y="522" font-size="13" font-weight="bold">6 index</text>
+    <text x="1510" y="543" font-size="11">Splits provisions and notes into</text>
+    <text x="1510" y="558" font-size="11">records, embeds only those whose</text>
+    <text x="1510" y="573" font-size="11">text changed, and upserts to Qdrant.</text>
+    <text x="30" y="723" font-size="12" font-weight="bold">State database: Postgres</text>
+    <text x="30" y="741" font-size="10.5" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="9.5">LEX_DATABASE_DSN</tspan></text>
+    <text x="30" y="755" font-size="10.5">role: state, cursors, run history</text>
+    <text x="30" y="815" font-size="12" font-weight="bold">Raw store</text>
+    <text x="30" y="833" font-size="10.5" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="9.5">LEX_RAW_STORE</tspan>: a directory or an</text>
+    <text x="30" y="847" font-size="10.5">Azure Blob container</text>
+    <text x="30" y="861" font-size="10.5">role: system of record</text>
+    <text x="30" y="907" font-size="12" font-weight="bold">Azure OpenAI</text>
+    <text x="30" y="925" font-size="10.5" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="9.5">AZURE_OPENAI_ENDPOINT</tspan></text>
+    <text x="30" y="939" font-size="10.5">optional separate endpoint for PDFs</text>
+    <text x="30" y="953" font-size="10.5">role: model service</text>
+    <text x="30" y="999" font-size="12" font-weight="bold">Qdrant: search index</text>
+    <text x="30" y="1017" font-size="10.5" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="9.5">LEX_QDRANT_URL</tspan></text>
+    <text x="30" y="1031" font-size="10.5">aliases lex_provisions, lex_auxiliary</text>
+    <text x="30" y="1045" font-size="10.5">role: derived, rebuildable index</text>
+    <text x="319" y="724" font-size="11">Cursors publication-log and</text>
+    <text x="319" y="738" font-size="11">notes-log are read, then moved</text>
+    <text x="319" y="752" font-size="11">forward. Items are marked</text>
+    <text x="319" y="766" font-size="11">stale.</text>
+    <text x="564" y="731" font-size="11">Claims stale items and stores</text>
+    <text x="564" y="745" font-size="11">the source hash and any</text>
+    <text x="564" y="759" font-size="11">failures (note 7).</text>
+    <text x="564" y="823" font-size="11">Writes raw CLML XML and</text>
+    <text x="564" y="837" font-size="11">PDFs, named by content hash</text>
+    <text x="564" y="851" font-size="11">(note 6).</text>
+    <text x="809" y="738" font-size="11">Claims PDF items and stores</text>
+    <text x="809" y="752" font-size="11">the route and transcript hash.</text>
+    <text x="809" y="823" font-size="11">Reads the PDF and writes the</text>
+    <text x="809" y="837" font-size="11">transcript and a per-page</text>
+    <text x="809" y="851" font-size="11">cache (note 4).</text>
+    <text x="809" y="915" font-size="11">GPT-6 Luna (fallback: Claude</text>
+    <text x="809" y="929" font-size="11">Haiku 5.5), low effort, by</text>
+    <text x="809" y="943" font-size="11" xml:space="preserve">default (<tspan font-family="DejaVu Sans Mono, monospace" font-size="10">LEX_VISION_*</tspan>).</text>
+    <text x="1054" y="731" font-size="11">Claims items to parse and</text>
+    <text x="1054" y="745" font-size="11">stores the parse hash and</text>
+    <text x="1054" y="759" font-size="11">version.</text>
+    <text x="1054" y="830" font-size="11">Reads the XML or transcript</text>
+    <text x="1054" y="844" font-size="11">and writes the parsed model.</text>
+    <text x="1299" y="738" font-size="11">Note rows, with their own lease</text>
+    <text x="1299" y="752" font-size="11">and failure count (note 5).</text>
+    <text x="1299" y="830" font-size="11">Reads item XML and writes raw</text>
+    <text x="1299" y="844" font-size="11">notes and parsed notes.</text>
+    <text x="1544" y="724" font-size="11">indexed and notes_indexed</text>
+    <text x="1544" y="738" font-size="11">hold each item’s fingerprint.</text>
+    <text x="1544" y="752" font-size="11">retired lists replaced files</text>
+    <text x="1544" y="766" font-size="11">(note 6).</text>
+    <text x="1544" y="830" font-size="11">Reads the parsed models and</text>
+    <text x="1544" y="844" font-size="11">note models.</text>
+    <text x="1544" y="908" font-size="11">text-embedding-3-large, 1024</text>
+    <text x="1544" y="922" font-size="11">dimensions, set with</text>
+    <text x="1544" y="936" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">AZURE_OPENAI_EMBEDDING_*</tspan>.</text>
+    <text x="1544" y="950" font-size="11">Changed records only.</text>
+    <text x="1544" y="1007" font-size="11">Upserts records and vectors</text>
+    <text x="1544" y="1021" font-size="11">(dense and BM25 sparse) into</text>
+    <text x="1544" y="1035" font-size="11">lex_provisions and lex_auxiliary.</text>
+    <text x="1890" y="719" font-size="11" font-weight="bold">Downstream consumer</text>
+    <text x="1890" y="741" font-size="13" font-weight="bold">API</text>
+    <text x="1890" y="762" font-size="11" xml:space="preserve">Run with <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">uvicorn api.app:create_app --factory</tspan>.</text>
+    <text x="1890" y="783" font-size="11">Searches Qdrant (hybrid dense and BM25 search), reads parsed</text>
+    <text x="1890" y="798" font-size="11">models and originals from the raw store, and embeds queries with</text>
+    <text x="1890" y="813" font-size="11">Azure OpenAI. Keeps no state of its own and never reads the state</text>
+    <text x="1890" y="828" font-size="11">database.</text>
+    <text x="2085" y="545.5" font-size="10">HTTP queries</text>
+    <text x="1781.65" y="737" font-size="10">not read by</text>
+    <text x="1792.71" y="749" font-size="10">the API</text>
+    <text x="1771.91" y="813" font-size="10">parsed models,</text>
+    <text x="1789.12" y="825" font-size="10">originals</text>
+    <text x="1795.98" y="905" font-size="10">query</text>
+    <text x="1779.53" y="917" font-size="10">embeddings</text>
+    <text x="1776.29" y="1009" font-size="10">hybrid search</text>
+    <text x="30" y="1093" font-size="11" xml:space="preserve"><tspan font-family="DejaVu Sans Mono, monospace" font-size="10">python -m scraper migrate</tspan> creates or updates the state database, and <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">python -m scraper run --mode update --index</tspan> then runs the pass. Settings come from <tspan font-family="DejaVu Sans Mono, monospace" font-size="10">LEX_*</tspan> environment variables.</text>
+  </g>
+</svg>
