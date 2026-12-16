@@ -17,6 +17,11 @@ was written for, and an item is pending for the target until both match the item
 digest is the token of the item's records (`index.spec.item_token`): the fingerprint's digest
 followed by the build version, so raising `BUILD_VERSION` makes every item pending once, in the
 same collection, with no change to the tables.
+
+The items that a stage has done far outnumber those it has to do, so a claim never walks the items
+in claim order, which would read every done item before the first pending one. The transcribe and
+parse claims read a small partial index of the items whose source is new. The index claim lists the
+pending items as a set, from two covering indexes, and leases the first of them.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from index.spec import BUILD_SUFFIX, item_token
 from model.fingerprint import Fingerprint
 from model.identity import LegislationId
 from scraper.config import Scope
-from scraper.store.base import StateBase
+from scraper.store.base import StateBase, _scope_sql
 from scraper.store.records import IndexedRecord, ItemRecord
 
 # The condition that makes an item pending for the index stage: it has a parsed model and the
@@ -39,6 +44,10 @@ _INDEX_PENDING = (
     " AND x.digest IS NOT DISTINCT FROM (item.fingerprint_digest || %s)"
     " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
 )
+
+# How many pending items `claim_index` reads for a claim, as a multiple of the claim's limit. It
+# leaves room for items that another claimer holds, and the claim reads more if they run out.
+_INDEX_CANDIDATES = 4
 
 
 # The condition that makes an item pending for the fetch stage.
@@ -53,7 +62,14 @@ _PARSE_NEW_VERSION = (
     "parsed_hash IS NOT DISTINCT FROM source_hash AND parsed_with IS DISTINCT FROM %s"
 )
 
-# The condition that makes an item pending for the transcribe stage. Its placeholder is the policy.
+# The conditions of the transcribe stage: the item has a PDF, and either the PDF is not the one
+# that was transcribed, or the policy it was transcribed under is not the current one. Each of
+# `_TRANSCRIBE_NEW_POLICY` and `_TRANSCRIBE_PENDING` has the policy as its placeholder.
+_TRANSCRIBE_NEW_PDF = "pdf_hash IS NOT NULL AND transcribed_hash IS DISTINCT FROM pdf_hash"
+_TRANSCRIBE_NEW_POLICY = (
+    "pdf_hash IS NOT NULL AND transcribed_hash IS NOT DISTINCT FROM pdf_hash"
+    " AND transcribed_with IS DISTINCT FROM %s"
+)
 _TRANSCRIBE_PENDING = (
     "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
     " OR transcribed_with IS DISTINCT FROM %s)"
@@ -137,8 +153,9 @@ class LegislationState(StateBase):
         """Claims fetched items with a PDF that the transcribe stage has not yet seen as it is now.
 
         An item is pending if its PDF is not the one that the stage last decided on, or that was
-        decided under another policy. The items are leased until `release`, or until the lease
-        runs out.
+        decided under another policy. The items with a new PDF are claimed first, from a small
+        index, and those that only need the new policy after them. The items are leased until
+        `release`, or until the lease runs out.
 
         Args:
             scope: Only items in scope.
@@ -148,7 +165,8 @@ class LegislationState(StateBase):
                 that have a transcript that another identity made.
 
         Returns:
-            The claimed records, those that have failed least first and then the oldest fetched.
+            The claimed records, in each of the two groups those that have failed least first and
+            then the oldest fetched.
         """
         if redo_for is not None:
             return self._claim(
@@ -159,7 +177,12 @@ class LegislationState(StateBase):
                 scope,
                 limit,
             )
-        return self._claim(_TRANSCRIBE_PENDING, [policy], "fetched_at", scope, limit)
+        claimed = self._claim(_TRANSCRIBE_NEW_PDF, [], "fetched_at", scope, limit)
+        if len(claimed) < limit:
+            claimed += self._claim(
+                _TRANSCRIBE_NEW_POLICY, [policy], "fetched_at", scope, limit - len(claimed)
+            )
+        return claimed
 
     def count_transcribe_pending(self, scope: Scope, policy: str) -> int:
         """Counts the items that `claim_transcribe` would claim without `redo_for`, leased or not.
@@ -174,8 +197,8 @@ class LegislationState(StateBase):
         """Claims parsed items that a target does not yet hold as they are now.
 
         An item is pending if it has a parsed model and the target has no record of it, or the
-        record's fingerprint, spec or build version differs. The items are leased until `release`,
-        or until the lease runs out.
+        record's fingerprint, spec or build version differs. The pending items are found as a set
+        and the first of them are leased until `release`, or until the lease runs out.
 
         Args:
             target: The collection.
@@ -187,7 +210,45 @@ class LegislationState(StateBase):
             The claimed records, those that have failed least first and then the least
             recently parsed.
         """
-        return self._claim(_INDEX_PENDING, [target, spec, BUILD_SUFFIX], "parsed_at", scope, limit)
+        claimed: list[ItemRecord] = []
+        count = _INDEX_CANDIDATES * limit
+        while True:
+            paths = self._index_pending_paths(target, spec, scope, count)
+            if paths:
+                claimed += self._claim(
+                    "path = ANY(%s)", [paths], "parsed_at", scope, limit - len(claimed)
+                )
+            if len(claimed) >= limit or len(paths) < count:
+                return claimed
+            count *= 2
+
+    def _index_pending_paths(self, target: str, spec: str, scope: Scope, count: int) -> list[str]:
+        """Lists the first items that a target does not yet hold as they are now, leased or not.
+
+        The pending items are computed as a whole, which the covering indexes
+        `item_index_candidates` and `indexed_current` answer without reading the item rows, and
+        then ordered. Asking for the first of them in claim order instead makes the optimiser walk
+        the items in that order, which reads and probes every item that is done before it reaches a
+        pending one.
+
+        Args:
+            target: The collection.
+            spec: The current embedding spec id, or an empty string if embedding is off.
+            scope: Only items in scope.
+            count: The most paths to list.
+
+        Returns:
+            The paths, those that have failed least first and then the least recently parsed.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "WITH pending AS MATERIALIZED (SELECT path, failures, parsed_at FROM item"
+                f" WHERE {_INDEX_PENDING} AND {in_scope})"
+                " SELECT path FROM pending ORDER BY failures, parsed_at, path LIMIT %s",
+                [target, spec, BUILD_SUFFIX, *scope_params, count],
+            ).fetchall()
+        return [row["path"] for row in rows]
 
     def count_index_pending(self, target: str, spec: str, scope: Scope) -> int:
         """Counts the parsed items that a target does not yet hold as they are now.

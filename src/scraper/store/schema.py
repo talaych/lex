@@ -230,4 +230,21 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (path, area, digest)
     );
     """,
+    """
+    -- The claims of the transcribe and index stages find what is pending without walking the items
+    -- in claim order. The items whose PDF is new or changed are few next to those that have been
+    -- transcribed, so a claim reads this index. The index stage lists the items that a target does
+    -- not hold as a set, from `item_index_candidates`, which has the columns of the item that the
+    -- test and the order need so that the item rows are not read, and `indexed_current`, which has
+    -- the columns of what a target holds that the test needs. No claim reads `item_index_pending`,
+    -- so it is dropped.
+    CREATE INDEX IF NOT EXISTS item_transcribe_new ON item (failures, fetched_at, path)
+        WHERE pdf_hash IS NOT NULL AND transcribed_hash IS DISTINCT FROM pdf_hash;
+    CREATE INDEX IF NOT EXISTS item_index_candidates ON item (path)
+        INCLUDE (failures, parsed_at, type, listing_year, model_hash, fingerprint_digest)
+        WHERE model_hash IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS indexed_current ON indexed (target, path)
+        INCLUDE (spec, digest, model_hash);
+    DROP INDEX IF EXISTS item_index_pending;
+    """,
 )
