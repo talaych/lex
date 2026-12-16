@@ -149,6 +149,24 @@ class StateBase:
             ).fetchall()
         return [_record(row) for row in rows]
 
+    def _count(self, condition: str, params: list[Any], scope: Scope) -> int:
+        """Counts the items in scope that satisfy a condition, whether or not they are leased.
+
+        It is the count of what `_claim` would claim with the same `condition` and `params`.
+
+        Args:
+            condition: The SQL condition that makes an item pending for the stage.
+            params: The values of the placeholders in `condition`.
+            scope: Only items in scope.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                f"SELECT count(*) AS n FROM item WHERE {condition} AND {in_scope}",
+                [*params, *scope_params],
+            ).fetchone()
+        return row["n"]
+
     def _retire(
         self, id: LegislationId, area: str, digests: Iterable[str | None], served: str
     ) -> list[str]:

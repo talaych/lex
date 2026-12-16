@@ -24,16 +24,18 @@ types, the runs and the changes of each run. The records that the methods take a
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections.abc import Iterable, Iterator
 from itertools import islice
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from model.identity import LegislationId
 from scraper.config import Mode, Scope
 from scraper.feeds.listing import ListingEntry
 from scraper.feeds.snapshot import Snapshot
 from scraper.report import ItemChange, RunReport
+from scraper.store.base import _scope_sql
 from scraper.store.explanatory_notes import ExplanatoryNoteState
 from scraper.store.legislation import LegislationState
 from scraper.store.records import (
@@ -108,6 +110,35 @@ class State(LegislationState, ExplanatoryNoteState):
                 {"p": id.path},
             ).fetchone()
         return _record(row) if row else None
+
+    def count_items(self, scope: Scope) -> int:
+        """Counts the known items in scope.
+
+        Args:
+            scope: Only items in scope.
+        """
+        return self._count("true", [], scope)
+
+    def list_failures(self, scope: Scope) -> list[ItemRecord]:
+        """Lists the items in scope whose last attempt of a stage failed.
+
+        An item is listed if it has failures in the legislation stages (`failures`) or in the notes
+        stages (`notes_failures`).
+
+        Args:
+            scope: Only items in scope.
+
+        Returns:
+            The records, in the order of their paths.
+        """
+        in_scope, scope_params = _scope_sql(scope)
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM item WHERE (failures > 0 OR notes_failures > 0) AND {in_scope}"
+                " ORDER BY path",
+                scope_params,
+            ).fetchall()
+        return [_record(row) for row in rows]
 
     def note_listing(self, entries: Iterable[ListingEntry], *, mode: Mode) -> int:
         """Records what discovery saw, creating records for new items.
@@ -201,6 +232,16 @@ class State(LegislationState, ExplanatoryNoteState):
             row = conn.execute("SELECT value FROM cursor WHERE name = %s", (name,)).fetchone()
         return row["value"] if row else None
 
+    def list_cursors(self) -> list[tuple[str, str, dt.datetime]]:
+        """Lists every discovery cursor.
+
+        Returns:
+            Each cursor's name, value and the time it was last set, in the order of the names.
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute("SELECT name, value, updated_at FROM cursor ORDER BY name")
+            return [(r["name"], r["value"], r["updated_at"]) for r in rows.fetchall()]
+
     def set_cursor(self, name: str, value: str) -> None:
         """Stores a discovery cursor.
 
@@ -271,6 +312,19 @@ class State(LegislationState, ExplanatoryNoteState):
                 (mode, scope.model_dump_json()),
             ).fetchone()
         return row["id"]
+
+    def list_runs(self, limit: int) -> list[dict[str, Any]]:
+        """Lists the latest runs.
+
+        Args:
+            limit: The most runs to list.
+
+        Returns:
+            The rows of `run` (its id, mode, scope, times, counts and per-stage totals), the
+            latest first. A run that has not finished has no `finished_at`.
+        """
+        with self._pool.connection() as conn:
+            return conn.execute("SELECT * FROM run ORDER BY id DESC LIMIT %s", (limit,)).fetchall()
 
     def record_change(self, run_id: int, change: ItemChange) -> None:
         """Records what a run did to an item.

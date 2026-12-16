@@ -27,7 +27,7 @@ from index.spec import BUILD_SUFFIX, item_token
 from model.fingerprint import Fingerprint
 from model.identity import LegislationId
 from scraper.config import Scope
-from scraper.store.base import StateBase, _scope_sql
+from scraper.store.base import StateBase
 from scraper.store.records import IndexedRecord, ItemRecord
 
 # The condition that makes an item pending for the index stage: it has a parsed model and the
@@ -38,6 +38,25 @@ _INDEX_PENDING = (
     " WHERE x.path = item.path AND x.target = %s AND x.spec = %s"
     " AND x.digest IS NOT DISTINCT FROM (item.fingerprint_digest || %s)"
     " AND x.model_hash IS NOT DISTINCT FROM item.model_hash)"
+)
+
+
+# The condition that makes an item pending for the fetch stage.
+_FETCH_PENDING = "stale"
+
+# The conditions of the parse stage: the item has a source that is ready to parse (an item with a
+# PDF waits for the transcribe stage), and either the source is new or the parse version is.
+# `_PARSE_NEW_VERSION` has the parse version as its placeholder.
+_PARSE_READY = "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
+_PARSE_NEW_SOURCE = "parsed_hash IS DISTINCT FROM source_hash"
+_PARSE_NEW_VERSION = (
+    "parsed_hash IS NOT DISTINCT FROM source_hash AND parsed_with IS DISTINCT FROM %s"
+)
+
+# The condition that makes an item pending for the transcribe stage. Its placeholder is the policy.
+_TRANSCRIBE_PENDING = (
+    "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
+    " OR transcribed_with IS DISTINCT FROM %s)"
 )
 
 
@@ -57,7 +76,15 @@ class LegislationState(StateBase):
             The claimed records, those that have failed least first and then the oldest
             discovered.
         """
-        return self._claim("stale", [], "discovered_at", scope, limit)
+        return self._claim(_FETCH_PENDING, [], "discovered_at", scope, limit)
+
+    def count_fetch_pending(self, scope: Scope) -> int:
+        """Counts the items that `claim_fetch` would claim, leased or not.
+
+        Args:
+            scope: Only items in scope.
+        """
+        return self._count(_FETCH_PENDING, [], scope)
 
     def claim_parse(self, scope: Scope, parse_version: str, limit: int) -> list[ItemRecord]:
         """Claims fetched items whose parse is pending.
@@ -77,9 +104,8 @@ class LegislationState(StateBase):
             The claimed records, in each of the two groups those that have failed least first and
             then the oldest fetched.
         """
-        ready = "source_hash IS NOT NULL AND (pdf_hash IS NULL OR transcribed_hash = pdf_hash)"
         claimed = self._claim(
-            f"{ready} AND parsed_hash IS DISTINCT FROM source_hash",
+            f"{_PARSE_READY} AND {_PARSE_NEW_SOURCE}",
             [],
             "fetched_at",
             scope,
@@ -87,14 +113,23 @@ class LegislationState(StateBase):
         )
         if len(claimed) < limit:
             claimed += self._claim(
-                f"{ready} AND parsed_hash IS NOT DISTINCT FROM source_hash"
-                " AND parsed_with IS DISTINCT FROM %s",
+                f"{_PARSE_READY} AND {_PARSE_NEW_VERSION}",
                 [parse_version],
                 "fetched_at",
                 scope,
                 limit - len(claimed),
             )
         return claimed
+
+    def count_parse_pending(self, scope: Scope, parse_version: str) -> int:
+        """Counts the items that `claim_parse` would claim, leased or not.
+
+        Args:
+            scope: Only items in scope.
+            parse_version: The current parse version.
+        """
+        condition = f"{_PARSE_READY} AND ({_PARSE_NEW_SOURCE} OR {_PARSE_NEW_VERSION})"
+        return self._count(condition, [parse_version], scope)
 
     def claim_transcribe(
         self, scope: Scope, policy: str, limit: int, *, redo_for: str | None = None
@@ -124,14 +159,16 @@ class LegislationState(StateBase):
                 scope,
                 limit,
             )
-        return self._claim(
-            "pdf_hash IS NOT NULL AND (transcribed_hash IS DISTINCT FROM pdf_hash"
-            " OR transcribed_with IS DISTINCT FROM %s)",
-            [policy],
-            "fetched_at",
-            scope,
-            limit,
-        )
+        return self._claim(_TRANSCRIBE_PENDING, [policy], "fetched_at", scope, limit)
+
+    def count_transcribe_pending(self, scope: Scope, policy: str) -> int:
+        """Counts the items that `claim_transcribe` would claim without `redo_for`, leased or not.
+
+        Args:
+            scope: Only items in scope.
+            policy: The current `TranscriptionPolicy`, by value.
+        """
+        return self._count(_TRANSCRIBE_PENDING, [policy], scope)
 
     def claim_index(self, target: str, spec: str, scope: Scope, limit: int) -> list[ItemRecord]:
         """Claims parsed items that a target does not yet hold as they are now.
@@ -163,13 +200,7 @@ class LegislationState(StateBase):
         Returns:
             The number of items `claim_index` would claim, whether or not they are leased.
         """
-        in_scope, scope_params = _scope_sql(scope)
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                f"SELECT count(*) AS n FROM item WHERE {_INDEX_PENDING} AND {in_scope}",
-                [target, spec, BUILD_SUFFIX, *scope_params],
-            ).fetchone()
-        return row["n"]
+        return self._count(_INDEX_PENDING, [target, spec, BUILD_SUFFIX], scope)
 
     def get_indexed(self, id: LegislationId, target: str) -> IndexedRecord | None:
         """Reads what a target holds of an item.

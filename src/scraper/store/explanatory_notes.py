@@ -33,7 +33,7 @@ from collections.abc import Iterable
 
 from model.identity import LegislationId
 from scraper.config import Scope
-from scraper.store.base import StateBase, _scope_sql
+from scraper.store.base import StateBase
 from scraper.store.records import (
     EXPLANATORY_NOTE_FIELDS,
     ExplanatoryNoteRecord,
@@ -60,6 +60,16 @@ _EXPLANATORY_NOTES_INDEX_PENDING = (
 _EXPLANATORY_NOTES_FETCH_PENDING = (
     "xml_hash IS NOT NULL AND (notes_stale OR coalesce(notes_marker, '?')"
     " IS DISTINCT FROM coalesce(notes_fetched_marker, ''))"
+)
+
+# The condition that makes an item's notes pending a parse. Its placeholder is the parse version,
+# which makes the key of the parse.
+_EXPLANATORY_NOTES_PARSE_PENDING = (
+    "model_hash IS NOT NULL AND ("
+    " notes_parsed_key IS DISTINCT FROM coalesce(notes_hash, '') || '+' || model_hash"
+    " || '+' || %s"
+    " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path"
+    " AND note.model_hash IS NULL))"
 )
 
 
@@ -139,6 +149,16 @@ class ExplanatoryNoteState(StateBase):
             condition, params, "notes_fetched_at NULLS FIRST", scope, limit, explanatory_notes=True
         )
 
+    def count_explanatory_notes_fetch_pending(self, scope: Scope) -> int:
+        """Counts the items that `claim_explanatory_notes_fetch` would claim, leased or not.
+
+        It does not count the items that `fetched_before` adds.
+
+        Args:
+            scope: Only items in scope.
+        """
+        return self._count(_EXPLANATORY_NOTES_FETCH_PENDING, [], scope)
+
     def claim_explanatory_notes_parse(
         self, scope: Scope, parse_version: str, limit: int
     ) -> list[ItemRecord]:
@@ -159,17 +179,22 @@ class ExplanatoryNoteState(StateBase):
             were fetched longest ago.
         """
         return self._claim(
-            "model_hash IS NOT NULL AND ("
-            " notes_parsed_key IS DISTINCT FROM coalesce(notes_hash, '') || '+' || model_hash"
-            " || '+' || %s"
-            " OR EXISTS (SELECT 1 FROM note WHERE note.path = item.path"
-            " AND note.model_hash IS NULL))",
+            _EXPLANATORY_NOTES_PARSE_PENDING,
             [parse_version],
             "notes_fetched_at",
             scope,
             limit,
             explanatory_notes=True,
         )
+
+    def count_explanatory_notes_parse_pending(self, scope: Scope, parse_version: str) -> int:
+        """Counts the items that `claim_explanatory_notes_parse` would claim, leased or not.
+
+        Args:
+            scope: Only items in scope.
+            parse_version: The current notes parse version.
+        """
+        return self._count(_EXPLANATORY_NOTES_PARSE_PENDING, [parse_version], scope)
 
     def record_explanatory_notes_fetch(
         self, record: ItemRecord, explanatory_notes: list[ExplanatoryNoteRecord]
@@ -289,14 +314,7 @@ class ExplanatoryNoteState(StateBase):
             parse_version: The current notes parse version.
             scope: Only items in scope.
         """
-        in_scope, scope_params = _scope_sql(scope)
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT count(*) AS n FROM item"
-                f" WHERE {_EXPLANATORY_NOTES_INDEX_PENDING} AND {in_scope}",
-                [parse_version, target, spec, *scope_params],
-            ).fetchone()
-        return row["n"]
+        return self._count(_EXPLANATORY_NOTES_INDEX_PENDING, [parse_version, target, spec], scope)
 
     def record_explanatory_notes_indexed(self, indexed: ExplanatoryNotesIndexedRecord) -> None:
         """Stores that a target holds an item's notes as parsed, replacing any earlier record.
