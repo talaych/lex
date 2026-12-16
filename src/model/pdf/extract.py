@@ -14,12 +14,16 @@ the PDF draws them. Its own layout analysis is not used. A page is read in three
 
 `Page` and `Line` hold the result. A page also records whether images cover it, which
 is how a scanned page is told from one typeset digitally.
+
+A page whose content stream cannot be decoded, which a damaged file can have, is read as a page
+with no text, and a warning says which. The other pages are still read.
 """
 
 from __future__ import annotations
 
 import io
 import itertools
+import logging
 import statistics
 from collections import Counter
 from collections.abc import Iterator
@@ -29,6 +33,8 @@ from pdfminer.layout import LTChar, LTImage, LTPage
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pydantic import BaseModel, ConfigDict
+
+logger = logging.getLogger(__name__)
 
 # Characters whose vertical centres are within this fraction of the font size share a row. The size
 # is the larger of the character's and the row's, so that a superscript (`7th`) joins its line.
@@ -145,9 +151,14 @@ def _layout_pages(file: io.BytesIO, max_pages: int) -> Iterator[LTPage]:
     manager = PDFResourceManager()
     device = PDFPageAggregator(manager, laparams=None)
     interpreter = PDFPageInterpreter(manager, device)
-    for page in PDFPage.get_pages(file, maxpages=max_pages):
-        interpreter.process_page(page)
-        yield device.get_result()
+    for number, page in enumerate(PDFPage.get_pages(file, maxpages=max_pages), 1):
+        try:
+            interpreter.process_page(page)
+        except Exception as e:  # the content stream of a damaged page raises many types
+            logger.warning("page %d: the content cannot be read, so it has no text: %s", number, e)
+            yield LTPage(number, page.mediabox)
+        else:
+            yield device.get_result()
 
 
 def _read_page(page: LTPage, number: int) -> Page:
