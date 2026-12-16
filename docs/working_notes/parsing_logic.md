@@ -1,4 +1,4 @@
-> **Note:** this document was drafted by AI and is not primarily written by the project author, unlike `legislation.md`. It is a work in progress that is being filled in by reading the converter against the CLML user guide, the schema and sample documents.
+> **Note:** this document is an agent-maintained log
 
 ## Parsing logic
 
@@ -689,7 +689,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified yes.** It holds only if premises 3 and 4 hold, and it rejects a schema-valid document with no `Metadata` by design. The checks run in a fixed order and each failure has its own message, so a bad input is rejected before any model is built. A well-formed document with a text node over 10 MB is rejected as "not parseable". Nothing checks premise 3.
 - **Evidence**: A synthetic document with an 11 MB `dc:description` is rejected with "Text node too long". A synthetic root with no `Metadata` raises "document has no ukm:Metadata". Of the 238 sample files, 202 convert and 36 raise: 26 for the root, 6 for malformed XML and 4 for a part of an item.
 - **Rating**: Conditional (premises 3 and 4).
-- **Status**: **Part open.** The rejection of a `Metadata`-less document is listed in the `Parser.parse` docstring and in `docs/clml.md`, and argued as a scope choice here. Whether to parse with `huge_tree=True` is not decided.
+- **Status**: **Part open.** The rejection of a `Metadata`-less document is listed in the `Parser.parse` docstring and in `docs/working_notes/clml.md`, and argued as a scope choice here. Whether to parse with `huge_tree=True` is not decided.
 
 #### M-02 Where the work identity comes from
 
@@ -849,7 +849,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified yes.** It holds only if premises 3 and 4 hold. A part whose identifier continues with a provision segment is rejected. A part with no identifier, or one off the site, is accepted as a whole item (premise 4). A whole item whose identifier carries a segment outside the list is rejected. For example `/data.xml` is, which would reject a good document with a clear message.
 - **Evidence**: The four sample fragments (the introduction of `ukpga/2018/12` and three `ukpga/1985/67` section documents) are rejected. Synthetic `/article/3`, `/body` and `/data.xml` are rejected. `/welsh`, a document with no identifier and one on another host are accepted.
 - **Rating**: Conditional (premises 3 and 4).
-- **Status**: **Closed.** Keep as is. The segment list is held in `_VERSION_SEGMENT` and in `docs/clml.md`, and is extended if the site adds a view or format name. The rating is Conditional because premises 3 and 4 are Unverified: the segment list may be incomplete, and a document with no usable `dc:identifier` is taken as whole.
+- **Status**: **Closed.** Keep as is. The segment list is held in `_VERSION_SEGMENT` and in `docs/working_notes/clml.md`, and is extended if the site adds a view or format name. The rating is Conditional because premises 3 and 4 are Unverified: the segment list may be incomplete, and a document with no usable `dc:identifier` is taken as whole.
 
 #### M-12 Indexing `Versions` and reporting dangling references
 
@@ -1050,7 +1050,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified yes.** It holds only if premise 3 holds. The label is only as good as M-24. `latest` is not unique across versions, so a document with no dates cannot be told from another such document of the same item.
 - **Evidence**: The resource document of `ukpga/2020/17` requested for 2022-07-30 has a `DocumentURI` ending `2022-07-30` and the label `2022-07-21`. Requested for 2030-01-01 it has the label `2026-11-26`. A synthetic revised document with no dates gives `latest`.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Closed.** Keep as is. The meaning of `latest` is stated in the `VersionInfo` field comment and in `docs/clml.md`. The rating is Conditional because premise 3 is Observed and not defined: a revised document with no start date would be labelled `latest`.
+- **Status**: **Closed.** Keep as is. The meaning of `latest` is stated in the `VersionInfo` field comment and in `docs/working_notes/clml.md`. The rating is Conditional because premise 3 is Observed and not defined: a revised document with no start date would be labelled `latest`.
 
 #### M-24 Interval start: `dct:valid` before the root start date
 
@@ -1320,7 +1320,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified no.** Every schema-valid reference is kept with its attributes, apart from `Ref` and the range repeats, and the text around the references is not. The text of a `Section` (such as "para. 6"), the text between references, and the editorial tail in a `Commenced` are lost without a report. The fold of the range flags (M-47) also loses where a flag came from.
 - **Evidence**: The sample yields 15,939 section references, 121 ranges and one citation reference. A range from `ukpga/2020/17` gives a `RANGE_START` and a `RANGE_END` that is `missing`. A synthetic `Citation URI="u4" Title="T"` with text `2015 c. 9` is kept. The one `Commenced` element (`aip/Geo2/13/8`) reads "commencement order for", then a citation, then "This amendment not applied to legislation.gov.uk. The text of the Gaming Act (Ireland) 1739 (c. 8) was not reproduced in Statutes in Force and is not held on legislation.gov.uk". The sentence after the citation is held nowhere. Forty-two `AffectedProvisions` and fifty `AffectingProvisions` begin with text such as "specified provision(s)", which is also left out.
 - **Rating**: Weak. Premise 5 is contradicted and the text is lost without a report, which is the loss that this entry rates Weak.
-- **Status**: **Open.** Deferred by the maintainer until worked examples from legislation.gov.uk are reviewed: whether the free text inside the containers, in particular the whole `Commenced` text, is kept, reported or left out. The omission is stated in the `_read_provisions` docstring and in docs/clml.md. `Ref` stays unread, as it repeats the `URI`. The fold is kept (M-47).
+- **Status**: **Open.** Deferred by the maintainer until worked examples from legislation.gov.uk are reviewed: whether the free text inside the containers, in particular the whole `Commenced` text, is kept, reported or left out. The omission is stated in the `_read_provisions` docstring and in docs/working_notes/clml.md. `Ref` stays unread, as it repeats the `URI`. The fold is kept (M-47).
 
 #### M-40 Which effect attributes and children are read, skipped and reported
 
@@ -1403,7 +1403,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified yes.** It holds only if premises 2 and 4 hold. Each treaty converts with a stable path. A type with a year and number is unaffected. An `eut` item that did have a year and number would still parse as a calendar item, so `eut/2012/1` parses as a year and number. Whether that is wanted is not defined. A treaty whose name starts with a digit fails the name pattern and is rejected unless it has two further segments. The field `number` holds a name and not a number for these items. A new name-identified type needs a registry flag.
 - **Evidence**: `eut/teu`, `eut/teec` and the other three convert with `year=None` and `number` set to the name. `eut/teec/article/288` parses as `eut/teec`. A synthetic `Name Value="other"` under `eut/teu` gives one drift line.
 - **Rating**: Conditional (premises 2 and 4).
-- **Status**: **Closed.** Keep as is. EU treaties have slug ids, as decided. The rule is documented in `LegislationId` and in docs/clml.md (Document structure). The rating is Conditional because premises 2 and 4 are Observed and not defined: they describe the five treaties seen.
+- **Status**: **Closed.** Keep as is. EU treaties have slug ids, as decided. The rule is documented in `LegislationId` and in docs/working_notes/clml.md (Document structure). The rating is Conditional because premises 2 and 4 are Observed and not defined: they describe the five treaties seen.
 
 #### M-46 Dublin Core elements that no field reads are kept by local name
 
@@ -1422,7 +1422,7 @@ The entry point (`parser.py`), the Dublin Core and Atom metadata, the version la
 - **Sufficiency**: **Qualified yes.** It holds only if premises 2, 3 and 4 hold. Every unread element with text survives, apart from its attributes. The `scheme` and `xml:lang` attributes are not kept. The excluded elements are covered by their own fields, with the exception that a `dct:alternative` on a non-EU document is lost, because it is read only into the EU metadata and only the first is read (M-13). All ten documents in the data that carry it are EU documents.
 - **Evidence**: 201 of the 202 converted sample documents have a non-empty `dublin_core`. The keys are `publisher` (201), `type` and `format` (88 each), `contributor` (62), `source` (29) and `date` (27). A synthetic block with two `dc:publisher`, a blank `dc:creator`, a Welsh `dc:rights` and a `dct:created` gives the two publishers and the created date.
 - **Rating**: Conditional (premises 2, 3 and 4).
-- **Status**: **Part open.** Done: the elements are held in one dictionary field, as decided, and the field is documented in docs/clml.md (Metadata). Keeping `dct:alternative` here when there is no EU metadata is not done (M-13). Undecided: whether blank or Welsh-tagged elements, and the `scheme` of an element, should be kept.
+- **Status**: **Part open.** Done: the elements are held in one dictionary field, as decided, and the field is documented in docs/working_notes/clml.md (Metadata). Keeping `dct:alternative` here when there is no EU metadata is not done (M-13). Undecided: whether blank or Welsh-tagged elements, and the `scheme` of an element, should be kept.
 
 #### M-47 Range flags are folded into the end sections of a range
 
@@ -1508,7 +1508,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premise 2 holds. Conversion cannot raise, because `_read_fields` and the block parser tolerate any element. If the element is structural-like the result is right. If it is purely textual the result is a provision with one paragraph, which is harmless. If it has a `Title` or `Number` child that is not a heading, that child is mistaken for the heading. It is held in `title` or `number`, so nothing is lost, but the field means something else. The same element is a fallback block inside a body and an OTHER provision at the top level, so its treatment depends on position.
 - **Evidence**: A hand-built `<Foo id="x"><Title>T</Title><Text>hello</Text></Foo>` under `Primary` gives an OTHER provision with title `T` and one paragraph, and one drift line. No provision of kind OTHER occurs in the sample.
 - **Rating**: Conditional (premise 2).
-- **Status**: **Closed.** The `parse_provision` docstring says that an unlisted element is parsed in the same way as a structural one, with kind `OTHER`, and the comment on `STRUCTURAL_KINDS` and `docs/clml.md` describe the position rule. The rating is Conditional because premise 2 is Unverified: an unknown element may not have the grammar of a structural one.
+- **Status**: **Closed.** The `parse_provision` docstring says that an unlisted element is parsed in the same way as a structural one, with kind `OTHER`, and the comment on `STRUCTURAL_KINDS` and `docs/working_notes/clml.md` describe the position rule. The rating is Conditional because premise 2 is Unverified: an unknown element may not have the grammar of a structural one.
 
 #### P-03 `Include` is a provision of kind `include`
 
@@ -1603,12 +1603,12 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Premises**:
   1. `Match` is a function of the view and of `Status` and the dates, and of nothing else (Defined by the guide's wording, though not demonstrated).
   2. Where `Match="false"`, `Status` is non-empty or `RestrictEndDate` is set (Observed).
-  3. `Match` never carries a fact that `status` and the dates lack (Unverified. `docs/clml.md` lists this as an open question).
+  3. `Match` never carries a fact that `status` and the dates lack (Unverified. `docs/working_notes/clml.md` lists this as an open question).
 - **Necessity**: **Qualified no.** The rule is needed only to avoid a drift report on every `Match`. Dropping the value is lossless only if premise 3 holds. If it fails, the information would be lost.
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds. Premise 2 means the dropped value is recoverable from `status` and the dates for every observed case. `Match` is not a function of `Status` alone. Four elements have `Match="true"` with a `Status`, and 557 elements have `Match="false"` with a `RestrictEndDate` and no `Status`. That supports reading `Match` as a property of the response and of the date on which it was served. A `Match="false"` with neither `Status` nor an end date would show premise 3 failing, and the converter would not report it.
 - **Evidence**: In the sample 1,050 elements are `Match="false"` with a `Status`, 557 are `Match="false"` with a `RestrictEndDate` and no `Status`, and none has neither.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Open.** The rationale is documented in `Provision` and `docs/clml.md`, but `Match="false"` with neither `Status` nor `RestrictEndDate` is not reported to drift.
+- **Status**: **Open.** The rationale is documented in `Provision` and `docs/working_notes/clml.md`, but `Match="false"` with neither `Status` nor `RestrictEndDate` is not reported to drift.
 
 #### P-10 `AltDates` and `ValidDates` are kept as the tokens written
 
@@ -1677,7 +1677,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premises 1 and 2 hold. No input loses the source text, and `extent_explicit` follows attribute presence for every input. Premise 1 fails for a consumer that tests only `regions`, who would read the provision as applying nowhere. Premise 2 fails if the author meant a narrower extent than the ancestor's. If premise 3 fails, a known source error on a provision is kept in the same way, as an empty extent with `raw`, and gives no drift line, because known source errors are silent by decision.
 - **Evidence**: A hand-built `Pblock RestrictExtent="Foo"` inside a `Body RestrictExtent="E+W"` gives `([], 'Foo')` with `extent_explicit` true. Its `P1group` and `P1` children give `['E','W']` and false. The value `(E+W)` is read as E and W. No provision in the sample has an unreadable extent.
 - **Rating**: Conditional (premises 1 and 2).
-- **Status**: **Closed.** The `Provision.extent` comment and `docs/clml.md` document that an unreadable value is kept with no regions and its text in `raw`. Reporting a known source error on a provision is not wanted, because known source errors are silent by decision (see D-01). The rating is Conditional because premises 1 and 2 are Unverified: they concern how a consumer reads an empty extent and the choice of the inherited one.
+- **Status**: **Closed.** The `Provision.extent` comment and `docs/working_notes/clml.md` document that an unreadable value is kept with no regions and its text in `raw`. Reporting a known source error on a provision is not wanted, because known source errors are silent by decision (see D-01). The rating is Conditional because premises 1 and 2 are Unverified: they concern how a consumer reads an empty extent and the choice of the inherited one.
 
 #### P-14 `TerritorialApplication` is not inherited from ancestors
 
@@ -1692,7 +1692,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premise 1 holds. If the attribute is inherited like `RestrictExtent`, a descendant with no value has an implied value and the model reports None. Whether a value ever differs between an element and its descendants is not checked.
 - **Evidence**: In the sample the values are `E` (289 elements) and `W` (9).
 - **Rating**: Conditional (premise 1).
-- **Status**: **Open.** The `Provision` field comment does not say that the value is not inherited, and `docs/clml.md` calls the attribute "of the same form" as `RestrictExtent` without saying so either. The semantics are unconfirmed.
+- **Status**: **Open.** The `Provision` field comment does not say that the value is not inherited, and `docs/working_notes/clml.md` calls the attribute "of the same form" as `RestrictExtent` without saying so either. The semantics are unconfirmed.
 
 #### P-15 Provision dates and status are read as written, with the group's as the fallback
 
@@ -1824,7 +1824,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premises 4 and 5 hold. For siblings joined by the defined link the rule gives the retained text, even when the addition is split in several runs. For an `Addition` nested inside a `Repeal`, or the reverse, flattening gives the right label, as for "2A". For an addition with another `ChangeId`, a repeal with no `SubstitutionRef` or a repeal that is not retained, the rule concatenates, which can give a string that is neither alternative, and nothing is reported. The nested and distant forms are not recognised.
 - **Evidence**: A hand-built `<Repeal RetainText="true" SubstitutionRef="s">7</Repeal><Addition ChangeId="s">8</Addition>` gives `number='7'`, two runs in `number_runs` and one drift line. With another `ChangeId` it gives `'78'` with no report. In the sample 430 numbers hold a retained `Repeal` and an `Addition`, all with one nested inside the other, so none triggers the rule.
 - **Rating**: Conditional (premises 4 and 5).
-- **Status**: **Part open.** The choice for `number` is documented in the `Provision.number` comment, in `_plain` and in `docs/clml.md`. The same choice for body text is undecided (`docs/clml.md`).
+- **Status**: **Part open.** The choice for `number` is documented in the `Provision.number` comment, in `_plain` and in `docs/working_notes/clml.md`. The same choice for body text is undecided (`docs/working_notes/clml.md`).
 
 #### P-25 Every kind of space is folded in `number`
 
@@ -1855,7 +1855,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premise 2 holds. The rule keeps the runs for a citation (so that its URI survives), a link, an unknown inline element, an amendment and a style mark. Keeping the runs for `Strong` and `Emphasis` is a safe superset, because they are presentational. The only information lost is the position of a note reference in a number such as `16 <CommentaryRef/>`, where premise 2 applies.
 - **Evidence**: A hand-built `<Number><Citation URI="...">Act</Citation></Number>` gives `number='Act'` and one kept run. A number with only a trailing note reference has no `number_runs`. About 44,700 of 183,800 numbers in the sample keep runs.
 - **Rating**: Conditional (premise 2).
-- **Status**: **Closed.** Keep as is. The `Provision` docstring and `docs/clml.md` document when `number_runs` is kept. Keeping the runs whenever a note reference is present is needed only if the position of references is ever wanted. The rating is Conditional because premise 2 is Unverified: a consumer may need the position of a note reference.
+- **Status**: **Closed.** Keep as is. The `Provision` docstring and `docs/working_notes/clml.md` document when `number_runs` is kept. Keeping the runs whenever a note reference is present is needed only if the position of references is ever wanted. The rating is Conditional because premise 2 is Unverified: a consumer may need the position of a note reference.
 
 #### P-27 The number and heading are left out of the content, and the text after them stays
 
@@ -1903,7 +1903,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premises 1 and 2 hold. A version in Welsh, French or any other listed language with `Concurrent` children is skipped, so the rule meets its purpose. A version without `Language` but with `xml:lang="cy"` content is not recognised and its marked children are converted as English variants.
 - **Evidence**: No `Version` in the sample has a `Language`. Hand-built `Language="Welsh"` and `Language="French"` give no variant and no line.
 - **Rating**: Conditional (premises 1 and 2).
-- **Status**: **Part open.** Skipping every language but English is documented in the `parse_concurrent` docstring and `docs/clml.md`. Reporting each skipped version remains.
+- **Status**: **Part open.** Skipping every language but English is documented in the `parse_concurrent` docstring and `docs/working_notes/clml.md`. Reporting each skipped version remains.
 
 #### P-30 A version already being converted is not converted again
 
@@ -1952,7 +1952,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified yes.** Only if premises 3 and 4 hold. Every `P` in a structural walk becomes a node with all its fields, and the text is reachable by `walk_blocks`. Provisions inside a `Tagged` block (94 `P`s in `IntroductoryText`), a table cell (1,099) or a quotation are not content items of the provision, so `walk`, `find` and `walk_blocks` do not reach them. They can be found only by walking the blocks. A part whose paragraphs all sit in `P` elements has an empty `blocks`, so a consumer that reads only `blocks` sees none of the text. `is_repealed` also evaluates `P` nodes (D-26). A `P3` inside a `P` that has its own extent inherits that extent. A `P` outside a structural walk is kept as a fallback block, so no text is lost.
 - **Evidence**: The sample has 4,726 `P` elements. They sit in `Division` (2,289), cells (1,099), `EUPreamble` (442), `ScheduleBody` (222), `ExplanatoryNotes` (220), `P1group` (170), `IntroductoryText` (94) and a few others. The restrictions occur in 14 documents. A hand-built `P` with an `IdURI`, `RestrictExtent="E"`, a start date and `Status="Repealed"` gives one node with those fields and no drift. A hand-built `Part` with a `P` that holds text and a `P3` gives `blocks` of `[]` and `walk_blocks` of the one paragraph.
 - **Rating**: Conditional (premises 3 and 4).
-- **Status**: **Open.** The rule is in place and is documented in the `Provision` docstring and in docs/clml.md (Text content). Reaching provisions held inside blocks (table cells, `IntroductoryText` blocks, quoted amendments) by `walk`, `find` and `walk_blocks` is deferred by the maintainer until worked examples from legislation.gov.uk are reviewed (D-29, T-40). Whether a `P` in a note or a figure becomes a node waits for such a case to appear in the data.
+- **Status**: **Open.** The rule is in place and is documented in the `Provision` docstring and in docs/working_notes/clml.md (Text content). Reaching provisions held inside blocks (table cells, `IntroductoryText` blocks, quoted amendments) by `walk`, `find` and `walk_blocks` is deferred by the maintainer until worked examples from legislation.gov.uk are reviewed (D-29, T-40). Whether a `P` in a note or a figure becomes a node waits for such a case to appear in the data.
 
 #### P-33 A provision's extent is its own `RestrictExtent`, else the enclosing provision's
 
@@ -1969,7 +1969,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Qualified no.** For the tree of the document and for variants the rule follows the guide. For a quotation, None is right by premise 3. For a table cell premise 4 is contradicted and the result is wrong. A provision in a cell has `extent=None` unless it has its own, although the provision that holds the table has an extent, so a filter by region misses it or treats it as unrestricted.
 - **Evidence**: In the sample 1,805 provisions that sit directly in a cell have no extent while the provision holding the table has one. Another 59 carry their own. A quotation holds 2,427 provisions with no extent and four with their own.
 - **Rating**: Weak (looser than the definition for cells).
-- **Status**: **Open.** The `_parse_cell` docstring and `docs/clml.md` state that cell provisions inherit no extent. The enclosing provision's extent is not passed to table cells or list items, and None stays for quotations.
+- **Status**: **Open.** The `_parse_cell` docstring and `docs/working_notes/clml.md` state that cell provisions inherit no extent. The enclosing provision's extent is not passed to table cells or list items, and None stays for quotations.
 
 #### P-34 Alignment, layout and division type are read on the elements that the schema gives them to
 
@@ -1984,7 +1984,7 @@ The rules in `ProvisionParser` and its tables that are not copied from the CLML 
 - **Sufficiency**: **Yes.** The value is copied, so no input is misread, and a value is never inferred from another element. A consumer that sees `title_align` of None knows that the `Title` states none, and reads `title_block_align` for the block that holds it.
 - **Evidence**: The data has 2,219 `P1group` with `Layout` in 204 documents, 89 `Division` with `Type` in nine (such as `eudn/1991/690`), and `Align` on two `Number`, two `TitleBlock` and six `Title` elements (`asp/2001/8`, `wsi/2002/157`). The `Layout` values are `below` and `side`, `Align` is `centre` on every heading that has it, and `Type` is `Preamble`, `Annotation`, `Annotations`, `EUPart`, `EUSection` or `ANNEX`. Hand-built inputs: a `Part` with a `TitleBlock Align="centre"` over a `Title` with none gives `title_block_align` `centre` and no `title_align`, a `P1` that takes its group's title has no `title_align`, and a `Pnumber` with `Align` and a `P1` with `Layout` are each still reported.
 - **Rating**: Sound.
-- **Status**: **Closed.** Keep. The fields are described in the `Provision` comments and in `docs/clml.md`.
+- **Status**: **Closed.** Keep. The fields are described in the `Provision` comments and in `docs/working_notes/clml.md`.
 
 ### Text content
 
@@ -2007,7 +2007,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
   For `xml:space="preserve"` the code collapses anyway. On a `Text` it reports `space` to drift as an unknown attribute. On a mark it keeps `space` in `attrs` with no report. Form feed cannot occur, because it is not a legal XML character.
 - **Evidence**: A synthetic `<Text xml:space="preserve">a   b</Text>` gives `a b` and one drift line. The same attribute on `Emphasis` gives `a b` and no line.
 - **Rating**: Conditional (premises 1 to 3).
-- **Status**: **Open.** The advice is to document that `xml:space` is ignored, or to honour `preserve`. Neither the code comments nor `docs/clml.md` mention `xml:space`, and the collapse ignores it.
+- **Status**: **Open.** The advice is to document that `xml:space` is ignored, or to honour `preserve`. Neither the code comments nor `docs/working_notes/clml.md` mention `xml:space`, and the collapse ignores it.
 
 #### T-02 A paragraph is one flow: a space is dropped when the flow already ends in one, and the flow is stripped at both ends
 
@@ -2039,7 +2039,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Necessity**: **Yes.** Needed for fidelity to the `Character` elements. Folding them to a plain space would lose authored information.
 - **Sufficiency**: **Qualified yes.** Only if premise 2 holds and the other helpers read whitespace the same way. The rule is sound for preservation in runs, but it is inconsistent with helpers that read other text. `xml:element_text` strips with `str.strip`, `annotations:_read_label` normalises with `str.split`, and `inline:_parse_math` strips token text with `str.strip`. All three treat U+00A0 as whitespace. `provisions:_plain` folds every kind of whitespace in a provision number. The same character is therefore content in a paragraph and whitespace in a title, a footnote label or a number. A `Text` that ends in U+00A0 keeps it as its last character.
 - **Rating**: Conditional (premise 2, and the same definition of whitespace across modules).
-- **Status**: **Open.** The rule is kept. `docs/clml.md` states that a provision number folds every kind of whitespace, but `xml:element_text`, `annotations:_read_label` and `provisions:_plain` use three different definitions.
+- **Status**: **Open.** The rule is kept. `docs/working_notes/clml.md` states that a provision number folds every kind of whitespace, but `xml:element_text`, `annotations:_read_label` and `provisions:_plain` use three different definitions.
 
 #### T-04 Elision pattern: three or more dots with optional whitespace, bounded by non-word, non-dot characters
 
@@ -2072,7 +2072,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Necessity**: **Qualified yes.** Only if the model must keep the full stop separate. Treating every run as one elision would still be lossless, but the sentence-final stop would be hidden inside the elision.
 - **Sufficiency**: **Qualified yes.** Only if premises 1 and 2 hold. The split is right under premise 1. For `....)` or `. . . .(` it gives `Elision`, then `.)`, which is also reasonable. If a repeal were marked with four dots as a convention, the stop would be misplaced. The text is unchanged in either case, so the failure is semantic and silent.
 - **Rating**: Conditional (premises 1 and 2).
-- **Status**: **Open.** The split is documented as a rule (the comment above `_ELISION`, `docs/clml.md`) and not as an interpretation.
+- **Status**: **Open.** The split is documented as a rule (the comment above `_ELISION`, `docs/working_notes/clml.md`) and not as an interpretation.
 
 #### T-06 Padding characters become a space
 
@@ -2121,7 +2121,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
   The kept text of an amendment is its `children`. Which text a reader should take when a retained `Repeal` sits beside its replacing `Addition` in body text is not decided. The runs keep both branches. P-24 makes that choice for numbers.
 - **Evidence**: One attribute in the data is outside every known set and is reported: `Addition@Ref`.
 - **Rating**: Sound.
-- **Status**: **Open.** The rule is kept. The reading of a retained `Repeal` beside an `Addition` in body text is undecided, and `docs/clml.md` records it as such.
+- **Status**: **Open.** The rule is kept. The reading of a retained `Repeal` beside an `Addition` in body text is undecided, and `docs/working_notes/clml.md` records it as such.
 
 #### T-09 Note markers become `NoteRef` and their content is ignored
 
@@ -2268,7 +2268,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds. A `Tabular` with several tables gives each the same restrictions. When it has an `id` every table carries it in `tabular_id`, which says they came from one element. When it has none, nothing records that they shared a source element. Two data `Tabular` elements hold three and four tables. A `Subtable` is a `Tagged` block, and its children are converted.
 - **Evidence**: A hand-built `Tabular` with `Orientation="landscape"`, `NotesURI`, `xml:lang`, `AltDates` and `ConfersPower`, a `TableText` that holds a `P`, and a `Subtable` with a `Number`, `Title` and `Subtitle`, gives no drift line. The table has `landscape` set and `tabular_attrs` of the four attributes. `TableText` is on 17 documents of the data.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Part open.** The `id` and `IdURI` are kept (`docs/clml.md`). Tables of a `Tabular` with no `id` have nothing in common but their restrictions, and whether that needs a record is undecided.
+- **Status**: **Part open.** The `id` and `IdURI` are kept (`docs/working_notes/clml.md`). Tables of a `Tabular` with no `id` have nothing in common but their restrictions, and whether that needs a record is undecided.
 
 #### T-18 Block quotations are one `QuotedAmendment` with a `tag` and separate target and source classes
 
@@ -2284,7 +2284,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds. An extract with `SourceClass="primary"` and an amendment with `TargetClass="primary"` give different nodes. The fragment children and a list item are kept. `NumberFormat` is dropped without a drift report, so a quotation whose top-level numbering is emphasised or strong loses that.
 - **Evidence**: The data has 2,990 `BlockAmendment` and 4 `BlockExtract` elements. The extracts have `SourceClass="unknown"`.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Closed.** Keep. Dropping `NumberFormat` is stated as deliberate in the `blocks:BlockParser._parse_quoted` docstring and in `docs/clml.md`. The rating is Conditional because premise 3 is Unverified: `NumberFormat` may carry meaning.
+- **Status**: **Closed.** Keep. Dropping `NumberFormat` is stated as deliberate in the `blocks:BlockParser._parse_quoted` docstring and in `docs/working_notes/clml.md`. The rating is Conditional because premise 3 is Unverified: `NumberFormat` may carry meaning.
 
 #### T-19 `AppendText` attaches to the quotation before it
 
@@ -2313,7 +2313,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Necessity**: **Yes.** A commentary with no usable type must still be kept. A consumer that filters on `F` (amendments) must not see an invented `F` or `X`.
 - **Sufficiency**: **Yes.** For conforming input the fallback never runs. For other input no value is invented, and the raw string survives in the model, so a consumer can apply its own reading. A consumer that treats `type is None` as an editorial note would be wrong. It must handle None explicitly.
 - **Rating**: Sound.
-- **Status**: **Open.** The shape is kept (`Commentary.type` with `raw_type`, described in `docs/clml.md`). An explicit unknown member of the enum is undecided.
+- **Status**: **Open.** The shape is kept (`Commentary.type` with `raw_type`, described in `docs/working_notes/clml.md`). An explicit unknown member of the enum is undecided.
 
 #### T-21 Notes and resources with no id are skipped, and the first of a repeated id is kept
 
@@ -2324,13 +2324,13 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **The rule**: An entry with no `id` is reported and skipped. When an `id` repeats that of an earlier entry of the same block, the first entry is kept and each later one is reported (`duplicate id`) and skipped. Children of a block with another name are reported. The content of a skipped entry is not converted. The attributes of the block and of each entry are checked, and those that the model has no field for are kept (T-45).
 - **Basis**: C.
 - **Premises**:
-  1. Ids are unique. Defined for `Footnote` (`xsd:ID` with a pattern). Not enforced for `Commentary` (`xsd:NCName`) or `MarginNote`. Observed: no repeated id in the data, although docs/clml.md says that published documents do not always conform to the schema and name duplicate ids as an example.
+  1. Ids are unique. Defined for `Footnote` (`xsd:ID` with a pattern). Not enforced for `Commentary` (`xsd:NCName`) or `MarginNote`. Observed: no repeated id in the data, although docs/working_notes/clml.md says that published documents do not always conform to the schema and name duplicate ids as an example.
   2. An id-less note cannot be referred to. Defined.
   3. The first of two elements with one id is the one that the text refers to. Unverified.
 - **Necessity**: **Qualified yes.** Only because a dictionary needs a key and a rule for a repeated key, and which entry is kept is a choice. Skipping an id-less entry is a choice. Nothing can point to it, but its text is part of the document. Keeping the first of a repeated id is the smallest rule that gives a dictionary, and the report records every loss.
 - **Sufficiency**: **Qualified yes.** Only if premises 1 and 3 hold. For a repeated id the later content is lost, with a report, and the references that meant it resolve to the first. A reference cannot say which of two notes it meant, so no rule can keep both under one key. A synthetic pair of `c1` commentaries keeps the first and reports the second, and a pair of footnotes `f3` does the same. If published documents do repeat ids, the lost text is text a user could see on the site.
 - **Rating**: Conditional (premises 1 and 3).
-- **Status**: **Part open.** The rule is described in the `AnnotationParser` docstrings and in docs/clml.md (Drift). What to do with the content of a skipped entry is undecided. If duplicates appear in real data, every note could be kept in a list on `Legislation`.
+- **Status**: **Part open.** The rule is described in the `AnnotationParser` docstrings and in docs/working_notes/clml.md (Drift). What to do with the content of a skipped entry is undecided. If duplicates appear in real data, every note could be kept in a list on `Legislation`.
 
 #### T-22 Footnote numbers
 
@@ -2480,7 +2480,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premise 1 holds. The values are copied, so none is misread or lost. A value outside the schema's list is kept without a report.
 - **Evidence**: `Hanging="indented"` is on 1,810 `Text` elements in 394 documents. `Align` is on 958 in six documents, as `right` or `centre` (`nisr/1977/113`, `uksi/1987/1967`). One `OrderedList` has an `id` (`eur/2000/1825`).
 - **Rating**: Conditional (premise 1).
-- **Status**: **Closed.** Keep. The fields are described in `docs/clml.md`. The rating is Conditional because premise 1 is Unverified: it concerns a consumer that does not yet exist.
+- **Status**: **Closed.** Keep. The fields are described in `docs/working_notes/clml.md`. The rating is Conditional because premise 1 is Unverified: it concerns a consumer that does not yet exist.
 
 #### T-34 Table parts: spans, headings and misplaced children
 
@@ -2524,7 +2524,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds, which the maintainer has decided. The math, its number, its legend and the amendments around it are all kept. The alternative versions are not in the model, so a formula's image form cannot be reached from its ids. All 185 formulas in the data carry `AltVersionRefs`. Math inside a table cell is converted by the cell parser, as in other text (T-16).
 - **Evidence**: The data has 185 `Formula` elements. Their children are 130 `Addition`, 4 `Substitution` and 51 `math` elements, and 162 `Where` legends.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Closed.** The rule is kept. The alternative versions of a formula are not kept, by decision, because the MathML is the formula. The ids stay in `Formula.alt_version_refs` (`docs/clml.md`), and premise 3 is the one that stays Unverified.
+- **Status**: **Closed.** The rule is kept. The alternative versions of a formula are not kept, by decision, because the MathML is the formula. The ids stay in `Formula.alt_version_refs` (`docs/working_notes/clml.md`), and premise 3 is the one that stays Unverified.
 
 #### T-37 `Image` is a run, except as the child of a `Figure`
 
@@ -2559,7 +2559,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premises 3 and 4 hold. For external resources the store gives each image's address. A binary or XML version is read by the same rules, but no document has exercised them, and nothing bounds the size of the base64 text that the model then holds. `Resource.uri` ignores later versions, which a consumer that wants a particular format must read from `versions`.
 - **Evidence**: The data has 2,128 resources, all with external versions only, and no dangling reference. A hand-built block with a repeated `id` keeps the first and reports `duplicate id 'r1' on <Resource>`. A `Resource` with no `id` is reported.
 - **Rating**: Conditional (premises 3 and 4).
-- **Status**: **Open.** The rule is documented in docs/clml.md (Images, forms and formulae) and in the `Image` and `Resource` docstrings. A binary or XML resource version has not been tested on a real document, because none occurs in the data, so the item waits for one to appear.
+- **Status**: **Open.** The rule is documented in docs/working_notes/clml.md (Images, forms and formulae) and in the `Image` and `Resource` docstrings. A binary or XML resource version has not been tested on a real document, because none occurs in the data, so the item waits for one to appear.
 
 #### T-39 `Figure`, `Form`, `IncludedDocument` and `KeyList` are blocks that keep their children in order
 
@@ -2606,7 +2606,7 @@ The data statements in the Evidence lines refer to the 206 sample documents whos
 - **Sufficiency**: **Qualified yes.** Only if premise 3 holds. No text or attribute is lost: the model keeps the whole table, and the data hash changes with it. The words of an entry that appear in no heading are not searchable. The rule tests the tag name, so a `Tagged` block with another name is not touched, and only the 22 names and `Correction` and `LaidDraft` exist.
 - **Evidence**: `Contents` is in a `Schedule` in 14 documents (`ssi/2002/132`) and in a `BlockAmendment` in one. The entries are `ContentsItem` (11 documents), `ContentsPart` (10), `ContentsPblock`, `ContentsAppendix` and others. `Correction` is in the secondary prelims of 114 documents (`ssi/1999/164`) and `LaidDraft` in 45 (`uksi/1959/876`). A hand-built `Part` with a `Contents` of one `ContentsPart` gives `Tagged` blocks nested to the number and title and no drift line. In `ssi/2002/132`, changing the text of one `ContentsTitle` leaves the text hash of its schedule unchanged and gives a `data_changed` for it and no `text_changed`. The exclusion changes the text hash of the provisions of the 14 documents that hold a `Contents` and no other.
 - **Rating**: Conditional (premise 3).
-- **Status**: **Closed.** Keep. The rule is documented in the `fingerprint` docstring and in docs/clml.md. The rating is Conditional because premise 3 is Observed in part.
+- **Status**: **Closed.** Keep. The rule is documented in the `fingerprint` docstring and in docs/working_notes/clml.md. The rating is Conditional because premise 3 is Observed in part.
 
 #### T-42 `CitationLists` is a store of lists of citations
 
@@ -2700,7 +2700,7 @@ The entries below describe model shapes and rules that carry a design choice but
   The rule loses a valid unseen variant. `W.E.` names the same set as `E.W.` and is not in the table, so it is reported and read as None. An empty term is dropped, so `E+` reads as `E` and `E++W` as `E+W`. The result for an unreadable value differs by caller (D-43).
 - **Evidence**: Synthetic values `E.U.`, `UK`, `E,W`, `England`, `E+W+X` and `W.E.` give None. `(E+W)`, `S.`, `E.W.`, `n.i.`, `N I`, `E W` and `e+w` are read. The sample holds `(E+W)` once (`ukpga/1996/56`) and holds the `S.` and `E.W.` spellings. No `E.U.` or `UK` value occurs. A synthetic root with `RestrictExtent="E+X"` and `TerritorialApplication="E.U."` gives None and one drift line each, with the whole text. A synthetic root extent of the joined letters gives None and no drift line.
 - **Rating**: Conditional on premises 3, 4 and 5.
-- **Status**: **Closed.** Keep as is. `E.U.` is not read as England and is reported (decision), and `Extent.parse` and docs/clml.md (Extent) describe the table. A spelling is added to `_SPELLINGS` when an unseen variant is reported. The rating is Conditional because premise 3 is Observed and premises 4 and 5 are Unverified: an unseen variant may break the rule for full stops and spaces, and the all-or-nothing reading is a policy.
+- **Status**: **Closed.** Keep as is. `E.U.` is not read as England and is reported (decision), and `Extent.parse` and docs/working_notes/clml.md (Extent) describe the table. A spelling is added to `_SPELLINGS` when an unseen variant is reported. The rating is Conditional because premise 3 is Observed and premises 4 and 5 are Unverified: an unseen variant may break the rule for full stops and spaces, and the all-or-nothing reading is a policy.
 
 #### D-02 A closed set of four regions
 
@@ -2778,7 +2778,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **Qualified yes.** It holds only if premises 1 and 3 hold. By cases on the type. For a type whose documents carry a category, premise 2 gives one answer from both sources, and `nisi` is secondary in both. A document of a registered type with a category that differs from its type's would give two answers with no drift line (M-20). A type that changed category over time cannot be represented, and premise 1 excludes it without a check. The registry value for `ukia` is secondary, and the one impact assessment in the data has no `DocumentCategory`, so that row is an invention that the field's required type forces. The four draft types are secondary, which matches the nine draft documents in the sample.
 - **Evidence**: A comparison of every sample document of a registered type found its `DocumentCategory` equal to the registry's, including the six `nisi` documents (`secondary`). The `ukia` document has no category.
 - **Rating**: Conditional (premises 1 and 3).
-- **Status**: **Part open.** Kept, with `nisi` as secondary as CLML says, and docs/clml.md (Metadata) states the same. Not done: the report of a document whose `DocumentCategory` differs from its type's.
+- **Status**: **Part open.** Kept, with `nisi` as secondary as CLML says, and docs/working_notes/clml.md (Metadata) states the same. Not done: the report of a document whose `DocumentCategory` differs from its type's.
 
 #### D-08 Curated legislature per type
 
@@ -2836,7 +2836,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Yes.** A requirement of the scope, which must be recorded somewhere.
 - **Sufficiency**: **Qualified yes.** It is correct for the five types it names, and the gap in premise 3 is the exception. A draft type that has no row is rejected as an unregistered type (D-41) and is not classed as non-legislation. No code reads the flag. `LegislationId.parse` accepts every registered type, so a document of a draft type with a `Legislation` root still parses. An impact assessment is refused by `Parser` because its root is not `Legislation`, so the flag is not what keeps it out.
 - **Rating**: Conditional on premise 3.
-- **Status**: **Closed.** Keep as is. `nidsi` is not registered because its feed answers 404 (docs/feeds.md). If it appears it is registered as a draft type: secondary, UK Parliament, `is_legislation=False` (decision). Impact assessments are out of scope for `Parser` (docs/clml.md, Document structure). The rating is Conditional because premise 3 is open: a draft type with no row is covered by D-41.
+- **Status**: **Closed.** Keep as is. `nidsi` is not registered because its feed answers 404 (docs/feeds.md). If it appears it is registered as a draft type: secondary, UK Parliament, `is_legislation=False` (decision). Impact assessments are out of scope for `Parser` (docs/working_notes/clml.md, Document structure). The rating is Conditional because premise 3 is open: a draft type with no row is covered by D-41.
 
 #### D-14 The form of `year`, `is_regnal` and `calendar_year`
 
@@ -2879,7 +2879,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** It is needed only if closed types are wanted. A string field would keep an unexpected value, which better serves fidelity. The two fields that keep the text show where the project judged fidelity to matter.
 - **Sufficiency**: **Qualified yes.** It holds only if premise 1 holds. For conforming values the rule is exact. For others the text survives only in the drift log, except for `main_type` and `raw_type`. A reader of the model alone cannot tell that a status token was dropped. `Classification.category` for the schema's value `unknown` is None. The model has no member for it.
 - **Rating**: Conditional on premise 1.
-- **Status**: **Closed.** Keep as is. The treatment is documented in `Classification`, in the `parse_classification` docstring and in docs/clml.md (Drift). The two fields where a loss would matter keep the raw text. The rating is Conditional because premise 1 is Defined for the schema, but published data does not always conform to it.
+- **Status**: **Closed.** Keep as is. The treatment is documented in `Classification`, in the `parse_classification` docstring and in docs/working_notes/clml.md (Drift). The two fields where a loss would matter keep the raw text. The rating is Conditional because premise 1 is Defined for the schema, but published data does not always conform to it.
 
 #### D-21 The effective extent of a provision, and what `None` means
 
@@ -2894,7 +2894,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** Storing the effective value is a convenience, because it can be recomputed from the ancestors. The flag is needed if the effective value is stored, because it makes the stored value reversible.
 - **Sufficiency**: **Qualified yes.** It holds only if premises 2 and 3 hold. The rule is correct where premise 1 applies. A document with no root extent leaves every provision without its own extent at None, and a consumer could misread that as "all of the UK". Fifty-one of the 132 documents with text in the data have no root `RestrictExtent`, among them 8 `ukpga` and 10 `uksi`, and 49,210 of their provisions have `extent` None. `parse_concurrent` passes the extent of the main provision's parent to a variant. A variant that states no extent of its own therefore takes the parent's extent and not the main provision's own. A provision inside a table cell starts from no extent, so premise 1 does not hold for it. That case is rated under P-33.
 - **Rating**: Conditional on premises 2 and 3.
-- **Status**: **Part open.** Kept. The meaning of `None` as "not stated anywhere up the tree" is not stated in the `Provision.extent` comment or in docs/clml.md.
+- **Status**: **Part open.** Kept. The meaning of `None` as "not stated anywhere up the tree" is not stated in the `Provision.extent` comment or in docs/working_notes/clml.md.
 
 #### D-22 Boolean flags: absent is false, except where absence carries meaning
 
@@ -2909,7 +2909,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** The default is a convenience for the plain fields. The tri-state is needed where the source states false and the model must not infer it, as for `UKAmended`.
 - **Sufficiency**: **Qualified yes.** It holds only if premises 2 and 3 hold. No information is lost for a flag whose absence and falsity mean the same, which is the premise. For a malformed value the flag is read as false, so a provision that was meant to confer power would drop the flag, with a report.
 - **Rating**: Conditional on premises 2 and 3.
-- **Status**: **Closed.** Keep as is. The rule is documented in `flag`, `_read_optional_flag` and docs/clml.md (Text content). The rating is Conditional because premises 2 and 3 are Unverified: a consumer may need "absent" told from "false".
+- **Status**: **Closed.** Keep as is. The rule is documented in `flag`, `_read_optional_flag` and docs/working_notes/clml.md (Text content). The rating is Conditional because premises 2 and 3 are Unverified: a consumer may need "absent" told from "false".
 
 #### D-26 `is_repealed`: repeal inferred from the content
 
@@ -2932,7 +2932,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds. By cases on the status and the content. `Repealed` is exact. A `Prospective`, `Dead` or `Discarded` provision is never repealed by inference, so the elided text of such a provision is not repealed text. That is a decision, not a consequence of the definitions. With an empty status, the rule is exact for premises 2 to 4. Dots wrapped in a repeal marker count, because of premise 3, and dots in a retained repeal do not, because that text still applies elsewhere. The rule ignores `concurrent`, so a provision repealed for one extent and live for another is reported by whichever variant the caller holds. A provision with a title and number but no content is not repealed on its own. Premise 4 fails for a paragraph made of a leader such as `Name ........`.
 - **Evidence**: In `eut/eea-agreement`, 156 `P` nodes whose text is a `Repeal` holding dots, and 4 whose text is bare dots, have an empty status and are reported repealed. `eudr/2006/112` has one with a marker. In `ukpga/2020/17`, four leaf provisions have `Prospective` status and dots-only content, and are not repealed. Synthetic `Dead` and `Discarded` provisions are not repealed.
 - **Rating**: Conditional on premise 4.
-- **Status**: **Part open.** Kept. The rule that other statuses are never repealed by inference is stated in the `is_repealed` docstring and in docs/clml.md. The user's confirmation of that decision is outstanding.
+- **Status**: **Part open.** Kept. The rule that other statuses are never repealed by inference is stated in the `is_repealed` docstring and in docs/working_notes/clml.md. The user's confirmation of that decision is outstanding.
 
 #### D-27 `is_repealed`: the rule for containers
 
@@ -2947,7 +2947,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** The clause is needed for a provision whose text sits in `P` children (P-32), because such a provision has no own blocks and would otherwise never be repealed. For a heading above repealed sections it is a convenience that spares the consumer a recursive query.
 - **Sufficiency**: **Qualified no.** It is right only if premise 1 holds, and nothing shows that it does. A chapter whose sections are all repealed but whose heading is retained is reported as repealed, and a retained heading with no children is not. The clause is used heavily. Across the 132 documents with text in the data, it marks 589 heading groups, 185 cross-headings, 18 chapters, 10 parts and 9 divisions as repealed with no status in the source. Whether the site shows those headings as repealed is not checked. The rule ignores the variants.
 - **Rating**: Weak (an inference about headings that the data does not state).
-- **Status**: **Part open.** The `is_repealed` docstring and docs/clml.md state the rule. They do not say that a heading kept in the source can count as repealed. Whether to say so, with the meaning "all content repealed", or to remove the container clause and rely on `Status`, is undecided.
+- **Status**: **Part open.** The `is_repealed` docstring and docs/working_notes/clml.md state the rule. They do not say that a heading kept in the source can count as repealed. Whether to say so, with the meaning "all content repealed", or to remove the container clause and rely on `Status`, is undecided.
 
 #### D-29 `walk`: order and scope
 
@@ -2963,7 +2963,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **No.** The exclusion of quoted provisions is right, by premise 2. The exclusion of the others is not, because they belong to this document. In `uksi/2016/362`, `walk` omits 679 provisions that sit in table cells, 520 of them with a URI, and 10 in `Tagged` blocks. A text search over `walk()` misses them, and `find` cannot return them. The placement of variants is arbitrary but stable. The recursion has no depth guard, which is acceptable for the documented depth.
 - **Evidence**: The counts come from `uksi/2016/362`, by walking the blocks of each provision.
 - **Rating**: Weak (it omits provisions of the document that the model holds).
-- **Status**: **Open.** Deferred until worked examples from legislation.gov.uk are reviewed: whether `walk`, `find` and `walk_blocks` reach provisions held inside blocks. docs/clml.md (Text content) records the present scope, and the `walk` docstring does not say that quoted provisions are excluded.
+- **Status**: **Open.** Deferred until worked examples from legislation.gov.uk are reviewed: whether `walk`, `find` and `walk_blocks` reach provisions held inside blocks. docs/working_notes/clml.md (Text content) records the present scope, and the `walk` docstring does not say that quoted provisions are excluded.
 
 #### D-30 `find`: first match, no variants
 
@@ -3039,7 +3039,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** A single class is a choice, and three classes would also meet the purpose. Some run type that keeps the change, commentary and extent is needed.
 - **Sufficiency**: **Qualified yes.** It holds only if premises 1 to 3 hold. The model does not say whether the text of a `Repeal` is repealed or retained, except through `retain_text`, so a consumer who concatenates runs must read that flag. A retained repeal beside its replacing addition keeps both runs. A plain reading of the runs gives both texts. The only place that chooses one is the number of a provision, which takes the retained repeal's text (P-24). Choosing for body text is undecided.
 - **Rating**: Conditional on premises 1 and 2.
-- **Status**: **Part open.** docs/clml.md (Text content) says that a plain reading of the runs gives both texts. Which text to use for body text is undecided.
+- **Status**: **Part open.** docs/working_notes/clml.md (Text content) says that a plain reading of the runs gives both texts. Which text to use for body text is undecided.
 
 #### D-41 The registry is a closed list, and an identity needs a registered type
 
@@ -3058,7 +3058,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **Qualified yes.** It holds only if premises 1 and 3 hold. Eleven of the 50 main types in the schema enumeration are not registered: `UnitedKingdomPrivateAct`, `NorthernIrelandDraftOrderInCouncil`, four `EuropeanUnion*` forms, `EuropeanEconomicCommunity`, `EuropeanCommission` and three `*Local` forms. A document of such a type is rejected by the identity check whenever its `IdURI` names a code that has no row. The class of failure is loud, a whole document refused, and not silent. The data holds five `eud/...` references, `eud/2002/529`, `eud/2004/279`, `eud/2006/61`, `eud/2010/681` and `eud/2012/0134`. They are cross-references and not documents, and the identity grammar refuses them. A document of that type would be rejected. The reading of `main_type` that keeps unregistered values applies only when the code is registered.
 - **Evidence**: A script compared the enumeration of `DocumentMainType` in `schemaCommon.xsd` with the registry. `xxxx/2018/1` and `effect/key-019d...` raise `ValueError`, with a message that names the identifier.
 - **Rating**: Conditional on premises 1 and 3.
-- **Status**: **Closed.** Keep as is. `nidsi` is registered as a draft type (secondary, UK Parliament, `is_legislation=False`) if a feed or document of it appears (decision). A row for another unregistered main type is added when the site serves one. docs/clml.md (Document structure) and docs/feeds.md describe the list. The rating is Conditional because premises 1 and 3 are Unverified: the site's table may be incomplete, and a main type that the table lacks may be served.
+- **Status**: **Closed.** Keep as is. `nidsi` is registered as a draft type (secondary, UK Parliament, `is_legislation=False`) if a feed or document of it appears (decision). A row for another unregistered main type is added when the site serves one. docs/working_notes/clml.md (Document structure) and docs/feeds.md describe the list. The rating is Conditional because premises 1 and 3 are Unverified: the site's table may be incomplete, and a main type that the table lacks may be served.
 
 #### D-42 A table of known source errors in extents
 
@@ -3074,7 +3074,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Qualified yes.** It is needed only to suppress the drift line, because the all-or-nothing reading (D-01) already gives None for the text, since its letters are not regions. On the data, both attributes that carry the text are read by the effects rule first, so the table is reached by no observed value. It serves the same text on any other extent attribute.
 - **Sufficiency**: **Qualified yes.** It holds only if premise 2 holds. An exact match covers one spelling. A variant in case or spacing on an extent attribute other than the two effects ones is reported as an unreadable value, which is a safe result. A known error on a provision attribute gives an empty explicit extent with no report (D-43).
 - **Rating**: Conditional on premise 2.
-- **Status**: **Part open.** The table is kept and documented in `extent.py` and docs/clml.md (Extent). A manual override of source errors, keyed by the item and the text, is wanted later and is a scraper concern. It is not built, and the table would then belong to scraper configuration.
+- **Status**: **Part open.** The table is kept and documented in `extent.py` and docs/working_notes/clml.md (Extent). A manual override of source errors, keyed by the item and the text, is wanted later and is a scraper concern. It is not built, and the table would then belong to scraper configuration.
 
 #### D-43 What an unreadable extent becomes, by field
 
@@ -3089,7 +3089,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Sufficiency**: **No.** The representation differs by field. On a provision, the result has no regions, so `applies_to` is false for every region, and a consumer reads "extends nowhere" for a value the source stated. The children of that provision get another extent, so parent and child disagree. A table and an effect give None, which a consumer reads as "not stated". A known source error on a provision attribute gives the empty explicit extent with no report at all. Only the provision keeps `raw`.
 - **Evidence**: A synthetic `Pblock RestrictExtent="E.U."` under `Body E+W` gives `Extent([], 'E.U.')` with `extent_explicit` true and one drift line. The same `Pblock` with the source-error text gives the same extent and no drift line.
 - **Rating**: Weak.
-- **Status**: **Open.** Undecided between None everywhere with the text held in a separate field, and an empty extent everywhere with `raw`. Reporting a known source error on a provision attribute is not built. docs/clml.md (Extent) describes the present behaviour.
+- **Status**: **Open.** Undecided between None everywhere with the text held in a separate field, and an empty extent everywhere with `raw`. Reporting a known source error on a provision attribute is not built. docs/working_notes/clml.md (Extent) describes the present behaviour.
 
 #### D-46 Math runs, formulae and key lists
 
@@ -3105,7 +3105,7 @@ The entries below describe model shapes and rules that carry a design choice but
 - **Necessity**: **Yes.** The data wraps the math in amendment elements (130 `Addition` and 4 `Substitution`), so a single string field would lose the commentary reference and change id. The `children` text is needed so that code that walks `children` of every run treats a `Math` run like the others.
 - **Sufficiency**: **Qualified yes.** It holds only if premise 4 holds. The XML is complete, so nothing is lost. The token text drops the structure of the expression, so it is not a reading of the formula. It is derived data and nothing enforces that it agrees with `xml`. The ids in `alt_version_refs` point at `Version` elements of class `graphic` or `text`. The model does not hold those versions, so the ids do not resolve, by decision (T-36).
 - **Rating**: Conditional on premise 4.
-- **Status**: **Closed.** Kept, and documented in docs/clml.md (Images, forms and formulae). The alternative versions of a formula are not kept, by decision (T-36). Premise 4 stays Unverified.
+- **Status**: **Closed.** Kept, and documented in docs/working_notes/clml.md (Images, forms and formulae). The alternative versions of a formula are not kept, by decision (T-36). Premise 4 stays Unverified.
 
 #### D-51 The drift collector
 
@@ -3527,7 +3527,7 @@ The explanatory notes of an Act or Measure, the explanatory memoranda of statuto
 - **Purpose**: Make a note record and its passage records in the terms of the provision records, so that the notes of a provision are found by a filter.
 - **The rule**: A note has a `note` record (kind `note`: title, kind, form, the hashes of its parsed model and raw files, their addresses) and, if it has text, a `passage` record for each chunk of each passage (`chunking` cuts one that is over the limit). A note with no text has the note record only. A note that the item prints (N-19) is made from the item's model at index time, and its note record has no `model` and no `raw`. An item with no notes of either kind is indexed as no records, which deletes any it had. The text of a passage is the breadcrumb (item title, kind of note, headings above), its heading and its text. The `refs_title` and `refs_inline` keys are the URIs of the roots of the records that its heading names and its text cites, and `refs_container` holds the containers that its heading names. A container that its text cites is in `refs_inline`. `join` is the strongest of `explicit`, `heading` and `item` among the links that found a provision. A link to the item as a whole is not a key. A range is every record between its two ends. A cited URI the item has no provision for is in `ref_unresolved`. The keys are computed against the stored note and the item's parsed model, and are not in the text, so a change to either moves the payload and embeds nothing.
 - **Basis**: C.
-- **Evidence**: By construction; `index.md` has the fields.
+- **Evidence**: By construction; `../index.md` has the fields.
 - **Rating**: Conditional.
 - **Status**: **Closed.**
 

@@ -1,5 +1,3 @@
-> **Note:** this document was drafted by AI and is not primarily written by the project author, unlike `legislation.md`. It is a work in progress that is being filled in as the API is built.
-
 ## The API
 
 The `api` package is a FastAPI application. Search is served from the index; everything else about one document is read from the parsed model that the index points to. It imports `index`, `model` and `utils`, and never `scraper`.

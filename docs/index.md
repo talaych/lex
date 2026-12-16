@@ -6,12 +6,12 @@ The `index` package turns a parsed `Legislation` into records for search, writes
 
 ### Collections
 
-A Qdrant instance that is shared with other work holds collections with a `lex_` prefix.
+The collections have a `lex_` prefix, so a Qdrant instance can hold them beside others.
 
-| Collection | Holds | Status |
-|---|---|---|
-| `lex_provisions` | a document record and provision records for each item (`kind` = `document` or `provision`) | built |
-| `lex_auxiliary` | the explanatory notes, memoranda and policy notes of an item, and the notes that an instrument prints after its text (`kind` = `note` or `passage`), joined to the provision records by URI | built |
+| Collection | Holds |
+|---|---|
+| `lex_provisions` | a document record and provision records for each item (`kind` = `document` or `provision`) |
+| `lex_auxiliary` | the explanatory notes, memoranda and policy notes of an item, and the notes that an instrument prints after its text (`kind` = `note` or `passage`), joined to the provision records by URI |
 
 The name is an alias. The collection behind it is named for its embedding spec, such as `lex_provisions__<spec id>`. A new spec is filled in as a new collection, and the alias moves to it when it is complete, so the API never reads a half-built one. The spec is stored in the collection's metadata, and the reader embeds a query as the records were embedded.
 
@@ -51,8 +51,8 @@ The text of a record is a deterministic function of the model. `TEXT_VERSION` in
 
 ### Vectors
 
-- **Sparse** vectors are always present, and Qdrant makes them: the text of a record and the text of a query are sent as a `Document` for the `Qdrant/bm25` model, and the collection applies the inverse document frequency (`Modifier.IDF`), so there are no corpus statistics to keep. This needs a Qdrant version with BM25 inference (the local one, 1.20.3, has it).
-- **Dense** vectors are present when there is an embedder (`text-embedding-3-large` at 1,024 dimensions is the intended one). `OpenAIEmbedder` works with OpenAI and with an Azure OpenAI deployment, and `OpenAIEmbedder.from_env()` reads the deployment from the environment. Dense vectors are stored with INT8 scalar quantisation: the quantised vectors are held in memory and searched, and the full vectors are kept on disk and read only to rescore the best matches.
+- **Sparse** vectors are always present, and Qdrant makes them: the text of a record and the text of a query are sent as a `Document` for the `Qdrant/bm25` model, and the collection applies the inverse document frequency (`Modifier.IDF`), so there are no corpus statistics to keep. This needs a Qdrant version with BM25 inference, such as the one in `docker-compose.yml`.
+- **Dense** vectors are present when there is an embedder (`text-embedding-3-large` at 1,024 dimensions by default). `OpenAIEmbedder` works with OpenAI and with an Azure OpenAI deployment, and `OpenAIEmbedder.from_env()` reads the deployment from the environment. Dense vectors are stored with INT8 scalar quantisation: the quantised vectors are held in memory and searched, and the full vectors are kept on disk and read only to rescore the best matches.
 - Dense vectors are cached by the hash of the text, per spec (`EmbeddingCache`), so a rebuild never pays twice for a text.
 
 A search joins the sparse and dense ranks inside Qdrant (`dbsf` or `rrf`). Without dense vectors a search is lexical only.
@@ -79,8 +79,6 @@ Bookkeeping fields: `text_hash` (of the embedded text), `payload_hash` (of the r
 
 `Index.plan(legislation)` does the comparison and writes nothing: the records that would be embedded and their tokens, for a dry run. `Index.apply_plans(plans)` writes the plans of several items, embedding their texts together (deduplicated, through the cache) so that requests are full however small the items are; each item is written on its own, and one that fails does not stop the others. If the embedding service fails for the group, items are embedded one at a time. Each thread has its own Qdrant client, because the client's handling of texts that the server embeds is not safe to share.
 
-The document title is in the breadcrumb of every record, so a change to the title is a change to the text of every record of the item. The site adds `(repealed)` or `(revoked)` to the titles of such items.
-
 ### Reading
 
 `Searcher.search(query, filters)` runs a hybrid search over the alias, which is `lex_provisions` or `lex_auxiliary`. `Filters` takes the item, type, category, legislature, year range, extent, statuses to exclude, `in_force` (with `in_force_on`, a date; today if absent), `confers_power`, note types, part, URI and ancestor, and for the notes the note, its kind and form, whether it has text, and the join keys (`refs_title`, `refs_inline`, `refs_container`, and `joins` for any of the three). A search is `hybrid`, or `sparse` for the keyword ranking alone. Each of the two rankings of a hybrid search gives the fusion a pool of `POOL` (1,000) candidates, whatever `limit` and `offset` are, so the fused order is the same for every page; a hybrid search asks for no more than `POOL` results (`RankDepthError`). `Filters.in_force` is a condition on the three fields of a record that hold what the source says of its currency, so it needs no field of its own and is evaluated at query time: `true` leaves out the records that have any `status`, an `end` on or before the date or a `start` after it (`reader.out_of_force` is the same test in Python), so a record with none of the three, as every record of an item made from a PDF, is kept; `false` keeps the ones that have any. The document record holds none of the three, so it is always kept by `true`. `Filters.extent` matches the provisions that extend to a region and those with no stated extent (the field is absent from the payload) whose `legislature` can legislate for it. `Searcher.search_groups(query, filters)` runs the same search for the best `POOL` records and groups them by a field (the item, by default) in the client, ranking a group by its best record and returning its best records: the grouping that Qdrant does gives a different order for a different `limit`. `Searcher.lookup(filters)` returns records by their fields in document order, and `Searcher.document(item)` the document record of an item. The searches that the API offers are in `docs/api.md`.
@@ -89,7 +87,7 @@ The document title is in the breadcrumb of every record, so a change to the titl
 
 `docker compose up -d qdrant` starts Qdrant on port 6340 (HTTP) and 6341 (gRPC).
 
-Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and optionally `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DIMENSIONS` and `AZURE_OPENAI_API_VERSION`) from the environment. They are kept in `.env`, which is not committed, and a command is run with `uv run --env-file .env`. The tokeniser downloads its vocabulary on first use; set `TIKTOKEN_CACHE_DIR` to keep it in a directory where there is no route to the download.
+Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and optionally `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DIMENSIONS` and `AZURE_OPENAI_API_VERSION`) from the environment. They are kept in `.env`, which is not committed, and a command is run with `uv run --env-file .env`. The tokeniser downloads its vocabulary on first use; where it cannot be downloaded, set `TIKTOKEN_CACHE_DIR` to a directory that already holds it.
 
 ### Filling the index
 
@@ -97,7 +95,7 @@ Dense embedding reads `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` (and op
 
 `index-explanatory-notes` and `publish --explanatory-notes` do the same for `lex_auxiliary`, whose alias is `LEX_AUXILIARY_INDEX_NAME`; `run --index` runs the provisions stage and then the explanatory notes stage. An item's explanatory notes are pending when they are parsed as they are now (the notes, the item's parsed model and the notes parse version are the `notes_parsed_key` of the parse) and the collection does not hold that key for the current spec. An item with no fetched notes is pending as well, because the notes it prints are read from its parsed model: it is indexed to no records if it has none of either kind, which deletes any that the collection held. The state keeps the key that each collection was written for (`notes_indexed`). The key includes the item's model, so a new parse of the item is pending in the notes collection: the item's notes are parsed again against it, and their records are written again with new join keys and, because the embedded text does not depend on them, no new vector. The vectors are cached with those of the provisions.
 
-Embedding is limited by the deployment's quota, not by the batching: the deployment in use allows 250,000 tokens a minute (and sends it back in `x-ratelimit-limit-tokens`), so a bulk build runs at about 200,000 tokens a minute whatever the concurrency. `AZURE_OPENAI_EMBEDDING_TPM` tells the embedder the quota, and it spaces its requests to stay under it. The quota is shared with whatever else uses the deployment.
+Embedding is limited by the deployment's tokens-a-minute quota, not by the batching, so a bulk build runs a little under the quota whatever the concurrency. `AZURE_OPENAI_EMBEDDING_TPM` (default 250,000) tells the embedder the quota, which the service also returns in `x-ratelimit-limit-tokens`, and the embedder spaces its requests to stay under it. The quota is shared with anything else that uses the deployment.
 
 ## Explanatory notes: `lex_auxiliary`
 

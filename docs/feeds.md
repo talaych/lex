@@ -1,5 +1,3 @@
-> **Note:** this document was drafted by AI and is not primarily written by the project author, unlike `legislation.md`. It is a work in progress that is being filled in as the feeds are explored.
-
 ## Feeds from legislation.gov.uk
 
 Legislation.gov.uk publishes machine-readable data about legislation. This document records what the feeds are, what they return, and what Lex uses them for. [The official documentation is here.](https://legislation.github.io/data-documentation/formats/atom.html)
@@ -9,13 +7,23 @@ All feeds are Atom, paginated with `next` links and OpenSearch elements (`totalR
 ### Listing feeds
 Lists of legislation, which Lex's bulk scraper walks. They can be narrowed by type and year, e.g. `/ukpga/data.feed`, `/uksi/2020/data.feed`, or `/all/data.feed` for everything of the main types.
 
-Each entry is one item of legislation, identified by its `/id/` URI, with its title, type, year, number, enactment or made date, subject tags, long title, and links to every available format (XML, RDF, AKN, HTML, PDF) and its table of contents. An entry says that an item exists; it does not say which version is current or whether CLML is available. An item that exists only as a PDF is listed like any other, and its `data.xml` answers 200 with a metadata-only document of about 2 KB (48 of the 148 documents in a sample across the types were like this).
+Each entry is one item of legislation, identified by its `/id/` URI, with its title, type, year, number, enactment or made date, subject tags, long title, and links to every available format (XML, RDF, AKN, HTML, PDF) and its table of contents. 
 
-A feed also carries facets: counts by type and by year. These are the cheapest way to know how many items to expect.
+An entry says that an item exists; it does not say which version is current or whether CLML is available. An item that exists only as a PDF is listed like any other, and its `data.xml` answers 200 with a metadata-only document.
 
-Pages hold 20 entries by default; `results-count` raises this (200 and 1000 both work). `leg:morePages` on a first page is not a page count (it said 12 for a feed of about 880 pages), and there is no `last` link; `os:totalResults` is on year-level feeds but not on `/all/data.feed` or `/ukpga/data.feed`. Pages are newest first, so paging a type feed does not walk its years in order.
+A feed also carries facets: counts by type and by year. These are the cheapest way to know how many items to expect. `/{type}/data.feed?results-count=1` returns one entry and the year facets of the type (`facetYear`, the bar chart of the type's page), so the count for every year of a type is one request.
 
-What the listings show about types, from `/all/data.feed`, the per-type feeds and the table of legislation types on `/developer/uris`:
+The facets can disagree with the entries:
+* `/uksi/data.feed` and `/uksi/{year}/data.feed` are grouped feeds that also list `wsi` and `nisi` items. Their year facets total all three types, and `facetType` carries the count of each type on its own (the `uksi` value is the count of `uksi` items alone).
+* An item can be listed under two years, so year totals can exceed the type's total (`ukla/Vict/16-17/163` is under both 1852 and 1853, and so year sum for `ukla` is one more than the count in `/all`).
+
+Pages hold 20 entries by default; `results-count` raises this (200 and 1000 both work). 
+
+Surprisingly, `leg:morePages` on a first page is not a page count (it said 12 for a feed of about 880 pages), and there is no `last` link; `os:totalResults` is on year-level feeds but not on `/all/data.feed` or `/ukpga/data.feed`. 
+
+Pages are newest first, so paging a type feed does not walk its years in order. Pages are asked for with `page=N` (the first page has no `page` parameter), and a walk ends at the first page with no `next` link or no entries.
+
+From the listings, we get the following information about types, from `/all/data.feed`, the per-type feeds and the table of legislation types on `/developer/uris`:
 * `/all/data.feed` has 30 type facets (`eur`, `uksi`, `eudn`, `ukla`, `nisr`, `ukpga`, `ssi`, `nisro`, `wsi`, `eudr`, `apgb`, `ukppa`, `aep`, `nisi`, `asp`, `uksro`, `apni`, `gbla`, `ukcm`, `nia`, `ukmo`, `aosp`, `ukci`, `aip`, `anaw`, `asc`, `mwa`, `eut`, `mnia`, `ukmd`, in descending order of size), and for `eur` and `eudn` four more facets (`ukamended=true` and `ukamended=false`) that count the same items again.
 * Four more types have feeds of their own and are not in the `/all` facets: impact assessments `ukia` and the draft instruments `ukdsi`, `sdsi` and `nidsr`. Their feeds list items up to 2027 (the draft and impact assessment feeds carry future years).
 * `/developer/uris` also lists `gbppa` (Great Britain private and personal Acts, 1707 to 1800), `wdsi` (Welsh draft statutory instruments) and `nidsi` (Northern Ireland draft Orders in Council). `/gbppa/data.feed` and `/wdsi/data.feed` are valid feeds with no items. `/nidsi/data.feed` answers 404, as does an invented code (`/zzzz/data.feed`), so `nidsi` has no feed and is not in the registry.
@@ -27,7 +35,7 @@ What the listings show about types, from `/all/data.feed`, the per-type feeds an
 
 An entry names the exact resource published (including which version, e.g. a revised point in time), its format, and whether it is new or a republication. Content types are `legislation`, `associated-documents`, `changes` and `draft`. Pages hold 20 entries. The `associated-documents` part, which Lex reads for explanatory notes, is described under Related documents.
 
-Known quirk: the `next` link on the first page is malformed. Page numbers should be built rather than followed.
+Known quirk: the `next` link on the first page is malformed (it appends `?page=2` to a URL that already has a query, and following it returns the first page again). The `next` link of later pages is well formed. Page numbers should be built (`page=N`) rather than followed.
 
 ### Changes to legislation (effects)
 `/changes/affected/{type}/{year}/{number}/data.feed` lists the effects on an item (what amended it, and how), and `/changes/affecting/...` those it has on others. Each entry is one effect, with the provisions involved, the kind of change, whether it has been applied, and in-force dates. Pages hold 50 entries.
@@ -38,7 +46,7 @@ The publication log only signals that an item's effects were updated; the effect
 An item can have many versions: the enacted or made version, and dated revised versions ('points in time'). `/{type}/{year}/{number}/resources/data.xml` returns the item's metadata without its text, including one `hasVersion` link per version, oldest first. The same metadata sits at the top of every `data.xml`. For example, `ukpga/2020/17` has 53 versions, and `ukpga/2003/44` has 205.
 
 Versions are fetched by path:
-* `/data.xml` is the latest revised version, or the original version if there is no revised one. For an item with only the original version the server redirects (HTTP 307) to the original's own address: `/enacted/data.xml` for primary legislation, `/made/data.xml` for secondary, `/adopted/data.xml` for EU items, `/created/data.xml` for ministerial orders (`ukmo`) and `/sld/created/data.xml` for church instruments (`ukci`). Of the 60 redirects in the larger sample, 24 were to `enacted`, 24 to `made`, 5 to `adopted` and 7 to `created`.
+* `/data.xml` is the latest revised version, or the original version if there is no revised one. For an item with only the original version the server redirects (HTTP 307) to the original's own address: `/enacted/data.xml` for primary legislation, `/made/data.xml` for secondary, `/adopted/data.xml` for EU items, `/created/data.xml` for ministerial orders (`ukmo`) and `/sld/created/data.xml` for church instruments (`ukci`).
 * `/enacted/data.xml` and `/made/data.xml` are the original version.
 * `/{yyyy-mm-dd}/data.xml` is whichever version was in force on that date. Dates before the first version return 404, and dates after the latest return the latest version, so there is no separate prospective version to fetch. Welsh versions are under `/{date}/welsh/`.
 
@@ -57,19 +65,21 @@ A legislation item's metadata lists its associated documents (`ukm:Notes`, `ukm:
 Formats differ by kind. Impact assessments, correction slips and most other documents are PDFs (a few are videos). Explanatory notes take three forms, described next.
 
 #### Explanatory notes
-The notes of an item can be XML (`en.xsd`), static HTML or PDF, and the metadata does not say which. Every announced note has the same `ukm:Notes` entry, and `ukm:Notes/ukm:Alternatives` lists its PDF (see `clml.md`).
+The notes of an item can be XML (`en.xsd`), static HTML or PDF, and the metadata does not say which. Every announced note has the same `ukm:Notes` entry, and `ukm:Notes/ukm:Alternatives` lists its PDF (see `working_notes/clml.md`).
 
-* **XML**: UK Acts from 1999 to about mid-2015, and the Acts of the Scottish, Welsh and Northern Ireland legislatures to date (the log shows XML notes of 2026 Acts), and Northern Ireland Orders in Council 2002 to 2009 (explanatory memoranda). In probes of UK Acts, those of 1995 to 1998 had no notes route, and 29 of 32 of 1999 to 2014 were XML. Each paragraph of an XML note cites the provisions it explains.
-* **HTML**: UK Acts from about 2016: every Act of 2016 or later that had a notes route was HTML, and none had XML. The boundary in 2015 is mixed: Acts 1 to 30 (before the dissolution) are XML except 18 and 19, which are HTML, and Acts 32 onward are HTML. The pages have headings and no links to provisions. No HTML notes were found for a type other than `ukpga`, though not every type was probed.
+* **XML**: Common for UK Acts from 1999 to about mid-2015, and the Acts of the Scottish, Welsh and Northern Ireland legislatures to date, and Northern Ireland Orders in Council 2002 to 2009 (explanatory memoranda). Each paragraph of an XML note cites the provisions it explains.
+* **HTML**: UK Acts from about 2016: every Act of 2016 or later that had a notes route was HTML, and none had XML. The pages have headings and no links to provisions. No HTML notes were found for a type other than `ukpga`, though not every type was probed.
 * **PDF**: the only form of the explanatory memoranda of UK statutory instruments (`uksiem`, also on `nisi`) and Northern Ireland ones (`nisrem`), and of the Scottish executive notes (`ssien`, 2005 to 2011) and policy notes (`ssipn`, from 2013, with `ssirpn` for a revised one). An item can have more than one (`_001`; "Revised ... Explanatory Memorandum"). The PDFs of Acts' notes (`ukpgaen`, `aspen`, `niaen`, `anawen`, `ascen`, `mwaen`, from 2005 for UK Acts) repeat the XML or HTML notes. Welsh Acts and Measures list an `_en` and a bilingual `_mi` PDF. Welsh statutory instruments list no memorandum. Most are typeset with a text layer. In a sample of 172 PDFs of notes and neighbouring documents, 5 were scans with a recognition layer: 4 EU correction slips and one other document (`nisrod_20260204`).
 * **None**: the Finance and Appropriation Acts and some others have no notes at all, and an announced note can be only a PDF (`ukpga/2022/42`).
+
+Secondary legislation usually also prints an Explanatory Note in its own text, after its schedules ('This note is not part of the Order'), and commencement orders often add a Note as to Earlier Commencement Orders. These are elements of the item's own XML (`ExplanatoryNotes` and `EarlierOrders`; see `working_notes/clml.md`), not associated documents, and are distinct from the explanatory memorandum PDF, so they must be read out of the legislation document.
 
 Routes, for an item `/{type}/{year}/{number}`:
 * `/notes/data.xml` is the whole XML note, English, in one request (the largest seen is 1.9 MB). There are also `/notes/contents/data.xml`, `/notes/division/{d}/data.xml` and, for one section, `/section/{s}/notes/data.xml`.
 * `/notes/division/{k}/index.htm` is one page of an HTML note. `/notes/contents` redirects to division 1. The left-hand table of contents of every page links to every division as `../{k}/index.htm`, so division 1 lists them all. Divisions are a flat sequence (8 to 29 in 9 Acts), and one past the end is a 404. There is no single-document route (`data.htm` and `data.pdf` are 404) and no per-section one.
 * A PDF is named by the item's metadata, not by a pattern that holds in general (`/pdfs/ukpgaen_{year}{number:04}_en.pdf`, `/pdfs/uksiem_{year}{number:04}_en.pdf`).
 
-The status of a request does not say whether there is a note. `/notes/data.xml` of an item whose notes are only a PDF answers 200 with an `EN` that holds only metadata (2 to 4 KB), a stub, and so do `/memorandum/data.xml` of an instrument and the section route of an HTML note. `/notes/data.xml` of an item with HTML notes, or with none, is a 404. Check for `ExplanatoryNotes/Body`, not the status. The `DocumentURI` of the `Note` in the item's metadata predicts it (see `clml.md`).
+The status of a request does not say whether there is a note. `/notes/data.xml` of an item whose notes are only a PDF answers 200 with an `EN` that holds only metadata (2 to 4 KB), a stub, and so do `/memorandum/data.xml` of an instrument and the section route of an HTML note. `/notes/data.xml` of an item with HTML notes, or with none, is a 404. Check for `ExplanatoryNotes/Body`, not the status. The `DocumentURI` of the `Note` in the item's metadata predicts it (see `working_notes/clml.md`).
 
 The Welsh XML note is at `/notes/welsh/data.xml`. It has the same `IdURI` as the English one, and `?language=cy` is ignored, so a note is not identified by `IdURI` alone.
 
@@ -89,6 +99,21 @@ Legislation is available as CLML XML (`data.xml`), Akoma Ntoso (`data.akn`), HTM
 A status of 200 does not mean that the body is a `Legislation` document. A `/notes/data.xml` request can return metadata only, and `/ukia/.../data.xml` returns an `ImpactAssessment` root. Check the root element, not only the status, before storing or parsing a response.
 
 Error pages are HTML, not XML. A 404 (a real "not found": a date before the first version, an invented code) returns `text/html;charset=utf-8` of about 12 KB, and so does a 500. XML responses are `application/xml;charset=utf-8` and feeds `application/atom+xml;charset=utf-8`. An HTTP 500 body must not be saved as `.xml`. Requests occasionally return a transient HTTP 500, seen on dated versions and notes requests that had not been cached (`X-Cache: Miss` on the first hit); retrying succeeded (in one case on the third try).
+
+### Caching and change signals
+Feeds and documents come through CloudFront.
+* The query string is part of the cache key. A throwaway parameter (`cb=<unique value>`) forces `X-Cache: Miss` and a freshly generated response, with the same entries and no trace of the parameter in the feed's links; repeating the value gives a hit. A `Cache-Control: no-cache` request header is ignored.
+* Listings carry `Cache-Control: max-age=3600` and can be an hour stale. The publication log carries `max-age=300`, so it is at most five minutes stale.
+* A listing entry's `<updated>` and the `dc:modified` of its document move on editorial changes without a new version date: a revised item's latest version can be weeks or months older than both. A trigger keyed on the version date (the default link of the entry) misses such changes. `<updated>` can also move when `dc:modified` does not, so it is a trigger, not proof of a change. `?sort=modified` is honoured on type listings.
+* `Last-Modified` equals `dc:modified` at the level of the day. The CLML documents sampled had no `ETag`, so a conditional request is not a way to check for change.
+* The same content can come back in a different byte order: regenerating `ukpga/2026/22` changed only the order of the attributes of its `UnappliedEffect` elements. A hash of the bytes can report a change that is not one, so it can show that a document is unchanged but not that it has changed.
+
+### Source oddities
+Items that are odd at the source and are served as they are:
+* `/ukpga/Geo5Sess2/13/3` and `/ukpga/Geo5Sess2/13/4` answer with HTTP 300, a choice between the address and the plain `/ukpga/Geo5/13/{n}`, which the site cannot tell apart. The text is that of the plain address.
+* `uksi/1997/1953` has metadata only (`NumberOfProvisions="0"`) and lists no PDF. `eur/1972/2813` has no XML and lists no PDF either.
+* `ukla/Edw7/9/112` answers its XML with HTTP 500.
+* The PDF of `nisro/1933/131` is corrupt (truncated) and cannot be read.
 
 ### Rate limits
 No limit was reached:

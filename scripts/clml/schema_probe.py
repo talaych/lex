@@ -31,7 +31,7 @@ Notes:
     * An element declared in more than one place in the schema is probed with the union of its
       attributes and children, so a result for one that the schema allows only in another context
       needs a look at the schema before it is believed.
-    * Some attributes are accepted and not kept on purpose (see "Drift" in `docs/clml.md`); they
+    * Some attributes are accepted and not kept on purpose (see "Drift" in `docs/working_notes/clml.md`); they
       show as DROPPED too. Judge each against the documentation.
     * A child is added as a copy of a real instance of it, with the sentinel in its first text, so
       that it has the content it needs. One that has no text (a reference) holds no sentinel, and
