@@ -105,7 +105,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # The HTTP clients log every request at INFO, and the Azure SDK every header too.
+    for name in ("httpx", "azure"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     if args.command == "migrate":
         _migrate(settings)
