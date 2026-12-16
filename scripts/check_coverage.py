@@ -324,8 +324,8 @@ def public_ids(cache: Path, manifest_url: str) -> list[SourceId]:
     """The distinct ids of the public export's legislation table, as `SourceId`s.
 
     Downloads `legislation.parquet` named by the manifest into the cache if it is not there with
-    the manifest's size. The candidate years are the `year` column (unless it is the placeholder
-    1900) and the year of `enactment_date`.
+    the manifest's size. The candidate years are the year of `enactment_date` and the `year`
+    column (unless it is the placeholder 1900), in that order.
     """
     try:
         import duckdb
@@ -356,7 +356,7 @@ def public_ids(cache: Path, manifest_url: str) -> list[SourceId]:
         [str(dest)],
     ).fetchall()
     return [
-        SourceId(id_, type_, tuple(dict.fromkeys(y for y in (year, enacted) if y)), number or "")
+        SourceId(id_, type_, tuple(dict.fromkeys(y for y in (enacted, year) if y)), number or "")
         for id_, type_, year, enacted, number in rows
     ]
 
@@ -477,12 +477,14 @@ def match_ids(
 
     Three passes, the first that finds one site item wins:
       exact       the id, without its host and `/id/`, is a site path
-      normalised  the id's regnal key (reign, session, chapter) is that of one site path, or its
-                  type segment, year and number make a site path
+      normalised  the id's type segment is its type column, and its regnal key (reign,
+                  session, chapter) is that of one site path, or its segment, year and number
+                  make a site path
       fallback    among the site items not matched in the first two passes, one has the type
-                  (the id's segment, or the type column), year (from the id, or a candidate year
-                  of the list) and number (from the id, or the number column); if every such
-                  item is matched already, one alone is still taken
+                  (the type column, or the id's segment), year (from the id, or a candidate year
+                  of the list) and number (from the id, or the number column), the candidates
+                  tried in that order; if none finds one, an item already matched that alone
+                  fits a candidate is taken, as a duplicate
     A further id for an item already matched is a duplicate (scanned items can have several).
 
     Returns:
@@ -511,11 +513,12 @@ def match_ids(
     for source in ids:
         raw = source.id.split(ID_PREFIX, 1)[-1].strip().strip("/")
         p = parse_id(source.id, types)
+        agree = p.seg == source.type  # public Lex has private Acts with a `ukpga` segment
         if raw in site:
             take(raw, source)
-        elif p.seg and p.regnal and (p.seg, *p.regnal) in regnal:
+        elif agree and p.regnal and (p.seg, *p.regnal) in regnal:
             take(regnal[(p.seg, *p.regnal)], source)
-        elif p.seg and p.year and f"{p.seg}/{p.year}/{p.num}" in site:
+        elif agree and p.year and f"{p.seg}/{p.year}/{p.num}" in site:
             take(f"{p.seg}/{p.year}/{p.num}", source)
         else:
             left.append((source, p))
@@ -526,16 +529,18 @@ def match_ids(
         number = bare(source.number) if source.number else None
         keys = [
             (code, year, str(num))
-            for code in dict.fromkeys((p.seg, source.type))
+            for code in dict.fromkeys((source.type, p.seg))
             for year in dict.fromkeys(y for y in (p.year, *source.years) if y)
             for num in dict.fromkeys(n for n in (p.num, number) if n is not None)
         ]
-        for key in keys:
-            every = by_key.get(key, [])
-            hits = [x for x in every if x in free] or every
-            if len(hits) == 1:
-                take(hits[0], source)
-                break
+        candidates = [by_key.get(key, []) for key in keys]
+        found = next((h for c in candidates if len(h := [x for x in c if x in free]) == 1), None)
+        if found is None:  # an item already matched, if one alone fits and no free one does
+            found = next(
+                (c for c in candidates if len(c) == 1 and not any(x in free for x in c)), None
+            )
+        if found:
+            take(found[0], source)
         else:
             extras.append((source.id, source.type))
     return matched, duplicates, sorted(extras)
