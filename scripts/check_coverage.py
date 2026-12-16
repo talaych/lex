@@ -15,11 +15,19 @@ site items not held, the held items the site does not list, and the held items b
 Public Lex (`--public-lex`, needs `--paths` and `--cache`): downloads the public export's
 `legislation.parquet` (named by the public manifest) and matches its ids to the site list the same
 way, then reports the site items public Lex lacks, its ids that match no site item, and how it
-compares with what we hold. An id that is not a site path (a malformed regnal spelling, or the
-free text of a scanned item) is matched only by the export's type, year and number columns, and
-only where those name one site item, so scanned pre-1963 items are partly counted as extra ids
-or missing; read those rows as an upper bound. Needs `duckdb`, which is not a
-dependency of this project: run with `uv run --with duckdb`.
+compares with what we hold. An id that is not a site path (another spelling of a regnal path, or
+the free text of a scanned item) is picked apart and matched by its regnal key, or by type, year
+and number where those name one site item (see `match_ids`). Some scanned pre-1963 items still
+match nothing, so read their rows as a lower bound of what public Lex holds. Needs `duckdb`,
+which is not a dependency of this project: run with `uv run --with duckdb`.
+
+Other id lists (`--ids NAME=FILE`, needs `--paths`, repeatable): a CSV with the header
+`id,type,year,number` (another copy of Lex, say) is matched and reported the same way as public Lex.
+
+Items (`--items FILE`, needs `--paths`): writes one CSV row per site item: its path, type, the
+type's category and its listing year, its kind (the parsed source of the held item: `clml`, `pdf_text`, `pdf_vision` or
+`unparsed`; empty if not held), whether it is held, parsed and indexed, and a 0/1 column for public
+Lex (`public_lex`) and each `--ids` list saying whether it has the item.
 
 Usage:
     uv run --env-file .env python scripts/check_coverage.py --types ukpga asp
@@ -27,6 +35,8 @@ Usage:
         --cache /tmp/lex-cov --out /tmp/lex-cov/diff.tsv
     uv run --env-file .env --with duckdb python scripts/check_coverage.py --paths \
         --public-lex --cache /tmp/lex-cov
+    uv run --env-file .env --with duckdb python scripts/check_coverage.py --paths --include-eu \
+        --public-lex --cache /tmp/lex-cov --ids prod=/tmp/prod_ids.csv --items /tmp/items.csv
 
 Settings come from the `LEX_*` environment variables (`LEX_DATABASE_DSN` is needed; the request
 rate and the worker count are those of the scraper). The state database is only read.
@@ -54,15 +64,17 @@ Notes:
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
+import re
 import sys
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -70,6 +82,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from model.clml.xml import LEGISLATION
+from model.registry import REGISTRY
 from scraper.config import Scope, Settings
 from scraper.feeds.atom import fetch_feed, parse_feed
 from scraper.feeds.listing import iter_listing
@@ -307,12 +320,12 @@ def match_held(
 # ---------------------------------------------------------------- public Lex
 
 
-def public_ids(cache: Path, manifest_url: str) -> list[tuple[str, str, int | None, str]]:
-    """The distinct (id, type, year, number) of the public export's legislation table.
+def public_ids(cache: Path, manifest_url: str) -> list[SourceId]:
+    """The distinct ids of the public export's legislation table, as `SourceId`s.
 
     Downloads `legislation.parquet` named by the manifest into the cache if it is not there with
-    the manifest's size. The year is the `year` column, or the year of `enactment_date` where
-    that is the placeholder 1900.
+    the manifest's size. The candidate years are the `year` column (unless it is the placeholder
+    1900) and the year of `enactment_date`.
     """
     try:
         import duckdb
@@ -337,52 +350,194 @@ def public_ids(cache: Path, manifest_url: str) -> list[tuple[str, str, int | Non
     print(f"public Lex export of {manifest['export_date']}", file=sys.stderr)
     con = duckdb.connect()
     rows = con.execute(
-        "SELECT id, min(type), min(CASE WHEN year = 1900 THEN try_cast(left(enactment_date, 4)"
-        " AS INTEGER) ELSE year END), min(number)::varchar"
+        "SELECT id, min(type), min(nullif(year, 1900)),"
+        " min(try_cast(left(CAST(enactment_date AS VARCHAR), 4) AS INTEGER)), min(number)::varchar"
         " FROM read_parquet(?) GROUP BY id",
         [str(dest)],
     ).fetchall()
-    return rows
+    return [
+        SourceId(id_, type_, tuple(dict.fromkeys(y for y in (year, enacted) if y)), number or "")
+        for id_, type_, year, enacted, number in rows
+    ]
 
 
-def match_public(
-    site: dict[str, tuple[str, Year, str]], ids: list[tuple[str, str, int | None, str]]
+def read_ids(file: Path) -> list[SourceId]:
+    """The distinct ids of an id list CSV (`id,type,year,number`), as `SourceId`s."""
+    with file.open(newline="") as fh:
+        rows = {
+            r["id"]: SourceId(
+                r["id"], r["type"], (int(r["year"]),) if r["year"].isdigit() else (), r["number"]
+            )
+            for r in csv.DictReader(fh)
+        }
+    return list(rows.values())
+
+
+# ---------------------------------------------------------------- matching ids to the site
+
+# Old items are listed by reign, session and chapter (`ukpga/Vict/63-64/12`), and other copies of
+# Lex spell those ids in many ways (`63-64Vict/12`, `Victoria`, `Sess2`, `c.xii`), or hold the
+# free text of a scanned item ("18 & 19 Vict. c. 133", "S.I. 1946 No. 593"). These patterns pick
+# them apart.
+ID_PREFIX = "legislation.gov.uk/id/"
+REIGN = re.compile(r"(hen|edw|ric|ja|chas?|will|mar|anne?|geo|eliz|vict(?:oria)?)[-_.\s]?(\d*)")
+REIGN_SPELLING = {"chas": "cha", "victoria": "vict", "anne": "ann"}
+NUMBER_YEAR = re.compile(r"(?<!\d)(1[2-9]\d\d|20[0-3]\d)\s*(?:/|\s+no\.?\s*|/no\.?)\s*(\d+)(?!\d)")
+YEAR_LAST = re.compile(r"^[a-z.]+/(\d+)/(1[2-9]\d\d|20[0-3]\d)$")
+CHAPTER = re.compile(r"(?:^|\s)c(?:ap)?\.?\s*(\d+|[ivxlcdm]+)\.?\s*$")
+BRACKETED = re.compile(r"[(\[]([^)\]]*)")
+PATH_IN = re.compile(r"(?:^|[\s'\":])([a-z]+/[^\s'\"\])]+)")
+SESSION_REIGN = re.compile(r"(\d+)(?:-\d+)*[-_]?([A-Za-z]+[-_]?\d*)")
+BARE = re.compile(
+    r"^(?:(?:c|cap|chap|ch|no)[.\-]?(?=\d))?(\d+)$|^(?:(?:c|cap|chap|ch|no)[.\-])?([ivxlcdm]+)$"
+)
+ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+class SourceId(NamedTuple):
+    """An id of another copy of Lex, with its type column, candidate years and number column."""
+
+    id: str
+    type: str
+    years: tuple[int, ...]
+    number: str
+
+
+class ParsedId(NamedTuple):
+    """What an id says of itself: a type segment the site knows, a regnal key, a year, a number."""
+
+    seg: str | None = None
+    regnal: tuple | None = None  # (reign key, first session year, chapter)
+    year: int | None = None
+    num: int | None = None
+
+
+def numeral(text: str) -> int:
+    """The value of an arabic or roman chapter number."""
+    if text.isdigit():
+        return int(text)
+    values = [ROMAN[c] for c in text]
+    return sum(-v if i + 1 < len(values) and v < values[i + 1] else v for i, v in enumerate(values))
+
+
+def bare(text: str) -> int | None:
+    """The chapter or number in `text` ('c.12', 'Ch.xxv', '7'), or None."""
+    m = BARE.match(text.lower())
+    return numeral(m.group(1) or m.group(2)) if m else None
+
+
+def reign_key(reign: str) -> tuple:
+    """A regnal key that does not depend on spelling: 'Edw7and1Geo5' and 'Edw7andGeo5' agree."""
+    return tuple((REIGN_SPELLING.get(n, n), d) for n, d in REIGN.findall(reign.lower()))
+
+
+def parse_id(raw: str, types: set[str]) -> ParsedId:
+    """Picks apart an id, or a site path, of any of the spellings above."""
+    s = raw.split(ID_PREFIX, 1)[-1].strip()
+    for inner in BRACKETED.findall(s.lower()):  # an id quoted in brackets: "(ukpga/1861/131)"
+        if (m := PATH_IN.search(inner)) and m.group(1).split("/")[0] in types:
+            s = m.group(1)
+            break
+    s = re.sub(r"\s*\([^)]*\)", "", s).strip()
+    parts = s.split("/")
+    seg = parts[0] if parts[0] in types else None
+    if seg and len(parts) >= 3 and re.match(r"[A-Za-z]", parts[1]):  # type/Reign/session/chapter
+        session = re.match(r"\d+", parts[2])
+        chapter = bare(parts[3]) if len(parts) > 3 else None
+        if not (session and chapter):
+            return ParsedId(seg)
+        year = int(parts[4]) if len(parts) > 4 and re.fullmatch(r"\d{4}", parts[4]) else None
+        return ParsedId(seg, (reign_key(parts[1]), int(session.group()), chapter), year, chapter)
+    if seg and len(parts) >= 3 and (m := SESSION_REIGN.fullmatch(parts[1])):
+        nums = [bare(p) for p in parts[2:] if p]  # type/sessionReign/chapter[/year]
+        if not nums or None in nums:
+            return ParsedId(seg)
+        years = [n for n in nums if 1200 <= n <= 2030]
+        chapters = [n for n in nums if not 1200 <= n <= 2030]
+        if len(chapters) != 1:
+            return ParsedId(seg)
+        regnal = (reign_key(m.group(2)), int(m.group(1)), chapters[0])
+        return ParsedId(seg, regnal, (years or [None])[0], chapters[0])
+    low = s.lower()
+    if len(parts) == 3 and re.fullmatch(r"\d{4}", parts[1]) and (n := bare(parts[2])):
+        return ParsedId(seg, None, int(parts[1]), n)  # type/year/number, maybe with 'c.' or 'no.'
+    if m := NUMBER_YEAR.search(low):
+        return ParsedId(seg, None, int(m.group(1)), int(m.group(2)))
+    if m := YEAR_LAST.match(low):
+        return ParsedId(seg, None, int(m.group(2)), int(m.group(1)))
+    if m := CHAPTER.search(low):
+        return ParsedId(seg, None, None, numeral(m.group(1)))
+    return ParsedId(seg)
+
+
+def match_ids(
+    site: dict[str, tuple[str, Year, str]], ids: list[SourceId]
 ) -> tuple[dict[str, str], Counter[str], list[tuple[str, str]]]:
-    """Matches public Lex ids to site paths.
+    """Matches the ids of another copy of Lex (public Lex, say) to site paths.
 
-    An id that is the path of a site item (after the host and `/id/` are dropped) matches it.
-    The rest match by (type, year, number) when that is unique among the site items. A later id
-    for an item already matched is a duplicate (scanned items can appear under several ids).
+    Three passes, the first that finds one site item wins:
+      exact       the id, without its host and `/id/`, is a site path
+      normalised  the id's regnal key (reign, session, chapter) is that of one site path, or its
+                  type segment, year and number make a site path
+      fallback    among the site items not matched in the first two passes, one has the type
+                  (the id's segment, or the type column), year (from the id, or a candidate year
+                  of the list) and number (from the id, or the number column); if every such
+                  item is matched already, one alone is still taken
+    A further id for an item already matched is a duplicate (scanned items can have several).
 
     Returns:
-        {site path: public id}, the number of duplicate ids by the export's type column, and the
-        (id, type) pairs that match no site item.
+        {site path: id}, the number of duplicate ids by type column, and the (id, type) pairs
+        that match no site item.
     """
-    prefix = "legislation.gov.uk/id/"
-    matched: dict[str, str] = {}
-    rest = []
-    for id_, type_, year, number in ids:
-        path = id_.split(prefix, 1)[-1].strip("/")
-        if path in site:
-            matched[path] = id_
-        else:
-            rest.append((id_, type_, year, number))
+    types = {v[0] for v in site.values()}
+    by_regnal: dict[tuple, list[str]] = defaultdict(list)
     by_key: dict[tuple, list[str]] = defaultdict(list)
-    for path, v in site.items():
-        by_key[(v[0], v[1], number_of(path))].append(path)
-    groups: dict[tuple, list[str]] = defaultdict(list)
-    for id_, type_, year, number in rest:
-        groups[(type_, year, number)].append(id_)
+    for path, (code, year, _) in site.items():
+        if (parsed := parse_id(path, types)).regnal:
+            by_regnal[(code, *parsed.regnal)].append(path)
+        by_key[(code, year, number_of(path))].append(path)
+    regnal = {k: v[0] for k, v in by_regnal.items() if len(v) == 1}
+
+    matched: dict[str, str] = {}
     duplicates: Counter[str] = Counter()
+
+    def take(path: str, source: SourceId) -> None:
+        if path in matched:
+            duplicates[source.type] += 1
+        else:
+            matched[path] = source.id
+
+    left: list[tuple[SourceId, ParsedId]] = []
+    for source in ids:
+        raw = source.id.split(ID_PREFIX, 1)[-1].strip().strip("/")
+        p = parse_id(source.id, types)
+        if raw in site:
+            take(raw, source)
+        elif p.seg and p.regnal and (p.seg, *p.regnal) in regnal:
+            take(regnal[(p.seg, *p.regnal)], source)
+        elif p.seg and p.year and f"{p.seg}/{p.year}/{p.num}" in site:
+            take(f"{p.seg}/{p.year}/{p.num}", source)
+        else:
+            left.append((source, p))
+
+    free = site.keys() - matched.keys()  # fixed for the fallback pass
     extras = []
-    for key, id_list in groups.items():
-        paths = by_key.get(key, [])
-        if len(paths) != 1:
-            extras += [(i, key[0]) for i in id_list]
-            continue
-        if paths[0] not in matched:
-            matched[paths[0]] = id_list.pop(0)
-        duplicates[key[0]] += len(id_list)
+    for source, p in left:
+        number = bare(source.number) if source.number else None
+        keys = [
+            (code, year, str(num))
+            for code in dict.fromkeys((p.seg, source.type))
+            for year in dict.fromkeys(y for y in (p.year, *source.years) if y)
+            for num in dict.fromkeys(n for n in (p.num, number) if n is not None)
+        ]
+        for key in keys:
+            every = by_key.get(key, [])
+            hits = [x for x in every if x in free] or every
+            if len(hits) == 1:
+                take(hits[0], source)
+                break
+        else:
+            extras.append((source.id, source.type))
     return matched, duplicates, sorted(extras)
 
 
@@ -523,8 +678,9 @@ def report_public(
     duplicates: Counter[str],
     extras: list[tuple[str, str]],
     k: int,
+    name: str = "public",
 ) -> list[list[str]]:
-    """Prints the comparison of public Lex with the site list and with what we hold."""
+    """Prints the comparison of an id list (public Lex by default) with the site and our items."""
     rows, out = [], []
     extras_by_type = Counter(t for _, t in extras)
     for code in sorted({v[0] for v in site.values()} | set(duplicates) | set(extras_by_type)):
@@ -543,20 +699,29 @@ def report_public(
             ]
         )
         out += [
-            ["public_missing", p, "", code, str(site[p][1] or ""), "", site[p][2]] for p in lacks
+            [f"{name}_missing", p, "", code, str(site[p][1] or ""), "", site[p][2]] for p in lacks
         ]
-    out += [["public_extra", i, "", t, "", "", ""] for i, t in extras]
+    out += [[f"{name}_extra", i, "", t, "", "", ""] for i, t in extras]
     total = ["total", *(sum(r[i] for r in rows) for i in range(1, 8))]
-    head = ["type", "site", "public has", "lacks", "dup ids", "extra ids", "we only", "public only"]
+    head = [
+        "type",
+        "site",
+        f"{name} has",
+        "lacks",
+        "dup ids",
+        "extra ids",
+        "we only",
+        f"{name} only",
+    ]
     print(table(head, [*rows, total]))
     print(
         "\n  lacks      site items with no public id       dup ids  further ids of a matched item"
     )
     print("  extra ids  ids that match no site item        (types are the export's type column)")
-    print("  we only / public only  site items we hold and public lacks / public has and we lack")
-    miss = [r[1] for r in out if r[0] == "public_missing"]
-    print(f"\npublic Lex lacks (sample): {sample(miss, k)}")
-    print(f"public Lex extra ids (sample): {sample([i for i, _ in extras], k)}")
+    print(f"  we only / {name} only  site items we hold and {name} lacks / {name} has and we lack")
+    miss = [r[1] for r in out if r[0] == f"{name}_missing"]
+    print(f"\n{name} lacks (sample): {sample(miss, k)}")
+    print(f"{name} extra ids (sample): {sample([i for i, _ in extras], k)}")
     return out
 
 
@@ -576,13 +741,27 @@ def main() -> int:
     ap.add_argument("--refresh", action="store_true", help="fetch listing cells even if cached")
     ap.add_argument("--public-lex", action="store_true", help="compare with public Lex (see above)")
     ap.add_argument("--public-manifest", default=PUBLIC_MANIFEST, help="public export manifest URL")
+    ap.add_argument(
+        "--ids",
+        action="append",
+        default=[],
+        metavar="NAME=FILE",
+        help="compare with an id list CSV (id,type,year,number); repeatable",
+    )
     ap.add_argument("--out", type=Path, help="write every path difference to this TSV file")
+    ap.add_argument("--items", type=Path, help="write one row per site item to this CSV file")
     ap.add_argument("--sample", type=int, default=8, help="paths shown per type (default: 8)")
     args = ap.parse_args()
     if args.public_lex and not (args.paths and args.cache):
         ap.error("--public-lex needs --paths and --cache")
-    if args.out and not args.paths:
-        ap.error("--out needs --paths")
+    if (args.out or args.items or args.ids) and not args.paths:
+        ap.error("--out, --items and --ids need --paths")
+    id_lists = []
+    for spec in args.ids:
+        name, sep, file = spec.partition("=")
+        if not (sep and name and file) or name == "public_lex":
+            ap.error(f"--ids takes NAME=FILE, with a name other than public_lex: {spec!r}")
+        id_lists.append((name, Path(file)))
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
@@ -630,16 +809,65 @@ def main() -> int:
                     print(f"\ncells where the {label} ({len(cells)}): " + "; ".join(cells[:10]))
             if failed:
                 differs = True
-            if args.public_lex:
+            held_paths = exact | set(fallback)
+            sources: dict[str, set[str]] = {}
+            lists = [("public_lex", None)] if args.public_lex else []
+            for name, file in lists + id_lists:
+                rows = (
+                    public_ids(args.cache, args.public_manifest) if file is None else read_ids(file)
+                )
                 ids = [
                     i
-                    for i in public_ids(args.cache, args.public_manifest)
-                    if scope.admits_type(i[1]) and scope.admits_year(i[2])
+                    for i in rows
+                    if scope.admits_type(i.type)
+                    and scope.admits_year(i.years[0] if i.years else None)
                 ]
-                matched, duplicates, extras = match_public(site, ids)
-                print(f"\n== public Lex: {len(ids):,} distinct ids\n")
-                held_paths = exact | set(fallback)
-                out += report_public(site, held_paths, matched, duplicates, extras, args.sample)
+                matched, duplicates, extras = match_ids(site, ids)
+                label = "public Lex" if file is None else name
+                print(f"\n== {label}: {len(ids):,} distinct ids\n")
+                out += report_public(
+                    site,
+                    held_paths,
+                    matched,
+                    duplicates,
+                    extras,
+                    args.sample,
+                    "public" if file is None else name,
+                )
+                sources[name] = set(matched)
+            if args.items:
+                held_of = {p: p for p in exact} | fallback
+                with args.items.open("w", newline="") as fh:
+                    w = csv.writer(fh)
+                    w.writerow(
+                        [
+                            "path",
+                            "type",
+                            "category",
+                            "year",
+                            "kind",
+                            "held",
+                            "parsed",
+                            "indexed",
+                            *sources,
+                        ]
+                    )
+                    for p, (code, year, _) in sorted(site.items()):
+                        h = held.get(held_of.get(p, ""))
+                        w.writerow(
+                            [
+                                p,
+                                code,
+                                REGISTRY[code].category,
+                                "" if year is None else year,
+                                h[2] if h else "",
+                                int(h is not None),
+                                int(bool(h and h[3])),
+                                int(bool(h and h[4])),
+                                *(int(p in s) for s in sources.values()),
+                            ]
+                        )
+                print(f"\nwrote {len(site):,} items to {args.items}")
             if args.out:
                 with args.out.open("w") as fh:
                     fh.write("kind\tpath\tother_path\ttype\tyear\tparsed_source\ttitle\n")
